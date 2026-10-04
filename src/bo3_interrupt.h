@@ -18,6 +18,14 @@
 //   from READY, through the engine's own checks. A reload press is also queued (ps hand queuedAction = 2, which the
 //   reload check 0x1427B3990 consumes), so a one-frame tap isn't lost.
 //
+// state_timer_end (IW8: the frame where the state's timer ends; the rest of the anim is tail). When a rule's source includes
+//   'notetrack' or 'state_timer_end' and the anim has a 'state_timer_end' note at fraction T < 1, the viewmodel node's rate is
+//   multiplied by T (IntVmFrame, client only), so frames 0..T take the whole state time (reload 2.4 s, note on frame 60 of
+//   80: frame 60 lands at 2.4 s, the full anim would take 3.2 s; the last frames play out under READY). The interrupt point
+//   follows: an 'interruptible' note at anim fraction n is at n / T of the state, and 'state_timer_end' itself is the
+//   native end (point 1.0). Fractions / ms / statetimer sources are state time and are never rescaled. The timer
+//   (weaponTime, GDT time) is untouched, so BG, server and prediction are unchanged.
+//
 // Prediction: decided in BG (both the server's Pmove and the client's prediction replays call PM_Weapon through the
 // same call sites), from the ps and usercmd being processed and the cfg only; it writes only that ps (weaponTime, and
 // queuedAction for a reload). The per-variant cache holds values derived from assets, the same on both sides.
@@ -42,7 +50,7 @@
 //                                        can interrupt it as with ammo (rapid melee); see InstallEmptyMeleeRaise
 //   interrupt=<weapon>,<states>,<source>[,<actions>]
 //     states   one or more of raise first_raise quick_raise empty_raise raises reload reload_empty reload_start
-//              reload_loop reload_end reloads rechamber all (joined by + or ,). "reload" = the plain mag reload,
+//              reload_loop reload_end reloads rechamber sprint_out all (joined by + or ,). "reload" = the plain mag reload,
 //              "reloads" = reload + reload_empty + reload_start + reload_loop + reload_end, "raises" = the four raises.
 //     source   one or more of the following, joined by |, first that resolves wins:
 //              notetrack        the anim's 'interruptible' note, else its 'state_timer_end' note
@@ -60,6 +68,14 @@
 //   reload(_empty), reload_end   fire, ads, sprint   (melee and switch already cancel a BO3 reload at any time)
 //   reload_start, reload_loop    fire   (BO3's own: fire during a segmented reload -> state 13 / 17, end after the shell)
 //   rechamber    none   (IW8 never fires out of a rechamber; reload / melee / switch are native). Add fire / ads to opt in.
+//   sprint_out   fire, ads, melee, reload, switch   (see below)
+//
+// sprint_out (IDA 2026-10-04, Enhanced): sprint is a second state machine in the playerState, not a weapon state:
+//   ps+0x8C state (11 in, 12 loop, 13 out), ps+0x90 its timer (ms). 0x1427BF2C0 starts the out: state 13, timer
+//   WeaponDef+0xB34 (sprintOutTime; halved when ps+0xB0F bit 0 is set), anim 62 (66 with an empty clip). 0x1427C1A60
+//   counts the timer down and, at 0, state 13 -> 0 with the idle anim (the same finish the cut-off uses). An interrupt
+//   sets the timer to 1 ms, exactly as it does weaponTime for the other states; weaponTime / weaponState stay 0 throughout.
+//   An interrupt-point note on the anim (WW2: 'state_timer_end') works as for the other states, including the rate scaling.
 #pragma once
 #include <atomic>
 
@@ -82,11 +98,14 @@ namespace
 	constexpr int kIntBitAttack = 0, kIntBitMelee = 2, kIntBitReload = 4;
 	// playerState_t (hand 0)
 	constexpr size_t kIntPsPmFlags = 0x10, kIntPsWeaponTime = 0x54, kIntPsWeaponDelay = 0x58, kIntPsWeaponState = 0x5C,
-	                 kIntPsWeapAnim = 0x64, kIntPsQueued = 0x6C, kIntPsWeapon = 0x2C0, kIntPsClientNum = 0x0;
+	                 kIntPsWeapAnim = 0x64, kIntPsQueued = 0x6C, kIntPsWeapon = 0x2C0, kIntPsClientNum = 0x0,
+	                 kIntPsSprintState = 0x8C, kIntPsSprintTime = 0x90, kIntPsSprintFlags = 0xB0F;
+	constexpr int kIntSprintOut = 13, kIntAnimSprintOut = 62, kIntAnimSprintOutEmpty = 66;
 	constexpr uint64_t kIntPmfSprint = 0x20, kIntPmfAds = 0x400000;  // PMF_SPRINTING (0x1427C0170), ADS intent (0x1427A9F30)
 	constexpr int kIntQueuedReload = 2;
 	// WeaponVariantDef / XAnimParts
 	constexpr size_t kIntVarDef = 0x18, kIntVarAnims = 0x48;
+	constexpr size_t kIntDefSprintOutTime = 0xB34;  // sprintOutTime (the timer of sprint state 13, 0x1427BF2C0)
 	constexpr size_t kIntDefRechamberTime = 0xA24;  // weaponTime of rechamber state 8 (0x1427AFC80; bolt time at +0xA28)
 	constexpr size_t kIntPartsNotify = 0xC0, kIntPartsNotifyCount = 0xC8;
 
@@ -94,21 +113,22 @@ namespace
 	enum IntCat : int
 	{
 		kIcRaise, kIcFirstRaise, kIcQuickRaise, kIcEmptyRaise, kIcReload, kIcReloadEmpty, kIcReloadStart, kIcReloadLoop,
-		kIcReloadEnd, kIcRechamber, kIcCount
+		kIcReloadEnd, kIcRechamber, kIcSprintOut, kIcCount
 	};
 	const char *const kIntCatNames[kIcCount] = {"raise", "first_raise", "quick_raise", "empty_raise", "reload",
-	                                            "reload_empty", "reload_start", "reload_loop", "reload_end", "rechamber"};
+	                                            "reload_empty", "reload_start", "reload_loop", "reload_end", "rechamber", "sprint_out"};
 	enum : uint8_t { kIaFire = 1, kIaAds = 2, kIaSprint = 4, kIaMelee = 8, kIaReload = 16, kIaSwitch = 32, kIaAll = 63 };
 	const char *const kIntActNames[6] = {"fire", "ads", "sprint", "melee", "reload", "switch"};
 	constexpr uint8_t kIntDefaultActs[kIcCount] = {
 	    kIaFire | kIaMelee | kIaReload | kIaSwitch, kIaFire | kIaMelee | kIaReload | kIaSwitch,
 	    kIaFire | kIaMelee | kIaReload | kIaSwitch, kIaFire | kIaMelee | kIaReload | kIaSwitch,
-	    kIaFire | kIaAds | kIaSprint, kIaFire | kIaAds | kIaSprint, kIaFire, kIaFire, kIaFire | kIaAds | kIaSprint, 0};
+	    kIaFire | kIaAds | kIaSprint, kIaFire | kIaAds | kIaSprint, kIaFire, kIaFire, kIaFire | kIaAds | kIaSprint, 0,
+	    kIaFire | kIaAds | kIaMelee | kIaReload | kIaSwitch};
 	// What each category can do at all: a reload can't interrupt a reload; a start / loop only ever ends on fire (anything
 	// else would just start the next shell early).
 	constexpr uint8_t kIntCanActs[kIcCount] = {kIaAll, kIaAll, kIaAll, kIaAll, kIaAll & ~kIaReload, kIaAll & ~kIaReload,
 	                                           kIaFire | kIaMelee | kIaSwitch, kIaFire | kIaMelee | kIaSwitch,
-	                                           kIaAll & ~kIaReload, kIaAll};
+	                                           kIaAll & ~kIaReload, kIaAll, kIaAll & ~kIaSprint};
 
 	enum IntSrcKind : uint8_t { kIsNone, kIsNotetrack, kIsInterruptible, kIsStateTimerEnd, kIsFingers, kIsStateTimer, kIsFraction, kIsMs };
 	struct IntSrc
@@ -184,7 +204,7 @@ namespace
 		if (!strcmp(t, "reloads"))
 			return (1u << kIcReload) | (1u << kIcReloadEmpty) | (1u << kIcReloadStart) | (1u << kIcReloadLoop) | (1u << kIcReloadEnd);
 		if (!strcmp(t, "all"))
-			return (1u << kIcCount) - 1;
+			return (1u << kIcSprintOut) - 1;  // sprint_out is opt-in by name
 		return 0;
 	}
 
@@ -443,6 +463,7 @@ namespace
 	{
 		std::atomic<uint64_t> key;  // variant pointer ^ (node << 48) ^ (cat << 56), 0 = empty
 		float point;
+		float scale;  // rate multiplier for the node (1 = none), see state_timer_end above
 		uint8_t acts;
 	};
 	IntCached g_intCache[512][kIcCount][4];  // 4 ways: hip / ADS variants of a state use different nodes
@@ -462,10 +483,24 @@ namespace
 		}
 	}
 
-	float IntResolve(const IntRule &r, const char *animName, int gdtMs, char *why, size_t whyLen)
+	float IntResolve(const IntRule &r, const char *animName, int gdtMs, char *why, size_t whyLen, float &scale)
 	{
 		const uint8_t *parts = nullptr;
 		bool looked = false;
+		scale = 1.0f;
+		float stateEnd = -1;
+		for (int i = 0; i < r.n; i++)
+			if (r.chain[i].kind == kIsNotetrack || r.chain[i].kind == kIsStateTimerEnd)
+			{
+				looked = true;
+				parts = animName && animName[0] ? IntFindParts(animName) : nullptr;
+				stateEnd = IntNoteTime(parts, kIsStateTimerEnd);
+				if (stateEnd > 0.05f && stateEnd < 0.999f)
+					scale = stateEnd;
+				else
+					stateEnd = -1;
+				break;
+			}
 		for (int i = 0; i < r.n; i++)
 		{
 			const IntSrc &s = r.chain[i];
@@ -486,18 +521,27 @@ namespace
 					t = IntNoteTime(parts, kIsInterruptible);
 					if (t >= 0)
 					{
+						if (stateEnd > 0)  // anim fraction -> state fraction
+						{
+							snprintf(why, whyLen, "note 'interruptible' @ %.3f of the anim, state_timer_end @ %.3f", t, stateEnd);
+							return t >= stateEnd ? 1.0f : t / stateEnd;
+						}
 						snprintf(why, whyLen, "note 'interruptible' @ %.3f", t);
 						return t;
 					}
 					t = IntNoteTime(parts, kIsStateTimerEnd);
 					if (t >= 0)
 					{
-						snprintf(why, whyLen, "note 'state_timer_end' @ %.3f", t);
-						return t;
+						snprintf(why, whyLen, "note 'state_timer_end' @ %.3f%s", t, stateEnd > 0 ? " (the state's end)" : "");
+						return stateEnd > 0 ? 1.0f : t;
 					}
 				}
 				else
+				{
 					t = IntNoteTime(parts, s.kind);
+					if (t >= 0 && stateEnd > 0)
+						t = s.kind == kIsStateTimerEnd || t >= stateEnd ? 1.0f : t / stateEnd;
+				}
 				break;
 			}
 			if (t >= 0)
@@ -513,7 +557,7 @@ namespace
 	}
 
 	// The rule for the weapon in hand and category, resolved for this node. false: not configured / no point.
-	bool IntPointFor(uint8_t *ps, uint64_t weapon, int cat, int node, int gdtMs, float &point, uint8_t &acts)
+	bool IntPointFor(uint8_t *ps, uint64_t weapon, int cat, int node, int gdtMs, float &point, uint8_t &acts, float &scale)
 	{
 		uint8_t *variant = IntVariant(weapon);
 		if (!variant)
@@ -537,14 +581,14 @@ namespace
 			hit = &c;
 			const char *name = *reinterpret_cast<const char *const *>(variant);
 			const IntEntry *e = name ? IntEntryFor(name) : nullptr;
-			float p = -1;
+			float p = -1, sc = 1.0f;
 			uint8_t a = 0;
 			char why[96] = "not configured";
 			const char *const *anims = *reinterpret_cast<const char *const *const *>(variant + kIntVarAnims);
 			const char *animName = anims ? anims[node] : nullptr;
 			if (e && e->rule[cat].set && e->rule[cat].acts)
 			{
-				p = IntResolve(e->rule[cat], animName, gdtMs, why, sizeof(why));
+				p = IntResolve(e->rule[cat], animName, gdtMs, why, sizeof(why), sc);
 				a = e->rule[cat].acts;
 			}
 			else if (e && e->rule[cat].set)
@@ -555,17 +599,19 @@ namespace
 				for (int k = 0, o = 0; k < 6; k++)
 					if (a & (1 << k))
 						o += snprintf(an + o, sizeof(an) - o, "%s%s", o ? "+" : "", kIntActNames[k]);
-				Log("interrupt: %s (variant %d) %s: node %d '%s', %d ms -> %s%s%.3f, actions %s", name,
+				Log("interrupt: %s (variant %d) %s: node %d '%s', %d ms -> %s%s%.3f, actions %s, anim rate x%.3f", name,
 				    static_cast<int>(weapon & 0x1FF), kIntCatNames[cat], node, animName ? animName : "", gdtMs, why,
-				    p >= 0 ? ", point " : "", p >= 0 ? p : 0.0f, a ? an : "none");
+				    p >= 0 ? ", point " : "", p >= 0 ? p : 0.0f, a ? an : "none", sc);
 			}
 			c.key.store(0, std::memory_order_relaxed);
 			c.point = p;
+			c.scale = sc;
 			c.acts = a;
 			c.key.store(key, std::memory_order_release);
 		}
 		point = hit->point;
 		acts = hit->acts;
+		scale = hit->scale;
 		return point >= 0 && acts;
 	}
 
@@ -623,12 +669,57 @@ namespace
 		return a;
 	}
 
+	// The sprint-out in hand (state 13 of the sprint machine, see the header): its anim, the timer left and the time it
+	// counted down from (sprintOutTime, halved when the engine halves it). false: not in a sprint-out.
+	bool IntSprintOutNow(const uint8_t *ps, uint64_t weapon, int &anim, int &left, int &gdtMs)
+	{
+		if (*reinterpret_cast<const int32_t *>(ps + kIntPsSprintState) != kIntSprintOut)
+			return false;
+		left = *reinterpret_cast<const int32_t *>(ps + kIntPsSprintTime);
+		anim = *reinterpret_cast<const uint16_t *>(ps + kIntPsWeapAnim) & 0x1FFF;
+		if (left <= 0 || (anim != kIntAnimSprintOut && anim != kIntAnimSprintOutEmpty))
+			return false;
+		const uint8_t *variant = IntVariant(weapon);
+		const uint8_t *def = variant ? *reinterpret_cast<uint8_t *const *>(variant + kIntVarDef) : nullptr;
+		gdtMs = def ? *reinterpret_cast<const int32_t *>(def + kIntDefSprintOutTime) : 0;
+		if (ps[kIntPsSprintFlags] & 1)
+			gdtMs = static_cast<int>(static_cast<float>(gdtMs) * 0.5f);
+		return gdtMs > 0 && left <= gdtMs;
+	}
+
+	// sprint_out: the sprint timer runs out now, the engine's own finish (state 13 -> 0, idle anim) does the rest.
+	void IntSprintOutInterrupt(uint8_t *pm, uint8_t *ps)
+	{
+		const uint64_t weapon = *reinterpret_cast<const uint64_t *>(ps + kIntPsWeapon);
+		int anim, left, gdtMs;
+		if (!(weapon & 0x1FF) || !IntSprintOutNow(ps, weapon, anim, left, gdtMs) || left <= 1)
+			return;
+		const uint8_t pending = IntPending(pm, ps) & ~kIaSprint;
+		if (!pending)
+			return;
+		const int node = reinterpret_cast<IntAnimToNodeFn>(g_base + kIntAnimToNode)(ps, anim, weapon, 0, 0);
+		float point, scale;
+		uint8_t acts;
+		if (!IntPointFor(ps, weapon, kIcSprintOut, node, gdtMs, point, acts, scale) || !(pending & acts))
+			return;
+		const float elapsed = 1.0f - static_cast<float>(left) / static_cast<float>(gdtMs);
+		if (elapsed + 1e-4f < point)
+			return;
+		*reinterpret_cast<int32_t *>(ps + kIntPsSprintTime) = 1;
+		if ((pending & acts & kIaReload) && *reinterpret_cast<int32_t *>(ps + kIntPsQueued) == 0)
+			*reinterpret_cast<int32_t *>(ps + kIntPsQueued) = kIntQueuedReload;
+		if (g_intDebug)
+			Log("interrupt: client %d sprint_out (anim %d) at %.3f (point %.3f, %d of %d ms left), pending 0x%x allowed 0x%x",
+			    *reinterpret_cast<const int32_t *>(ps + kIntPsClientNum), anim, elapsed, point, left, gdtMs, pending, acts);
+	}
+
 	// Right before PM_Weapon for hand 0.
 	void IntBeforePmWeapon(uint8_t *pm)
 	{
 		uint8_t *ps = *reinterpret_cast<uint8_t **>(pm + kIntPmPs);
 		if (!ps)
 			return;
+		IntSprintOutInterrupt(pm, ps);
 		int32_t &weaponTime = *reinterpret_cast<int32_t *>(ps + kIntPsWeaponTime);
 		const int state = *reinterpret_cast<const int32_t *>(ps + kIntPsWeaponState);
 		if (weaponTime <= 1 || *reinterpret_cast<const int32_t *>(ps + kIntPsWeaponDelay) != 0)
@@ -657,9 +748,9 @@ namespace
 		// Sanity: the timer counts down from the GDT time, so it can't be above it (a wrong node-time guess would show here).
 		if (gdtMs > 0 && weaponTime > gdtMs)
 			return;
-		float point;
+		float point, scale;
 		uint8_t acts;
-		if (gdtMs <= 0 || !IntPointFor(ps, weapon, cat, node, gdtMs, point, acts) || !(pending & acts))
+		if (gdtMs <= 0 || !IntPointFor(ps, weapon, cat, node, gdtMs, point, acts, scale) || !(pending & acts))
 			return;
 		// Elapsed in the engine's own units: weaponTime counts down from the GDT time (perks speed the countdown up,
 		// 0x1427B4AC0, they don't change the start value), so the fraction is exact with Speed Cola / Fast Hands too.
@@ -674,6 +765,76 @@ namespace
 			Log("interrupt: client %d %s (state %d, anim %d) at %.3f (point %.3f, %d of %d ms left), pending 0x%x allowed 0x%x",
 			    *reinterpret_cast<const int32_t *>(ps + kIntPsClientNum), kIntCatNames[cat], state, anim, elapsed, point,
 			    before, gdtMs, pending, acts);
+	}
+
+	// ---- state_timer_end: the viewmodel node's rate (client, once per frame) -------------------------------------------
+	// The engine sets a leaf's rate (XAnimInfo +0x24) from anim length / state time when the anim starts. In a state whose
+	// rule has a scale T (< 1), the rate is multiplied by T so the anim's frame at T lands on the state's end. Idempotent:
+	// a rate that isn't the one written last is the engine's new value (a new anim, or it rewrote it) and becomes the base;
+	// a rate equal to the one written last keeps its stored base (no compounding if the engine doesn't re-set it).
+	void IntVmFrame(uint8_t *ps, uint8_t *vm)
+	{
+		if (!g_intEnable || !g_intHooked)
+			return;
+		const uint64_t weapon = *reinterpret_cast<const uint64_t *>(ps + kIntPsWeapon);
+		if (!(weapon & 0x1FF))
+			return;
+		int anim, left, gdtMs = 0, cat = -1;
+		if (IntSprintOutNow(ps, weapon, anim, left, gdtMs))
+			cat = kIcSprintOut;
+		else
+		{
+			if (*reinterpret_cast<const int32_t *>(ps + kIntPsWeaponTime) <= 0)
+				return;
+			anim = *reinterpret_cast<const uint16_t *>(ps + kIntPsWeapAnim) & 0x1FFF;
+			cat = IntCategory(*reinterpret_cast<const int32_t *>(ps + kIntPsWeaponState), anim, weapon);
+			if (cat < 0 || cat == kIcRechamber)  // the rechamber's timer isn't a node's time
+				return;
+		}
+		const int node = reinterpret_cast<IntAnimToNodeFn>(g_base + kIntAnimToNode)(ps, anim, weapon, 0, 0);
+		if (cat != kIcSprintOut)
+			gdtMs = IntNodeTime(ps, weapon, node);
+		float point, scale;
+		uint8_t acts;
+		if (gdtMs <= 0 || !IntPointFor(ps, weapon, cat, node, gdtMs, point, acts, scale) || scale >= 0.999f)
+			return;
+		void *dobj = *reinterpret_cast<void **>(vm + kVmDObj);
+		void *tree = dobj ? *reinterpret_cast<void **>(dobj) : nullptr;
+		const uint32_t info = tree ? XGetInfo(tree, static_cast<uint32_t>(node)) : 0;
+		if (!info)
+			return;
+		uint8_t *leaf = At<uint8_t>(kXAnimInfo + 0x58 * static_cast<size_t>(info));
+		if (!*reinterpret_cast<const uint32_t *>(leaf + 0x30))  // not a leaf
+			return;
+		float &rate = *reinterpret_cast<float *>(leaf + 0x24);
+		struct Written
+		{
+			uint32_t info;
+			float base, written;
+		};
+		static Written s_w[8];
+		Written *w = nullptr;
+		for (Written &e : s_w)
+			if (e.info == info)
+				w = &e;
+		if (!w)
+		{
+			for (Written &e : s_w)
+				if (!e.info && !w)
+					w = &e;
+			if (!w)
+				w = &s_w[info & 7];
+			*w = {info, 0, -1};
+		}
+		const float base = rate == w->written ? w->base : rate;
+		if (!(base > 0))
+			return;
+		const float want = base * scale;
+		if (g_intDebug && rate != w->written)
+			Log("interrupt: %s node %d: anim rate %.4f -> %.4f (x%.3f, state_timer_end)", kIntCatNames[cat], node, base, want, scale);
+		w->base = base;
+		w->written = want;
+		rate = want;
 	}
 
 	// interrupt_trace=1: hand 0's weapon state / anim changes per ps (server and client prediction replay the same
@@ -834,6 +995,7 @@ namespace
 			FlushInstructionCache(GetCurrentProcess(), site, 5);
 		}
 		g_intHooked = true;
+		g_intVmFrame = &IntVmFrame;
 		Log("interrupt: hooked both PM_Weapon calls; %d weapon line(s), %d alias(es) seen%s", g_intCount, g_intAliasCount,
 		    g_intDebug ? ", interrupt_debug=1" : "");
 		for (int i = 0; i < g_intCount; i++)

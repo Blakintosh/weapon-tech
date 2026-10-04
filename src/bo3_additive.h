@@ -269,6 +269,7 @@ namespace
 	bool LocomotionConfigured();
 	void ApplyLocomotion(uint8_t *ps, uint8_t *vm, double now);
 	void (*g_slideVmFrame)(uint8_t *ps, uint8_t *vm, double now);  // bo3_slide.h sets it when the MW slide is installed
+	void (*g_intVmFrame)(uint8_t *ps, uint8_t *vm);  // bo3_interrupt.h sets it with the PM_Weapon hook (state_timer_end rate)
 	// bo3_slots.h (included by weapon_tech.h): purpose slots
 	int ParseSlotAdditive(const char *value, AdditiveConfig &c);
 	bool SlotLiveTuning(const char *value);
@@ -2373,6 +2374,8 @@ namespace
 				ApplyLocomotion(ps, vm, game);
 				if (g_slideVmFrame)
 					g_slideVmFrame(ps, vm, game);  // the MW slide gesture layer (bo3_slide.h)
+				if (g_intVmFrame)
+					g_intVmFrame(ps, vm);  // state_timer_end: the reload / raise anim's rate (bo3_interrupt.h)
 			}
 			{
 				PerfScope t(kPtIk);
