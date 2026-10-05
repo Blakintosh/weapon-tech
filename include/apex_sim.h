@@ -10,6 +10,8 @@
  *     and a writer never writes past it, so structs grow at the end and old modules and old Apex keep working;
  *   - the ABI version is a major number: Apex refuses a module whose apex_sim_abi_version() it doesn't know;
  *   - one apex_sim object per previewed weapon; Apex calls it from one thread at a time (the UI thread);
+ *   - Apex zero-fills every struct it passes out and sets its size before each call, and passes no NULL pointer
+ *     except kv when count is 0;
  *   - exported with C linkage, __cdecl, 64-bit Windows.
  *
  * The manifest names the module file (`simulator.module`, relative to the extension folder).
@@ -32,7 +34,8 @@ extern "C" {
 #define APEX_SIM_ABI_VERSION 1u
 
 /* One effective extension value of the previewed weapon, exactly as Apex shows it (raw: backslashes literal).
- * Numbered groups arrive as their individual keys, in row order, e.g. wtKick1, wtKick2... */
+ * Numbered groups arrive as their individual keys, in row order, e.g. wtKick1, wtKick2... An array element, so it has
+ * no size field: its layout is fixed for ABI 1. */
 typedef struct ApexSimKv
 {
 	const char *key;
@@ -69,7 +72,10 @@ enum
 };
 
 /* Per-step output, all in the engine's viewmodel space (degrees, inches), added to the pose Apex already draws:
- * view* moves the camera (the whole viewmodel and the world move with it), gun* moves only the viewmodel. */
+ * view* moves the camera (the whole viewmodel and the world move with it), gun* moves only the viewmodel.
+ *
+ * Sign conventions are the engine's: negative pitch is up, positive yaw is left;
+ * viewOrigin is in view axes (x forward, y left, z up); gunOrigin likewise in viewmodel axes. */
 typedef struct ApexSimOutput
 {
 	uint32_t size;
@@ -84,10 +90,11 @@ typedef struct ApexSimOutput
 /* The ABI version this module implements. Called first; nothing else is called if Apex does not know it. */
 APEX_SIM_API uint32_t apex_sim_abi_version(void);
 
+/* Returns 0 on success; anything else and Apex uses nothing more from the module. */
 APEX_SIM_API int apex_sim_info(ApexSimInfo *out);
 
 /* Create the simulation for one weapon from its effective extension values. Returns NULL and writes a short plain
- * message into err (capacity errCap) when the weapon can't be simulated at all. */
+ * message into err (capacity errCap, its NUL included) when the weapon can't be simulated at all. */
 APEX_SIM_API void *apex_sim_create(const ApexSimKv *kv, uint32_t count, char *err, uint32_t errCap);
 
 /* Back to the state right after create (a fresh burst): shot counter, springs, noise sequence. */
