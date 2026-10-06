@@ -502,14 +502,17 @@ namespace
 			snprintf(what, sizeof(what), "ads %.2f: a dir 0 kick goes up (negative pitch) and the springs come back to exactly 0", ads);
 			Check(up && back, what);
 		}
-		// output = spring angles while there are no patterns and no tilt
+		// output = spring angles while there are no patterns and no tilt: the gun's of this step, the view's of the step
+		// before (the camera shows the previous frame's kickAngles in game)
 		Weapon w(k);
 		ApexSimOutput o = w.Run(1.0f / 120, 0.0f, 1);
+		WtSimDebug d0 = w.State();
+		Check(o.viewAngles[0] == 0 && o.viewAngles[1] == 0 && d0.viewKick[0] < 0, "the shot's own step still shows the view at rest");
 		o = w.Run(1.0f / 120, 0.0f, 0);
 		WtSimDebug d = w.State();
-		Check(Same(o.viewAngles[0], d.viewKick[0]) && Same(o.viewAngles[1], d.viewKick[1]) && o.viewAngles[2] == 0 &&
+		Check(Same(o.viewAngles[0], d0.viewKick[0]) && Same(o.viewAngles[1], d0.viewKick[1]) && o.viewAngles[2] == 0 &&
 		          Same(o.gunAngles[0], d.gunKick[0]) && Same(o.gunAngles[1], d.gunKick[1]) && o.viewAngles[0] < 0,
-		      "view and gun angles are the spring angles");
+		      "view angles are the previous step's spring angles, gun angles this step's");
 		Check(o.supported == (APEX_SIM_VIEW_ANGLES | APEX_SIM_VIEW_ORIGIN | APEX_SIM_GUN_ANGLES | APEX_SIM_GUN_ORIGIN) && !o.note[0],
 		      "all four outputs supported, no note");
 	}

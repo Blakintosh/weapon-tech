@@ -297,6 +297,11 @@ namespace
 		w.lastSpringTime = now;
 		if (frame > 0.2f)
 			frame = 0.2f;
+		// The camera shows the kickAngles of the frame before: the engine has added cg kickAngles to the refdef view by the
+		// time the anim hook writes this frame's spring angles (measured in game, docs/APEX_SIM.md "Verified in game": the
+		// view's angles at ViewAxisHook were the previous frame's spring angles to the angle quantum, 0.0055 deg, on every
+		// frame, while the patterns and the gun are this frame's).
+		const float viewShown[2] = {w.viewKick.angles[0], w.viewKick.angles[1]};
 		// 1708-1710. KickReturn (1725-1726) moves the player's own aim from their input: not simulated (see the note).
 		if (w.hasSpring[0])
 			Iw8KickAdvance(w.viewKick, w.springs[0][a > 0.5f ? 1 : 0], frame * 1000.0f);
@@ -311,14 +316,15 @@ namespace
 			Iw8KickAdvanceGun(w.gunKick, g, frame);
 		}
 
-		// View: the spring's angles are cg kickAngles (1714-1722), which the engine adds to the view; ViewAxisHook adds the
-		// VIEW_ANGLES / VIEW_ORIGIN patterns scaled by cam_shake (2633-2639, 2650-2653; the wop_debug terms are 0).
+		// View: the spring's angles are cg kickAngles (1714-1722), which the engine adds to the view one frame late (above);
+		// ViewAxisHook adds the VIEW_ANGLES / VIEW_ORIGIN patterns scaled by cam_shake (2633-2639, 2650-2653; the wop_debug
+		// terms are 0), this frame's.
 		const float py = s.camShake[0], roll = s.camShake[1], os = s.camShake[2];
 		float pitch = w.viewAngles[0] * py;
 		if (s.camPitchUp)
 			pitch = -fabsf(pitch);
-		o.viewAngles[0] = w.viewKick.angles[0] + pitch;
-		o.viewAngles[1] = w.viewKick.angles[1] + w.viewAngles[1] * py;
+		o.viewAngles[0] = viewShown[0] + pitch;
+		o.viewAngles[1] = viewShown[1] + w.viewAngles[1] * py;
 		o.viewAngles[2] = w.viewAngles[2] * roll;
 		for (int i = 0; i < 3; i++)
 			o.viewOrigin[i] = w.viewOrigin[i] * os;  // view space (forward, left, up), before the axis turns it into world
