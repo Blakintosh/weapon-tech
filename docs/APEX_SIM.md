@@ -17,7 +17,11 @@ reads or writes engine memory: it is mirrored in a few dozen lines, each block c
 | `src/sim/wt_sim_debug.h` | the one export outside the ABI (`weapon_tech_sim_debug`), for the tests and the CSV |
 | `src/sim/sim_test.cpp` | `weapon_tech_sim_test.exe`: the checks, and timeline CSVs |
 | `build_sim.ps1` | builds both, checks the imports, runs the tests |
-| `tools/apex_sim_package.patch` | proposed change to `tools/package.ps1` (not applied) |
+| `kit/apex/extension.json` | the manifest Apex reads, generated (below) |
+| `tools/gen_apex_manifest.py` | generates the manifest from the key table and guards its coverage |
+| `tools/wtenabled.patch` | proposed change to `wt_cfgv2.h` for the `wtEnabled` switch (not applied) |
+
+End users: `docs/APEX_EXTENSION.md`.
 
 ## Building
 
@@ -44,7 +48,8 @@ it. weapon-tech's id is `weapon-tech`; the manifest names the module:
     weapon_tech_sim.dll
 ```
 
-`apex_sim_info` reports id `weapon-tech` (it must match the manifest) and version `<WT_VERSION_STRING>-sim`. Apex asks
+The manifest is `kit/apex/extension.json`, generated (see "The manifest"). `apex_sim_info` reports id `weapon-tech` (it
+must match the manifest) and version `<WT_VERSION_STRING>-sim`. Apex asks
 the user once before it first loads the DLL (naming the extension and the file), remembers the answer by the file's
 hash and asks again when the hash changes, so every rebuild is asked about again.
 
@@ -180,12 +185,46 @@ the same headers, so they pass after a maths change unless the glue no longer fi
 - a new `wt*` recoil key appears in `kWtcTails` / `kWtcComposite` (wt_cfgv2.h already maps it; check whether the glue
   must use it).
 
+Any new or changed `wt*` key also needs `python tools/gen_apex_manifest.py`: its guard fails until the key has data in
+the generator (or a reason in `EXCLUDED`), and `package.ps1` refuses a stale manifest.
+
+## The manifest
+
+weapon-tech owns the manifest and generates it from its own key table, so the two can't drift:
+
+```
+python tools/gen_apex_manifest.py            # writes kit/apex/extension.json
+python tools/gen_apex_manifest.py --check    # writes nothing; fails if it is stale or the guard fails
+```
+
+It reads `kWtcTails`, `kWtcComposite` and `kWtcLists` from `wt_cfgv2.h`, the version from `wt_version.h`, and the
+`[weapon:<name>]` and `[features]` tables of `docs/CONFIG_REFERENCE.md` (row counts such as `wtKick1 ... wtKick24` become
+the tables' `max`, the "Becomes" column the cfg line in each tooltip). How each key looks in Apex (kind, label, range,
+default, choices) is the generator's data, each constraint citing the doc or source line it comes from; where neither
+says, the field has no range or default. A default is given only where writing the key with it configures
+weapon_tech.dll as leaving it out does, because a build tool reading the `.gdtx` falls back to the manifest default.
+
+The guard fails when a `wt*` key of the header or the docs table is neither in the data nor in `EXCLUDED` (with its
+reason), when the data has a key the table doesn't (`PENDING` holds `wtEnabled` until `tools/wtenabled.patch` lands),
+when the docs table and the header disagree, or when a key sits in a section its group switch doesn't gate. The
+manifest's header comment lists what the format can't express (labelled `wtWop#` rows, comma-joined `wtInterrupt#`
+rules, the presence switch `wtAmmoHideReverse`).
+
+Run it after any change to the key table; `package.ps1` refuses a stale manifest.
+
 ## Shipping it
 
-Proposed, not applied (`tools/apex_sim_package.patch`, applies to `tools/package.ps1` at the current commit):
-`package.ps1` runs `build_sim.ps1` after `build.bat` (a failing test stops the release), and when
-`kit\apex\extension.json` exists it ships `apex\weapon-tech\extension.json` + `weapon_tech_sim.dll` in the zip and
-mentions it in INSTALL.txt. `kit\apex\extension.json` is weapon-tech's generated manifest (from `kWtcTails`, as the
-extension design asks; Apex's test fixture `Apex.Shots/Fixtures/extensions/weapon-tech/extension.json` is the current
-draft) with `"simulator": { "module": "weapon_tech_sim.dll" }` added. A later `kit\install.ps1 -Apex` could copy the
-folder to `%AppData%\Apex\extensions\weapon-tech\`; the user is asked by Apex before the DLL first loads either way.
+`tools/package.ps1` runs `build_sim.ps1` after `build.bat` (a failing test stops the release), checks the manifest with
+`gen_apex_manifest.py --check`, and ships `apex\weapon-tech\extension.json` + `weapon_tech_sim.dll` in the zip (not
+`kit\apex\` a second time); INSTALL.txt points at `docs\APEX_EXTENSION.md`. Users copy the folder to
+`%AppData%\Apex\extensions\`, or run `kit\install.bat <map> -Apex`, which copies it from the release (or, in a
+checkout, `kit\apex\extension.json` and `build\sim\weapon_tech_sim.dll`). Apex asks before the DLL first loads either
+way.
+
+## wtEnabled
+
+Apex turns the extension on per weapon with `wtEnabled` (`enabledBy`; default off, inherited from the parent).
+`tools/wtenabled.patch` (not applied) makes `wt_cfgv2.h` consume it: off drops the whole `[weapon:]` section and its
+guns-list overrides, absent or on reads the section as today; it also applies the group switches (`wtRecoil` ...) at
+the section's end, so a compiler writing keys in sorted order doesn't lose them. The GDT compiler should write a
+`[weapon:<name>]` section only for weapons it is on for. The patch's header has the details and what was checked.
