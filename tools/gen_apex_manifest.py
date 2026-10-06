@@ -693,6 +693,13 @@ def render(manifest, tails, comp, doc_keys):
     return head + '\n'.join(lines) + '\n'
 
 
+def shown(path):
+    try:
+        return os.path.relpath(path, ROOT)
+    except ValueError:  # another drive
+        return path
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--check', action='store_true', help='write nothing; fail if the file is stale')
@@ -724,21 +731,21 @@ def main():
     old = None
     if os.path.exists(a.out):
         with open(a.out, encoding='utf-8', newline='') as f:
-            old = f.read()
+            old = f.read().replace('\r\n', '\n')  # a checkout may have made it CRLF (core.autocrlf)
     if a.check:
         if old != text:
-            print(f'gen_apex_manifest: {os.path.relpath(a.out, ROOT)} is stale: run python tools/gen_apex_manifest.py',
+            print(f'gen_apex_manifest: {shown(a.out)} is stale: run python tools/gen_apex_manifest.py',
                   file=sys.stderr)
             sys.exit(1)
-        print(f'gen_apex_manifest: {os.path.relpath(a.out, ROOT)} is current')
+        print(f'gen_apex_manifest: {shown(a.out)} is current')
         return
     if old == text:
-        print(f'gen_apex_manifest: {os.path.relpath(a.out, ROOT)} unchanged')
+        print(f'gen_apex_manifest: {shown(a.out)} unchanged')
         return
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
     with open(a.out, 'w', encoding='utf-8', newline='\n') as f:
         f.write(text)
-    print(f'gen_apex_manifest: wrote {os.path.relpath(a.out, ROOT)}')
+    print(f'gen_apex_manifest: wrote {shown(a.out)}')
 
 
 if __name__ == '__main__':
