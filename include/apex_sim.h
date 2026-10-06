@@ -8,11 +8,36 @@
  *   - plain C, flat structs, no callbacks, no pointers kept past a call, all strings UTF-8 and NUL-terminated;
  *   - every struct starts with `size` (bytes, filled by the caller); a reader never reads past the size it was given,
  *     and a writer never writes past it, so structs grow at the end and old modules and old Apex keep working;
- *   - the ABI version is a major number: Apex refuses a module whose apex_sim_abi_version() it doesn't know;
- *   - one apex_sim object per previewed weapon; Apex calls it from one thread at a time (the UI thread);
+ *   - Apex always passes a size at least the ABI 1 sizeof of each struct, so a module may read and write every ABI 1
+ *     member without checking (a larger size only means a newer Apex with more members after them);
+ *   - the ABI version is a major number: Apex refuses a module whose apex_sim_abi_version() it doesn't know, and one
+ *     whose ApexSimInfo.abi differs from what apex_sim_abi_version() returned;
+ *   - one apex_sim object per previewed weapon, and several may be alive at once (two previews, or a new one made
+ *     before the old one is destroyed): keep no per-weapon state in globals;
  *   - Apex zero-fills every struct it passes out and sets its size before each call, and passes no NULL pointer
  *     except kv when count is 0;
  *   - exported with C linkage, __cdecl, 64-bit Windows.
+ *
+ * Process rules (the module runs inside Apex, so these keep Apex working):
+ *   - no exception may leave a call: catch every C++ exception and never let an SEH exception (an access violation
+ *     included) escape; an exception crossing into Apex ends it;
+ *   - leave the floating-point control state as you found it on return from every call (MXCSR and the x87 control
+ *     word: rounding, precision, exception masks, flush-to-zero, denormals-are-zero). Apex's renderer must stay
+ *     bit-exact with APE's: Apex checks MXCSR after every call, puts it back, and counts a change as a failed call;
+ *   - start no thread that outlives the call that started it: Apex unloads the module (FreeLibrary) when it closes,
+ *     and a thread still running its code then crashes Apex;
+ *   - load no other DLL at run time (LoadLibrary): the user agreed to load one file, by its hash. Apex refuses a module
+ *     whose import table names any DLL Windows doesn't supply, but can't see what it loads by itself;
+ *   - never write GDTs or .gdtx files: only Apex's save path does, when the user saves.
+ *
+ * Time (Apex can't interrupt a call, so a module that doesn't return hangs Apex):
+ *   - every call runs on Apex's UI thread, the one that draws its window;
+ *   - apex_sim_step runs once per display frame while something moves and must return in about a millisecond;
+ *   - apex_sim_create runs on every edit to the weapon's values (150 ms after the last), apex_sim_destroy when a preview
+ *     closes or is remade: both must return quickly, well under a second;
+ *   - a module must never block: no waiting on locks, files, the network or other threads;
+ *   - Apex counts a step over 50 ms, or a create over a second, with the failed steps (ten in a row turn the module
+ *     off until Apex restarts) and names the module to the user once.
  *
  * The manifest names the module file (`simulator.module`, relative to the extension folder).
  */
@@ -90,11 +115,14 @@ typedef struct ApexSimOutput
 /* The ABI version this module implements. Called first; nothing else is called if Apex does not know it. */
 APEX_SIM_API uint32_t apex_sim_abi_version(void);
 
-/* Returns 0 on success; anything else and Apex uses nothing more from the module. */
+/* Returns 0 on success; anything else and Apex uses nothing more from the module. `abi` must equal what
+ * apex_sim_abi_version() returned, and `id` the manifest id exactly: Apex compares the bytes up to the NUL as they are,
+ * without trimming or changing case ("weapon-tech " is not "weapon-tech"). */
 APEX_SIM_API int apex_sim_info(ApexSimInfo *out);
 
 /* Create the simulation for one weapon from its effective extension values. Returns NULL and writes a short plain
- * message into err (capacity errCap, its NUL included) when the weapon can't be simulated at all. */
+ * message into err (capacity errCap, its NUL included) when the weapon can't be simulated at all. When it returns
+ * non-NULL, Apex ignores err: the module may leave it untouched. */
 APEX_SIM_API void *apex_sim_create(const ApexSimKv *kv, uint32_t count, char *err, uint32_t errCap);
 
 /* Back to the state right after create (a fresh burst): shot counter, springs, noise sequence. */
