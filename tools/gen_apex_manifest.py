@@ -120,8 +120,10 @@ def spring_parts(gun):
     ]
 
 
+# bo3_wop.h WopEase (u^3, 1-(1-u)^3, u^4, ..., any other value linear); tools/iw8_wop_cfg.py INTERP names them
+# WOBIT_LINEAR, WOBIT_CUBIC_EASE_IN, ... in the same order.
 EASE = [L(0, 'Linear'), L(1, 'Ease in (cubic)'), L(2, 'Ease out (cubic)'), L(3, 'Ease in (quartic)'),
-        L(4, 'Ease out (quartic)'), L(5, 'Ease in (exponential)'), L(6, 'Ease out (exponential)')]  # bo3_wop.h WopEase
+        L(4, 'Ease out (quartic)'), L(5, 'Ease in (exponential)'), L(6, 'Ease out (exponential)')]
 
 
 def curve_parts():
@@ -390,7 +392,7 @@ SECTIONS = [
             {
                 'key': 'wtWop#', 'label': 'Patterns',
                 'description': 'IW8 offset patterns, a row each: a shape times a strength times its curve, added to the '
-                               'view or the gun. tools/iw8_wop_cfg.py prints rows from an IW8 weapon; paste them here.',
+                               'view or the gun.',
                 'columns': [
                     C('curve', 'choice', 'Curve', 'The curve that fades the pattern in and out.',
                       choices=[L(0, 'Hold fire, slow'), L(1, 'Hold fire, fast'), L(2, 'Kick'), L(3, 'Snap decay'),

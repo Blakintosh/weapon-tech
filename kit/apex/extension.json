@@ -1061,7 +1061,7 @@
           "key": "wtWop#",
           "label": "Patterns",
           "max": 16,
-          "description": "IW8 offset patterns, a row each: a shape times a strength times its curve, added to the view or the gun. tools/iw8_wop_cfg.py prints rows from an IW8 weapon; paste them here.",
+          "description": "IW8 offset patterns, a row each: a shape times a strength times its curve, added to the view or the gun.",
           "columns": [
             {
               "name": "curve",
