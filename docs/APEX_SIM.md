@@ -330,10 +330,13 @@ falls back to the manifest default; a part never has one, since the game reads e
 that needs every field.
 
 The form, in order: **Weapon tech** (Enabled; the group switches show only while off), **Recoil** (Recoil from, Fire
-time, Burst kick scale, the Kick table with Applies to combining `ads` and `gun`), **Recoil recovery** (the springs and
-gun roll in named parts), **Animation layers**, **Inspect & reloads**, then **Offset patterns** and **More**, which fold
-away until they hold a value. Labels are modder words; Apex shows each key beside its label. Every key of the table is
-in the form: nothing was provably dead (the group switches switch groups off, Pitch scale is a required field, the
+time, the Kick table right after it with Applies to combining `ads` and `gun` and Pitch scale hidden, Burst kick scale),
+**Recoil recovery** (the springs and gun roll in named parts), **Animation layers**, **Inspect & reloads**, then
+**Offset patterns** (the six curves, the Patterns table right after them, the camera rows) and **More**, which fold
+away until they hold a value. They stay two: a section opens whole when any row holds a value, and every IW8 port sets
+offset patterns, so one folded group would open the sway strings, ammo hide, old layer keys, hand IK and interrupts on
+every port. Tables are placed with `after`; the export follows the form's order. Labels are modder words; Apex shows each key beside its label. Every key of the table is
+in the form: nothing was provably dead (the group switches switch groups off, Pitch scale is a required field, hidden rather than cut, the
 layer roots and the jog / idle-active slots can't be inferred), so `EXCLUDED` is empty.
 
 Top-level members: `title` (Weapon tech), `offNotice`, `export` (Copy as weapon_tech.cfg, a `[weapon:<asset>]`
@@ -344,11 +347,15 @@ weapon_tech.cfg." It is the generator's `INTERIM_NOTICE`: set it to `None` and r
 The guard fails when a `wt*` key of the header or the docs table is neither in the data nor in `EXCLUDED` (with its
 reason), when the data has a key the table doesn't (`PENDING` holds `wtEnabled` until `tools/wtenabled.patch` lands),
 when the docs table and the header disagree, when a group switch comes after a key it switches off (`wt_cfgv2.h` drops
-only keys that follow it, and the export and the `.gdtx` keep the manifest's order), or when a value in parts or the
+only keys that follow it, and the export keeps the form's order), when a table's `after` names no field of its section,
+when a hidden column isn't in `HIDDEN` with its proof and the same default, or its struct member is read anywhere in
+`src/` but its own `sscanf` (Pitch scale: `bo3_wop.h` parses `k.pitchScale` and `WopShotKick` never reads it), or when
+a value in parts or the
 kick or pattern table doesn't cover its documented cfg line field for field (the count, and the names where the docs
 give them; the manifest's header lists each mapping). The manifest's header comment also lists what the format can't
-express (the required but unused Pitch scale, the old layer keys that can't be table rows, labelled `wtWop#` rows,
-comma-joined `wtInterrupt#` rules, the presence switch `wtAmmoHideReverse`).
+express (the old layer keys that can't be table rows, labelled `wtWop#` rows,
+comma-joined `wtInterrupt#` rules, the presence switch `wtAmmoHideReverse`, the unused parts ADS end and Gasp, which
+parts can't hide) and each hidden column with its proof.
 
 Run it after any change to the key table; `package.ps1` refuses a stale manifest.
 
