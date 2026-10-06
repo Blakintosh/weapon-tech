@@ -35,7 +35,8 @@ The coverage guard (run on every call, --check included) fails when:
   - the data (so the manifest) has a key that isn't in the key table (PENDING lists keys proposed but not adopted);
   - the docs table and the header disagree on the key set;
   - a group switch (wtRecoil, ...) comes after a key it switches off (wt_cfgv2.h reads them in file order, and Apex's
-    export and the .gdtx follow the manifest's order);
+    export follows the form's order, tables where 'after' places them);
+  - a table's 'after' names no field of its own section;
   - a hidden column isn't in HIDDEN, has another default, is combined, or its struct member is read anywhere in src/
     but its own sscanf (or no sscanf fills it any more);
   - a value in parts, or the kick or offset-pattern table, doesn't cover its cfg line's documented format field for
@@ -231,7 +232,8 @@ SECTIONS = [
         ],
         'records': [
             {
-                'key': 'wtKick#', 'label': 'Kick',
+                # Right after Fire time: the rows are the kick; Burst kick scale, below, scales them.
+                'key': 'wtKick#', 'label': 'Kick', 'after': 'wtFireTimeMs',
                 'description': 'The kick of each shot, a row per mode and starting shot. A shot uses its mode\'s row with '
                                'the highest From shot at or below it (a tie goes to the later row). With no row for a '
                                'mode, the game\'s own kick applies there.',
@@ -403,7 +405,8 @@ SECTIONS = [
         ],
         'records': [
             {
-                'key': 'wtWop#', 'label': 'Patterns',
+                # Right after the six curves the rows name; the camera rows below apply to all of them.
+                'key': 'wtWop#', 'label': 'Patterns', 'after': 'wtWopCurveAlwaysOn',
                 'description': 'IW8 offset patterns, a row each: a shape times a strength times its curve, added to the '
                                'view or the gun.',
                 'columns': [
@@ -735,13 +738,20 @@ def doc_fields(fmt, pre):
 
 # ---- the guard and the manifest -------------------------------------------------------------------------------------
 def manifest_keys():
-    """{key: (section, item, 'field' | 'record')} in manifest order (the order Apex exports and writes them)."""
+    """{key: (section, item, 'field' | 'record')} in the form's order, which Apex exports in: each section's fields,
+    each followed by the tables placed after it ('after'), then its other tables."""
     out = {}
     for s in SECTIONS:
+        records = s.get('records', [])
+        fields = [f['key'] for f in s.get('fields', [])]
         for f in s.get('fields', []):
             out[f['key']] = (s, f, 'field')
-        for r in s.get('records', []):
-            out[r['key']] = (s, r, 'record')
+            for r in records:
+                if r.get('after') == f['key']:
+                    out[r['key']] = (s, r, 'record')
+        for r in records:
+            if r.get('after') not in fields:
+                out[r['key']] = (s, r, 'record')
     return out
 
 
@@ -821,6 +831,12 @@ def guard(tails, comp, doc_keys, maxima, features, unresolved, formats, src):
         for f in s.get('fields', []):
             if f.get('feature') and f['feature'] not in features:
                 errors.append(f'{f["key"]} names [features] {f["feature"]}, which the docs [features] table lacks')
+    # A table sits after a field of its own section, or Apex notes it and puts it last.
+    for s in SECTIONS:
+        fields = [f['key'] for f in s.get('fields', [])]
+        for r in s.get('records', []):
+            if 'after' in r and r['after'] not in fields:
+                errors.append(f'{r["key"]}: after names {r["after"]}, which is not a field of {s["title"]}')
     # Hidden columns: listed in HIDDEN with their proof, the same default, not combined, and still unread in src/.
     hidden = set()
     for k, (s, item, what) in have.items():

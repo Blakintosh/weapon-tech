@@ -8,8 +8,8 @@
 // proposed; 0 excluded.
 // Proposed: wtEnabled: tools/wtenabled.patch (not applied): wt_cfgv2.h consumes it and drops a [weapon:] section set off.
 // Values in parts and tables, checked field for field against the documented cfg lines:
-//   wtKickPct -> wop_kickpct=<w>,startBullets,endBullets,hipGunStart,hipGunEnd,hipViewStart,hipViewEnd,adsGunStart,adsGunEnd,adsViewStart,adsViewEnd
 //   wtKick# -> wop_kick=<w>,ads,gun,bullet,dir,dev,sMin,sMax,pitchScale
+//   wtKickPct -> wop_kickpct=<w>,startBullets,endBullets,hipGunStart,hipGunEnd,hipViewStart,hipViewEnd,adsGunStart,adsGunEnd,adsViewStart,adsViewEnd
 //   wtSpringViewHip -> wop_spring=<w>,0,0,accel,retAccelScale,retSpeedCurveScale,maxPitch,maxYaw
 //   wtSpringViewAds -> wop_spring=<w>,0,1,accel,retAccelScale,retSpeedCurveScale,maxPitch,maxYaw
 //   wtSpringGunHip -> wop_spring=<w>,1,0,accel,retAccelScale,retSpeedCurveScale,maxPitch,maxYaw
@@ -196,6 +196,7 @@
           "key": "wtKick#",
           "label": "Kick",
           "max": 24,
+          "after": "wtFireTimeMs",
           "description": "The kick of each shot, a row per mode and starting shot. A shot uses its mode's row with the highest From shot at or below it (a tie goes to the later row). With no row for a mode, the game's own kick applies there.",
           "columns": [
             {"name": "ads", "kind": "toggle", "label": "ADS", "description": "On: aiming down sights; off: at the hip."},
@@ -1063,6 +1064,7 @@
           "key": "wtWop#",
           "label": "Patterns",
           "max": 16,
+          "after": "wtWopCurveAlwaysOn",
           "description": "IW8 offset patterns, a row each: a shape times a strength times its curve, added to the view or the gun.",
           "columns": [
             {
