@@ -381,14 +381,14 @@ namespace
 					    " kick: the game's own recovery isn't simulated");
 				else if (!shown[k])
 					add(std::string(m ? "Add an ADS " : "Add a Hip ") + kSide[k] + " Kick row from shot 1 to see the " +
-					    kSide[k] + " kick" + (m ? " in ADS" : " at the hip"));
+					    kSide[k] + " kick");
 			}
 		}
 		if (s.badCount)
 			add(FormLabel(s.badKey) + (s.badCount > 1 ? " and others can't be read: skipped, as in game"
 			                                          : " can't be read: skipped, as in game"));
 		if (s.noise)
-			add("Noise and spline shapes use a fixed seed here; in game they vary per burst");
+			add("Noise varies per burst in game, not here");
 		if (s.maintain)
 			add("Kick return: aim kept isn't shown");
 		if (!note.empty())

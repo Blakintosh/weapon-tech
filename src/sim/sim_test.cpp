@@ -584,9 +584,9 @@ namespace
 		{
 			Weapon w({{"wtSpringViewAds", "2000,0.1,1,10,10"}, {"wtSpringViewHip", "2000,0.1,1,10,10"}, {"wtKick1", "1,0,3,0,0,10,10,1"}});
 			ApexSimOutput o = w.Run(0.01f, 1.0f, 0);
-			Check(!(o.supported & APEX_SIM_VIEW_ANGLES) && strstr(o.note, "Add an ADS view Kick row from shot 1 to see the view kick in ADS"), "ADS sets only from shot 3: unsupported");
+			Check(!(o.supported & APEX_SIM_VIEW_ANGLES) && strstr(o.note, "Add an ADS view Kick row from shot 1 to see the view kick"), "ADS sets only from shot 3: unsupported");
 			o = w.Run(0.01f, 0.0f, 0);
-			Check(!(o.supported & APEX_SIM_VIEW_ANGLES) && strstr(o.note, "Add a Hip view Kick row from shot 1 to see the view kick at the hip"), "no hip set: unsupported at the hip");
+			Check(!(o.supported & APEX_SIM_VIEW_ANGLES) && strstr(o.note, "Add a Hip view Kick row from shot 1 to see the view kick"), "no hip set: unsupported at the hip");
 		}
 		{
 			Keys k = kCharlie9;
@@ -595,7 +595,7 @@ namespace
 			Weapon w(k);
 			ApexSimOutput o = w.Run(0.01f, 0.0f, 0);
 			Check(w.sim && strstr(o.note, "Kick row 10 can't be read: skipped, as in game"), "a bad row is skipped and named");
-			Check(strstr(o.note, "fixed seed") && strstr(o.note, "Kick return: aim kept isn't shown"), "noise and kick-return notes");
+			Check(strstr(o.note, "Noise varies per burst in game, not here") && strstr(o.note, "Kick return: aim kept isn't shown"), "noise and kick-return notes");
 			Check(strlen(o.note) < sizeof(o.note), "the note fits");
 			printf("  note: %s\n", o.note);
 		}
@@ -625,10 +625,10 @@ namespace
 		Check(note(k, 0) == "Set a Gun spring to see the gun kick: the game's own recovery isn't simulated",
 		      "a view spring only: set a gun spring");
 		k.push_back({"wtSpringGunHip", "600,0.25,1,5,5"});
-		Check(note(k, 0) == "Add a Hip gun Kick row from shot 1 to see the gun kick at the hip",
+		Check(note(k, 0) == "Add a Hip gun Kick row from shot 1 to see the gun kick",
 		      "both springs, a hip view row only: add a Hip gun row (Applies to's words)");
-		Check(note(k, 1) == "Add an ADS view Kick row from shot 1 to see the view kick in ADS; "
-		                    "Add an ADS gun Kick row from shot 1 to see the gun kick in ADS",
+		Check(note(k, 1) == "Add an ADS view Kick row from shot 1 to see the view kick; "
+		                    "Add an ADS gun Kick row from shot 1 to see the gun kick",
 		      "in ADS: add ADS view and ADS gun rows");
 		{
 			Keys bad = k;
@@ -652,14 +652,21 @@ namespace
 		all.push_back({"wtKick10", "1,0,abc"});
 		all.push_back({"wtKickMaintain", "0.5"});
 		note(all, 0);
+		Keys hipRows;  // charlie9 in ADS with its hip rows only: two row notes and the noise note, all of them whole
+		for (const auto &kv : kCharlie9)
+			if (kv.first.rfind("wtKick", 0) != 0 || kv.first == "wtKickPct" || kv.second[0] == '0')
+				hipRows.push_back(kv);
+		Check(note(hipRows, 1) == "Add an ADS view Kick row from shot 1 to see the view kick; Add an ADS gun Kick row from shot 1 "
+		                          "to see the gun kick; Noise varies per burst in game, not here",
+		      "three notes fit the note whole");
 		bool plain = true;
 		for (const std::string &s : said)
 		{
 			for (size_t i = 0; i + 2 < s.size(); i++)
 				plain &= !(s[i] == 'w' && s[i + 1] == 't' && isupper(static_cast<unsigned char>(s[i + 2])));
-			plain &= s.find("BO3") == std::string::npos && s.size() < 160 && (s.empty() || isupper(static_cast<unsigned char>(s[0])));
+			plain &= s.find("BO3") == std::string::npos && s.size() < 159 && (s.empty() || isupper(static_cast<unsigned char>(s[0])));
 		}
-		Check(plain, "no note or create error names a wt* key or BO3, each fits 160 bytes and starts as a sentence");
+		Check(plain, "no note or create error names a wt* key or BO3, none is cut at 160 bytes, each starts as a sentence");
 	}
 
 	void TestSizes()
