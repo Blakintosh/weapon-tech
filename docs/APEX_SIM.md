@@ -55,14 +55,16 @@ hash and asks again when the hash changes, so every rebuild is asked about again
 
 ## What one step does
 
-Apex calls `apex_sim_create` with the weapon's effective values (inheritance resolved, `wtSource` resolved), then
+Apex calls `apex_sim_create` with the weapon's values as its form shows them (its own, else its GDT parent's, else the
+manifest default), then
 `apex_sim_step` per frame with `dt`, `ads` (0..1) and the rounds fired. In order:
 
 1. **Keys -> state** (create only). The values are written as a `[weapon:apex_preview]` section and run through
    `wtc_normalise` (`wt_cfgv2.h`), exactly as the game reads a `[weapon:]` section; the resulting `wop_*` lines go to
    `ParseWop` (`bo3_wop.h`) through `ParseWeaponLine`'s key list, and the `cam_shake=` line through a mirror of
-   `ParseCameraLine`'s per-weapon branch. A line the parser refuses is skipped, as in game, and the note names the
-   key. `wtSource` and empty values are left out (Apex has resolved them).
+   `ParseCameraLine`'s per-weapon branch. A line the parser refuses is skipped, as in game, and the note names it by
+   the form's label ("Kick row 10"). Empty values are left out, and so is `wtSource`: Apex passes this weapon's values,
+   not the other weapon's, so the preview doesn't follow Recoil from (a weapon with nothing else says so).
 2. **Clock.** `now += dt`. The clock starts at 100 s on create and on `apex_sim_reset`.
 3. **Shots** (mirrors `FireRecoilHook`). For each round: a new burst if the last shot was more than
    `1.5 * fireTime + 0.05` s ago; shot number + 1; hip or ADS sets by `ads >= 0.0001` (`bg_viewAndGunKickAdsFrac`);
@@ -97,23 +99,49 @@ Apex calls `apex_sim_create` with the weapon's effective values (inheritance res
 | `wtWop1..16` | `wop` | offset patterns |
 | `wtCamShakeAngles/Roll/Origin/PitchUp` | `cam_shake` | view pattern scales; unset parts are the global default 1, 1, 1, 0 |
 | `wtKickReturn/Maintain/NoDampening` | `wop_kickreturn` | parsed; only the note uses it (kick return isn't simulated) |
-| `wtRecoil` | (gate) | off: create fails, the weapon has no kick |
+| `wtRecoil` | (gate) | off: create fails, the weapon has no kick (the form shows the switch only while it is off) |
 | `wtCameraFree`, `wtSway*`, others | | not used: not recoil, or nothing to animate here |
 
 ## Supported and unsupported
 
 `ApexSimOutput.supported` says which outputs are weapon_tech.dll's alone for the current ADS mode. An output that isn't
-is set to 0 (not half of it) and the note says why.
+is set to 0 (not half of it) and the note says what to do about it.
 
 | Output | Supported when | Otherwise, in game |
 |---|---|---|
-| `VIEW_ANGLES` | a view spring (`wtSpringView*`) and a view kick set for this mode that the first shot reaches (`ads` matching `ads >= 0.0001`, `gun` 0, `bullet <= 1`) | BO3's own view kick integrator runs (on BO3's kick, or on ours without a spring): not simulated |
-| `GUN_ANGLES` | a gun spring and a gun kick set for this mode reached by shot 1 | BO3's own gun kick: not simulated |
+| `VIEW_ANGLES` | a view spring (`wtSpringView*`) and a view kick set for this mode that the first shot reaches (`ads` matching `ads >= 0.0001`, `gun` 0, `bullet <= 1`) | the game's own recovery runs (on the game's kick, or on ours without a spring): not simulated |
+| `GUN_ANGLES` | a gun spring and a gun kick set for this mode reached by shot 1 | the game's own gun kick or recovery: not simulated |
 | `VIEW_ORIGIN` | always (patterns only) | |
 | `GUN_ORIGIN` | always (patterns, pattern pivots, tilt pivot) | |
 
 `apex_sim_create` returns NULL with a message when there is nothing to simulate: no keys, `wtRecoil` off, no
-`wtKick*` / `wtWop*` / `wtSpring*`, kick sets without any spring or pattern (all BO3's own kick), or nothing readable.
+`wtKick*` / `wtWop*` / `wtSpring*` (naming the Recoil from weapon when that is all there is), kick sets without any
+spring or pattern (the game's own recovery takes them), or nothing readable.
+
+"The game's own" is what `FireRecoilHook` leaves in place: without a spring, a kick set's velocity goes to the game's
+recovery; without a set for the mode, the shot keeps the game's kick. Which GDT fields those are isn't proven from the
+hook, so no message names one.
+
+### Notes and messages
+
+Every note and create message uses the labels of the Apex form (`kit/apex/extension.json`), never a `wt*` key, and the
+note is short enough that three parts fit its 160 bytes:
+
+| When | Says |
+|---|---|
+| no spring, kick rows | Set a View and a Gun spring to see the kick: the game's own recovery isn't simulated |
+| no spring, no kick rows | Add Kick rows and springs to see the kick: the game's own kick isn't simulated |
+| one side's spring missing | Set a Gun spring to see the gun kick: the game's own recovery isn't simulated |
+| no row for this mode from shot 1 | Add an ADS view Kick row from shot 1 to see the view kick (Hip / ADS, view / gun, as Applies to says them) |
+| a refused value | Kick row 10 can't be read: skipped, as in game (also Patterns row N, View spring (hip), Curve: kick, ...) |
+| a noise or spline pattern | Noise varies per burst in game, not here |
+| kick return keeps part of the kick | Kick return: aim kept isn't shown |
+| create: nothing set | Nothing to preview yet: add a Kick row and a View or Gun spring, or offset patterns |
+| create: only Recoil from | The recoil comes from `<weapon>` (Recoil from), which the preview doesn't follow: preview that weapon instead |
+| create: kick rows only | Set a View or Gun spring to see the kick: without one the game's own recovery takes it, which isn't simulated |
+| create: Recoil settings off | Recoil settings is off for this weapon (Weapon tech section), so there is nothing to preview |
+
+`FormLabel` in `apex_sim.cpp` holds the labels; change it with the generator's labels.
 
 Not simulated at all, for any weapon:
 
@@ -197,18 +225,35 @@ python tools/gen_apex_manifest.py            # writes kit/apex/extension.json
 python tools/gen_apex_manifest.py --check    # writes nothing; fails if it is stale or the guard fails
 ```
 
-It reads `kWtcTails`, `kWtcComposite` and `kWtcLists` from `wt_cfgv2.h`, the version from `wt_version.h`, and the
-`[weapon:<name>]` and `[features]` tables of `docs/CONFIG_REFERENCE.md` (row counts such as `wtKick1 ... wtKick24` become
-the tables' `max`, the "Becomes" column the cfg line in each tooltip). How each key looks in Apex (kind, label, range,
-default, choices) is the generator's data, each constraint citing the doc or source line it comes from; where neither
-says, the field has no range or default. A default is given only where writing the key with it configures
-weapon_tech.dll as leaving it out does, because a build tool reading the `.gdtx` falls back to the manifest default.
+It reads `kWtcTails`, `kWtcComposite` and `kWtcLists` from `wt_cfgv2.h`, the version from `wt_version.h`, and from
+`docs/CONFIG_REFERENCE.md` the `[weapon:<name>]` table (row counts such as `wtKick1 ... wtKick24` become the tables'
+`max`), the `[features]` table and the per-line formats (`wop_spring=<weapon>,<gun>,<ads>,accel,...`). How each key
+looks in Apex (kind, label, range, default, choices, parts) is the generator's data, each constraint citing the doc or
+source line it comes from; where neither says, the field has no range or default. A default is given only where
+writing the key with it configures weapon_tech.dll as leaving it out does, because a build tool reading the `.gdtx`
+falls back to the manifest default; a part never has one, since the game reads each of those values with one `sscanf`
+that needs every field.
+
+The form, in order: **Weapon tech** (Enabled; the group switches show only while off), **Recoil** (Recoil from, Fire
+time, Burst kick scale, the Kick table with Applies to combining `ads` and `gun`), **Recoil recovery** (the springs and
+gun roll in named parts), **Animation layers**, **Inspect & reloads**, then **Offset patterns** and **More**, which fold
+away until they hold a value. Labels are modder words; Apex shows each key beside its label. Every key of the table is
+in the form: nothing was provably dead (the group switches switch groups off, Pitch scale is a required field, the
+layer roots and the jog / idle-active slots can't be inferred), so `EXCLUDED` is empty.
+
+Top-level members: `title` (Weapon tech), `offNotice`, `export` (Copy as weapon_tech.cfg, a `[weapon:<asset>]`
+section) and `notice`, the interim line "The game doesn't read these yet. Copy this weapon's section into
+weapon_tech.cfg." It is the generator's `INTERIM_NOTICE`: set it to `None` and regenerate when the map build reads the
+`.gdtx` (a linker patch for that is being developed separately).
 
 The guard fails when a `wt*` key of the header or the docs table is neither in the data nor in `EXCLUDED` (with its
 reason), when the data has a key the table doesn't (`PENDING` holds `wtEnabled` until `tools/wtenabled.patch` lands),
-when the docs table and the header disagree, or when a key sits in a section its group switch doesn't gate. The
-manifest's header comment lists what the format can't express (labelled `wtWop#` rows, comma-joined `wtInterrupt#`
-rules, the presence switch `wtAmmoHideReverse`).
+when the docs table and the header disagree, when a group switch comes after a key it switches off (`wt_cfgv2.h` drops
+only keys that follow it, and the export and the `.gdtx` keep the manifest's order), or when a value in parts or the
+kick or pattern table doesn't cover its documented cfg line field for field (the count, and the names where the docs
+give them; the manifest's header lists each mapping). The manifest's header comment also lists what the format can't
+express (the required but unused Pitch scale, the old layer keys that can't be table rows, labelled `wtWop#` rows,
+comma-joined `wtInterrupt#` rules, the presence switch `wtAmmoHideReverse`).
 
 Run it after any change to the key table; `package.ps1` refuses a stale manifest.
 
