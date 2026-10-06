@@ -1,11 +1,14 @@
 <#
 Installs weapon_tech into a Black Ops III usermap.
 
-  install.bat <mapname> [-GameDir <path>] [-Bake] [-Force]
+  install.bat <mapname> [-GameDir <path>] [-Bake] [-Force] [-Apex]
 
   -GameDir  the BO3 folder (the one with usermaps\). Found from Steam if left out.
   -Bake     also bake the cfg into the map as a rawfile (weapon_tech\weapon_tech.cfg + a zone line)
   -Force    replace an edited loader Lua with the kit's (the old one is backed up)
+  -Apex     also install weapon-tech's extension for Apex (the APE replacement): apex\weapon-tech\ of the release
+            (or kit\apex\extension.json + build\sim\weapon_tech_sim.dll in a checkout) to
+            %AppData%\Apex\extensions\weapon-tech\. Close Apex first.
 
 Copies weapon_tech.dll and weapon_tech.cfg into usermaps\<map>\zone\, the loader Lua into usermaps\<map>\ui\t7\utility\,
 and adds the loader's rawfile line to zone_source\<map>.zone (backup first). Never overwrites an existing cfg, and a
@@ -16,6 +19,7 @@ param(
     [string]$GameDir,
     [switch]$Bake,
     [switch]$Force,
+    [switch]$Apex,
     [string]$Dll
 )
 $ErrorActionPreference = 'Stop'
@@ -196,6 +200,30 @@ if ($hit) {
     $csc = Join-Path $mapDir "scripts\zm\$MapName.csc"
     $where = if (Test-Path $csc) { "scripts\zm\$MapName.csc" } else { 'your map''s client script (scripts\zm\<map>.csc)' }
     $manual.Add("ADD THIS LINE at the top of main() in ${where}, then relink the map:`n      $luiLine")
+}
+
+# ---- -Apex: the extension folder for Apex --------------------------------------------------------------------------
+if ($Apex) {
+    $pkg = Join-Path $kit '..\apex\weapon-tech'  # the release zip
+    if (Test-Path (Join-Path $pkg 'extension.json')) { $files = @((Join-Path $pkg 'extension.json'), (Join-Path $pkg 'weapon_tech_sim.dll')) }
+    else { $files = @((Join-Path $kit 'apex\extension.json'), (Join-Path $kit '..\build\sim\weapon_tech_sim.dll')) }  # a checkout
+    foreach ($f in $files) { if (-not (Test-Path $f)) { Fail "-Apex: $f not found (the release's apex\weapon-tech\, or build_sim.ps1 in a checkout)." } }
+    $extDir = Join-Path $env:APPDATA 'Apex\extensions\weapon-tech'
+    New-Dir $extDir
+    $copied = $false
+    foreach ($f in $files) {
+        $leaf = Split-Path $f -Leaf
+        $dst = Join-Path $extDir $leaf
+        if (Same-File $f $dst) { Same "Apex: extensions\weapon-tech\$leaf" }
+        else {
+            try { Copy-Item $f $dst -Force } catch { Fail "couldn't write $dst (close Apex first: it keeps the module open): $($_.Exception.Message)" }
+            Changed "Apex: extensions\weapon-tech\$leaf copied"
+            $copied = $true
+        }
+    }
+    if ($copied) {
+        $manual.Add('Apex: start (or restart) Apex and turn weapon-tech on per weapon with its Enabled switch. Apex asks once before it first loads weapon_tech_sim.dll, and again after each update (docs\APEX_EXTENSION.md).')
+    }
 }
 
 # ---- summary -----------------------------------------------------------------------------------------------------
