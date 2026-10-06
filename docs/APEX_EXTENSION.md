@@ -37,11 +37,11 @@ weapon_tech.cfg. The filter finds rows by either, and by section title ("recoil"
 | Section | What |
 |---|---|
 | Weapon tech | Enabled |
-| Recoil | Recoil from (another weapon to start from), Fire time, Burst kick scale, and the **Kick** table: a row per mode (Applies to: Hip view, Hip gun, ADS view, ADS gun) and starting shot, with Direction, Spread and Strength |
+| Recoil | Recoil from (another weapon to start from), Fire time, the **Kick** table right under it (a row per mode, Applies to: Hip view, Hip gun, ADS view, ADS gun, and starting shot, with Direction, Spread and Strength), and Burst kick scale |
 | Recoil recovery | the four springs (View and Gun, hip and ADS), each as Stiffness, Return speed, Return curve, Max climb and Max drift, and Gun roll with kick |
 | Animation layers | when the empty layer comes on, and the **Layers** table (kind, purpose, anim, weight, mag size or rate, side) |
 | Inspect & reloads | Inspect, its length, and where an empty segmented reload chambers the round |
-| Offset patterns | the six curves, camera shake scales, free camera, and the **Patterns** table (IW8 offset patterns) |
+| Offset patterns | the six curves, the **Patterns** table right under them (IW8 offset patterns), free camera and camera shake scales |
 | More | kick return, sway, walk / jog / idle active, ammo hide, the older form of the animation layers, hand IK (experimental) and interrupt rules (experimental) |
 
 Offset patterns and More fold to their header until they hold a value; then they open by themselves. Nothing you set
@@ -114,7 +114,10 @@ means weapon tech is on for that weapon.
 
 ## What the extension can't show exactly
 
-- **Pitch scale** in the Kick table is read but never used; a row needs a number there, and a new row starts with 1.
+- **Pitch scale**, the Kick row's last field, is read but never used, so the table doesn't show it. A new row writes 1;
+  a pasted or stored value stays as written, and Ctrl+C copies it. (An Apex from before hidden columns shows it.)
+- **ADS end** in each curve and **Gasp** in the idle crouch and prone value are read but never used too. Parts can't be
+  hidden, so they show, labelled "(unused)"; any number does.
 - **The older animation layer keys** (the empty, recoil and bullets layer with a slot of 193 or 195) are three keys
   each, so they can't be rows of the Layers table. They sit in More; the Layers table's Idle slot and Recoil slot
   purposes do the same job as a row.
