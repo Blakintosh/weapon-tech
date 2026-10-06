@@ -1505,7 +1505,7 @@
         {
           "key": "wtAdditiveBulletRoot",
           "kind": "choice",
-          "label": "Old bullet layer: slot",
+          "label": "Old bullets layer: slot",
           "default": "193",
           "choices": [{"value": "193", "label": "Idle slot"}, {"value": "195", "label": "Recoil slot"}],
           "visibleWhen": "wtAdditiveBulletAnim != \"\"",

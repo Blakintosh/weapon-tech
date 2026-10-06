@@ -164,11 +164,11 @@ def curve_parts():
     ]
 
 
-def layer_root(kind, default):
+def layer_root(kind, name, default):
     # bo3_slots.h kSlotDefs: idle = root 193 (leaf 194), recoil = root 195 (leaf 196), the purposes Animation layers
     # calls them. Not inferable: wt_cfgv2.h writes a fixed root per kind when unset (empty 195, recoil 195, bullet 193)
     # and ParseAdditive takes the root as written, so an empty layer on 193 needs this key.
-    return F(f'wtAdditive{kind}Root', 'choice', f'Old {kind.lower()} layer: slot',
+    return F(f'wtAdditive{kind}Root', 'choice', f'Old {name} layer: slot',
              'Which of the two old layer slots it plays in.', default=default,
              choices=[L('193', 'Idle slot'), L('195', 'Recoil slot')],
              visibleWhen=f'wtAdditive{kind}Anim != ""', src='docs roots 193|195 (195 / 195 / 193)')
@@ -559,12 +559,12 @@ SECTIONS = [
             # and Apex can't show three keys as a row of the Layers table, so they stay here, next to nothing else.
             F('wtAdditiveEmptyAnim', 'anim', 'Old empty layer: anim',
               'An Empty layer in the older form. Layers holds the same thing as a row (Idle or Recoil slot).'),
-            layer_root('Empty', '195'),
+            layer_root('Empty', 'empty', '195'),
             F('wtAdditiveEmptyWeight', 'number', 'Old empty layer: weight', 'How strongly it plays.', default=1,
               visibleWhen='wtAdditiveEmptyAnim != ""', src='wt_cfgv2.h fills 1; bo3_additive.h weight = 1'),
             F('wtAdditiveRecoilAnim', 'anim', 'Old recoil layer: anim',
               'A Recoil layer in the older form. Layers holds the same thing as a row (Idle or Recoil slot).'),
-            layer_root('Recoil', '195'),
+            layer_root('Recoil', 'recoil', '195'),
             F('wtAdditiveRecoilWeight', 'number', 'Old recoil layer: weight', 'How strongly it plays.', default=1,
               visibleWhen='wtAdditiveRecoilAnim != ""', src='wt_cfgv2.h fills 1'),
             F('wtAdditiveRecoilRate', 'number', 'Old recoil layer: rate',
@@ -572,7 +572,7 @@ SECTIONS = [
               visibleWhen='wtAdditiveRecoilAnim != ""', src='bo3_additive.h AdditiveConfig::rate comment'),
             F('wtAdditiveBulletAnim', 'anim', 'Old bullets layer: anim',
               'A Bullets layer in the older form. Layers holds the same thing as a row (Idle or Recoil slot).'),
-            layer_root('Bullet', '193'),
+            layer_root('Bullet', 'bullets', '193'),
             F('wtAdditiveBulletWeight', 'number', 'Old bullets layer: weight', 'How strongly it plays.', default=1,
               visibleWhen='wtAdditiveBulletAnim != ""', src='wt_cfgv2.h fills 1'),
             F('wtAdditiveBulletMag', 'number', 'Old bullets layer: mag size',
