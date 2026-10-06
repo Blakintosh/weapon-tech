@@ -55,6 +55,8 @@ any row of its own has exactly its own rows, not its parent's plus its own. Ctrl
 stored, from a spreadsheet, or as `wtKick1 = ...` lines); Ctrl+C copies them. A row Apex can't read cleanly is marked on
 the row and kept as written.
 
+**Importing IW8 recoil.** `tools/iw8_wop_cfg.py <iw8 weapon .json> <weapon> --rows` prints the Kick and Patterns rows in the stored form, each table under a comment line naming it: select the table in Apex and paste the rows (leave out the comment line). `--apex` prints the same data as a `[weapon:<weapon>]` block (`wtFireTimeMs`, the six curves, `wtKickPct`, `wtKick1..`, the springs, `wtTilt`, `wtWop1..`, the kick return), and with `--sway` the `wtSway*` keys, for pasting into the weapon's section. Both are the default `wop_*` output re-keyed, so the game sees the same lines either way. The tool's own fire time and the BO3 weapon's can differ: pass the BO3 one as the third argument.
+
 ## The preview
 
 A weapon with weapon tech on gets its own preview (Preview, "This asset"; it needs the game installed): the viewmodel
