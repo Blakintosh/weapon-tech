@@ -28,7 +28,9 @@ sway hooks, ...): their documented "unset" behaviour is in the description inste
 game reads each of these values with one sscanf that needs every field, so a missing part must show as a problem.
 
 The default view, in order: Weapon tech (the Enabled switch), Recoil, Recoil recovery, Animation layers, Inspect &
-reloads. The rest folds itself away unless it holds a value (collapsedUnlessSet): Offset patterns, and More.
+reloads. The rest folds itself away unless it holds a value (collapsedUnlessSet): Offset patterns, and More. Two
+folded sections, not one: a section opens whole when any row holds a value, and every IW8 port sets offset patterns,
+so one folded group would open the sway strings, ammo hide, old layer keys, hand IK and interrupts on every port.
 
 The coverage guard (run on every call, --check included) fails when:
   - a wt* key of kWtcTails, kWtcComposite or the docs table has neither data below nor an entry in EXCLUDED;
