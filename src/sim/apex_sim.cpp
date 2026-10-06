@@ -41,6 +41,7 @@ namespace
 		int badCount = 0;
 		bool noise = false;       // a noisy-sine or random-spline pattern (clock-seeded in game)
 		bool maintain = false;    // kick return would keep part of the kick (wtKickMaintain > 0)
+		std::string why;          // a create error that names something of this weapon's (Load returns it)
 		double now = kSimEpoch;
 		int clip = kSimClip;
 		float firedView[2] = {}, firedGun[2] = {};
@@ -89,6 +90,44 @@ namespace
 		return true;
 	}
 
+	// What the Apex form calls a key (kit/apex/extension.json, written by tools/gen_apex_manifest.py), so a note says what
+	// the modder sees: "Kick row 10", not "wtKick10". A key the form doesn't name is said as it is.
+	std::string FormLabel(const char *key)
+	{
+		static const struct
+		{
+			const char *key, *label;
+		} kLabels[] = {{"wtFireTimeMs", "Fire time"},
+		               {"wtKickPct", "Burst kick scale"},
+		               {"wtSpringViewHip", "View spring (hip)"},
+		               {"wtSpringViewAds", "View spring (ADS)"},
+		               {"wtSpringGunHip", "Gun spring (hip)"},
+		               {"wtSpringGunAds", "Gun spring (ADS)"},
+		               {"wtTilt", "Gun roll with kick"},
+		               {"wtWopCurveHoldSlow", "Curve: hold fire, slow"},
+		               {"wtWopCurveHoldFast", "Curve: hold fire, fast"},
+		               {"wtWopCurveKick", "Curve: kick"},
+		               {"wtWopCurveSnapDecay", "Curve: snap decay"},
+		               {"wtWopCurveAds", "Curve: ADS in"},
+		               {"wtWopCurveAlwaysOn", "Curve: always on"},
+		               {"wtKickReturn/Maintain", "Kick return"},
+		               {"cam_shake", "Shake scale"}};
+		for (const auto &l : kLabels)
+			if (strcmp(key, l.key) == 0)
+				return l.label;
+		static const struct
+		{
+			const char *base, *label;
+		} kRows[] = {{"wtKick", "Kick row "}, {"wtWop", "Patterns row "}};
+		for (const auto &r : kRows)
+		{
+			const size_t n = strlen(r.base);
+			if (strncmp(key, r.base, n) == 0 && key[n] && strspn(key + n, "0123456789") == strlen(key + n))
+				return std::string(r.label) + (key + n);
+		}
+		return key;
+	}
+
 	// The wt key a refused cfg line came from (for the note), else the line's own key.
 	void NameBadLine(WtSim &s, const ApexSimKv *kv, uint32_t count, const char *line)
 	{
@@ -103,7 +142,10 @@ namespace
 				continue;
 			char expect[512];
 			snprintf(expect, sizeof(expect), "%s=%s,%s%s", t->cfgkey, kSimWeapon, t->pre, kv[i].value);
-			if (strncmp(expect, line, strlen(line)) == 0)
+			// The whole line, or its start when the reader cut it at 255 characters: a prefix alone would name wtWop1
+			// for a short bad wtWop2 that starts the same way.
+			const size_t n = strlen(line);
+			if (strncmp(expect, line, n) == 0 && (expect[n] == 0 || n >= 254))
 			{
 				CopyText(s.badKey, sizeof(s.badKey), kv[i].key);
 				return;
@@ -124,27 +166,31 @@ namespace
 		text += kSimWeapon;
 		text += "]\n";
 		int keys = 0;
+		const char *source = nullptr;
 		for (uint32_t i = 0; i < count; i++)
 		{
 			const char *k = kv[i].key, *v = kv[i].value;
-			// Apex passes effective values: wtSource is already resolved (its wop_alias would look for a weapon that
-			// isn't here). An empty value is an unset key.
+			// Apex passes this weapon's values (own, inherited from its GDT parent, or the manifest default), not the
+			// wtSource weapon's: its wop_alias would look for a weapon that isn't here, so it is left out (and named
+			// when nothing else moves). An empty value is an unset key.
+			if (k && v && strcmp(k, "wtSource") == 0 && *v)
+				source = v;
 			if (!k || !v || !*k || !*v || strcmp(k, "wtSource") == 0 || strpbrk(k, "\r\n=[") || strpbrk(v, "\r\n"))
 				continue;
 			if (strcmp(k, "wtRecoil") == 0 && wtc_mode(v) == 0)
-				return "wtRecoil is off, so this weapon has no weapon-tech kick to preview";
+				return "Recoil settings is off for this weapon (Weapon tech section), so there is nothing to preview";
 			text += k;
 			text += " = ";
 			text += v;
 			text += "\n";
 			keys++;
 		}
-		if (!keys)
-			return "this weapon has no weapon-tech keys";
+		if (!keys && !source)
+			return "Nothing to preview: this weapon has no weapon tech settings";
 		WtcInfo info;
 		char *flat = wtc_normalise(text.c_str(), &info);
 		if (!flat)
-			return "the keys couldn't be read";
+			return "This weapon's settings couldn't be read";
 
 		std::lock_guard<std::mutex> lock(g_parseLock);
 		// The game parses into a table that starts zeroed, once per load; FindWop reuses a slot as it finds it, so the slot
@@ -177,9 +223,21 @@ namespace
 			s.fresh = *w;
 		g_wopCount = 0;
 		if (!w || (!w->count && !w->kickCount && !w->hasSpring[0] && !w->hasSpring[1]))
-			return s.badCount ? "none of this weapon's kick keys could be read" : "this weapon has no kick or offset-pattern keys (wtKick*, wtWop*) to preview";
+		{
+			if (s.badCount)
+				return "None of this weapon's recoil settings could be read: see the rows marked with a problem";
+			if (source)
+			{
+				s.why = std::string("The recoil comes from ") + source +
+				        " (Recoil from), which the preview doesn't follow: preview that weapon instead";
+				return s.why.c_str();
+			}
+			return "Nothing to preview yet: add a Kick row and a View or Gun spring, or offset patterns";
+		}
+		// Kick rows alone: FireRecoilHook hands their kick to the game's own recovery (bo3_additive.h, no spring).
 		if (!w->count && !w->hasSpring[0] && !w->hasSpring[1])
-			return "this weapon has kick sets but no wtSpring* or wtWop* keys: its kick is BO3's own, which isn't simulated";
+			return "Set a View or Gun spring to see the kick: without one the game's own recovery takes it, which isn't "
+			       "simulated";
 
 		for (int i = 0; i < w->kickCount; i++)
 		{
@@ -298,9 +356,11 @@ namespace
 	{
 		const WopWeapon &w = s.w;
 		const int m = ads >= g_iw8kc->adsKickFrac;  // the kick sets this mode's shots pick (FireRecoilHook 2701)
-		const char *mode = m ? "ADS" : "hip";
 		const bool view = w.hasSpring[0] && s.covered[0][m], gun = w.hasSpring[1] && s.covered[1][m];
 		o.supported = APEX_SIM_VIEW_ORIGIN | APEX_SIM_GUN_ORIGIN | (view ? APEX_SIM_VIEW_ANGLES : 0u) | (gun ? APEX_SIM_GUN_ANGLES : 0u);
+		// Each part says what to do in the form's own words (Recoil recovery's springs, the Kick table's Applies to), short
+		// enough that two fit the 160-byte note. Without a spring the kick goes to the game's own recovery; without a
+		// row for this mode from shot 1, the first shots keep the game's own kick (FireRecoilHook, bo3_additive.h).
 		std::string note;
 		auto add = [&note](const std::string &part) {
 			if (!note.empty())
@@ -308,25 +368,30 @@ namespace
 			note += part;
 		};
 		if (!w.hasSpring[0] && !w.hasSpring[1])
-			add("no wtSpring* keys: BO3's own view and gun kick aren't simulated");
+			add(w.kickCount ? "Set a View and a Gun spring to see the kick: the game's own recovery isn't simulated"
+			                : "Add Kick rows and springs to see the kick: the game's own kick isn't simulated");
 		else
 		{
-			if (!w.hasSpring[0])
-				add("no wtSpringView*: BO3's own view kick isn't simulated");
-			else if (!view)
-				add(std::string("no ") + mode + " view kick set from shot 1: BO3's own view kick isn't simulated");
-			if (!w.hasSpring[1])
-				add("no wtSpringGun*: BO3's own gun kick isn't simulated");
-			else if (!gun)
-				add(std::string("no ") + mode + " gun kick set from shot 1: BO3's own gun kick isn't simulated");
+			static const char *const kSide[2] = {"view", "gun"}, *const kSpring[2] = {"View", "Gun"};
+			const bool shown[2] = {view, gun};
+			for (int k = 0; k < 2; k++)
+			{
+				if (!w.hasSpring[k])
+					add(std::string("Set a ") + kSpring[k] + " spring to see the " + kSide[k] +
+					    " kick: the game's own recovery isn't simulated");
+				else if (!shown[k])
+					add(std::string(m ? "Add an ADS " : "Add a Hip ") + kSide[k] + " Kick row from shot 1 to see the " +
+					    kSide[k] + " kick" + (m ? " in ADS" : " at the hip"));
+			}
 		}
 		if (s.badCount)
-			add(std::string(s.badKey) + (s.badCount > 1 ? " and others can't be read" : " can't be read") + ", skipped as in game");
+			add(FormLabel(s.badKey) + (s.badCount > 1 ? " and others can't be read: skipped, as in game"
+			                                          : " can't be read: skipped, as in game"));
 		if (s.noise)
-			add("noise patterns use a fixed seed (in game they vary per burst)");
+			add("Noise and spline shapes use a fixed seed here; in game they vary per burst");
 		if (s.maintain)
-			add("kick return's kept part isn't shown");
-		if (!note.empty() && note.compare(0, 2, "wt") != 0)  // a sentence, unless it starts with a key name
+			add("Kick return: aim kept isn't shown");
+		if (!note.empty())
 			note[0] = static_cast<char>(toupper(static_cast<unsigned char>(note[0])));
 		CopyText(o.note, sizeof(o.note), note.c_str());
 		// An output that isn't the DLL's alone is left at 0 rather than showing half of it.

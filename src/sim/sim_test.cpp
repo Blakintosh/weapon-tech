@@ -300,19 +300,20 @@ namespace
 	void TestCreateFailures()
 	{
 		char err[160];
-		Check(!Create(nullptr, 0, err, sizeof(err)) && strstr(err, "no weapon-tech keys"), "create: no keys");
+		Check(!Create(nullptr, 0, err, sizeof(err)) && strstr(err, "Nothing to preview: this weapon has no weapon tech settings"), "create: no keys");
 		Check(!Create(nullptr, 3, err, sizeof(err)) && strstr(err, "no keys were passed"), "create: NULL kv with a count");
 		{
 			Weapon w({{"wtFireTimeMs", "80"}, {"wtSwayAdv", "1"}});
-			Check(!w.sim && strstr(w.err, "no kick or offset-pattern keys"), "create: no recoil keys");
+			Check(!w.sim && strstr(w.err, "Nothing to preview yet: add a Kick row and a View or Gun spring"), "create: no recoil keys");
 		}
 		{
 			Weapon w({{"wtRecoil", "0"}, {"wtKick1", "0,0,0,0,0,10,10,1"}, {"wtSpringViewHip", "2000,0.1,1,10,10"}});
-			Check(!w.sim && strstr(w.err, "wtRecoil is off"), "create: wtRecoil off");
+			Check(!w.sim && strstr(w.err, "Recoil settings is off for this weapon"), "create: wtRecoil off");
 		}
 		{
 			Weapon w({{"wtKick1", "0,0,0,0,0,10,10,1"}});
-			Check(!w.sim && strstr(w.err, "BO3's own"), "create: kick sets without springs or patterns");
+			Check(!w.sim && strstr(w.err, "Set a View or Gun spring to see the kick: without one the game's own recovery takes it") == w.err,
+			      "create: kick sets without springs or patterns");
 		}
 		{
 			Weapon w({{"wtKick1", "zero"}, {"wtSpringViewHip", "fast"}});
@@ -325,7 +326,8 @@ namespace
 		Check(!Create(nullptr, 0, nullptr, 0), "create: NULL err is fine");
 		{
 			Weapon w({{"wtSource", "smg_other_zm"}, {"wtKick1", ""}, {"wtFireTimeMs", "80"}});
-			Check(!w.sim, "create: wtSource and empty values are not keys of their own");
+			Check(!w.sim && strstr(w.err, "The recoil comes from smg_other_zm (Recoil from), which the preview doesn't follow"),
+			      "create: wtSource and empty values are not keys of their own; the note names the weapon");
 		}
 	}
 
@@ -530,7 +532,7 @@ namespace
 		for (int i = 0; i < 3; i++)
 			ok &= Same(o.gunAngles[i], ang[i]) && Same(o.gunOrigin[i], org[i]);
 		Check(ok, "tilt: pitch*P, yaw*Y, roll = yaw*R about a pivot 3 forward (GunHookWork)");
-		Check(!(o.supported & APEX_SIM_VIEW_ANGLES) && strstr(o.note, "No wtSpringView*: BO3's own view kick isn't simulated") == o.note,
+		Check(!(o.supported & APEX_SIM_VIEW_ANGLES) && strstr(o.note, "Set a View spring to see the view kick: the game's own recovery isn't simulated") == o.note,
 		      "gun spring only: view angles unsupported, the note says why");
 	}
 
@@ -576,15 +578,15 @@ namespace
 			          {"wtWop2", "5,0,3,0,0,1,2,3,1,0,1,1,0,-1"}});
 			ApexSimOutput o = w.Run(0.01f, 0.0f, 0);
 			Check(w.sim && o.supported == (APEX_SIM_VIEW_ORIGIN | APEX_SIM_GUN_ORIGIN), "patterns only: origins supported, angles not");
-			Check(strstr(o.note, "No wtSpring* keys: BO3's own view and gun kick aren't simulated") == o.note, "patterns only: the note");
+			Check(strstr(o.note, "Add Kick rows and springs to see the kick: the game's own kick isn't simulated") == o.note, "patterns only: the note");
 			Check(o.viewAngles[0] == 0 && o.viewAngles[1] == 0 && o.gunAngles[0] == 0, "unsupported outputs are 0, not half the motion");
 		}
 		{
 			Weapon w({{"wtSpringViewAds", "2000,0.1,1,10,10"}, {"wtSpringViewHip", "2000,0.1,1,10,10"}, {"wtKick1", "1,0,3,0,0,10,10,1"}});
 			ApexSimOutput o = w.Run(0.01f, 1.0f, 0);
-			Check(!(o.supported & APEX_SIM_VIEW_ANGLES) && strstr(o.note, "o ADS view kick set from shot 1"), "ADS sets only from shot 3: unsupported");
+			Check(!(o.supported & APEX_SIM_VIEW_ANGLES) && strstr(o.note, "Add an ADS view Kick row from shot 1 to see the view kick in ADS"), "ADS sets only from shot 3: unsupported");
 			o = w.Run(0.01f, 0.0f, 0);
-			Check(!(o.supported & APEX_SIM_VIEW_ANGLES) && strstr(o.note, "o hip view kick set from shot 1"), "no hip set: unsupported at the hip");
+			Check(!(o.supported & APEX_SIM_VIEW_ANGLES) && strstr(o.note, "Add a Hip view Kick row from shot 1 to see the view kick at the hip"), "no hip set: unsupported at the hip");
 		}
 		{
 			Keys k = kCharlie9;
@@ -592,11 +594,72 @@ namespace
 			k.push_back({"wtKickMaintain", "0.5"});
 			Weapon w(k);
 			ApexSimOutput o = w.Run(0.01f, 0.0f, 0);
-			Check(w.sim && strstr(o.note, "wtKick10 can't be read, skipped as in game"), "a bad row is skipped and named");
-			Check(strstr(o.note, "fixed seed") && strstr(o.note, "kick return's kept part isn't shown"), "noise and kick-return notes");
+			Check(w.sim && strstr(o.note, "Kick row 10 can't be read: skipped, as in game"), "a bad row is skipped and named");
+			Check(strstr(o.note, "fixed seed") && strstr(o.note, "Kick return: aim kept isn't shown"), "noise and kick-return notes");
 			Check(strlen(o.note) < sizeof(o.note), "the note fits");
 			printf("  note: %s\n", o.note);
 		}
+	}
+
+	// Notes and create errors speak the Apex form's words (kit/apex/extension.json): labels, never wt* keys or "BO3".
+	void TestFormWords()
+	{
+		std::vector<std::string> said;
+		auto note = [&](const Keys &k, float ads) {
+			Weapon w(k);
+			if (!w.sim)
+			{
+				said.push_back(w.err);
+				return std::string(w.err);
+			}
+			ApexSimOutput o = w.Run(0.01f, ads, 0);
+			said.push_back(o.note);
+			return std::string(o.note);
+		};
+		const Keys patterns = {{"wtWopCurveAlwaysOn", "0,0,0,0,0,0,0,0"}, {"wtWop1", "5,0,1,0,0,1,2,3,1,0,1,1,0,-1"}};
+		Keys k = patterns;
+		k.push_back({"wtKick1", "0,0,0,0,0,10,10,1"});
+		Check(note(k, 0) == "Set a View and a Gun spring to see the kick: the game's own recovery isn't simulated",
+		      "kick rows and patterns, no spring: set both springs");
+		k.push_back({"wtSpringViewHip", "2000,0.1,1,10,10"});
+		Check(note(k, 0) == "Set a Gun spring to see the gun kick: the game's own recovery isn't simulated",
+		      "a view spring only: set a gun spring");
+		k.push_back({"wtSpringGunHip", "600,0.25,1,5,5"});
+		Check(note(k, 0) == "Add a Hip gun Kick row from shot 1 to see the gun kick at the hip",
+		      "both springs, a hip view row only: add a Hip gun row (Applies to's words)");
+		Check(note(k, 1) == "Add an ADS view Kick row from shot 1 to see the view kick in ADS; "
+		                    "Add an ADS gun Kick row from shot 1 to see the gun kick in ADS",
+		      "in ADS: add ADS view and ADS gun rows");
+		{
+			Keys bad = k;
+			bad.push_back({"wtSpringViewAds", "fast"});
+			Check(note(bad, 0).find("View spring (ADS) can't be read: skipped, as in game") != std::string::npos,
+			      "a bad spring is named by its label");
+			Keys badRow = k;
+			badRow.push_back({"wtWop2", "5,0"});
+			badRow.push_back({"wtWop3", "x"});
+			Check(note(badRow, 0).find("Patterns row 2 and others can't be read: skipped, as in game") != std::string::npos,
+			      "bad pattern rows are named by table and row");
+		}
+		Check(note(patterns, 0) == "Add Kick rows and springs to see the kick: the game's own kick isn't simulated",
+		      "patterns only: add kick rows and springs");
+		note({{"wtSource", "smg_other_zm"}}, 0);
+		note({{"wtRecoil", "off"}, {"wtKick1", "0,0,0,0,0,10,10,1"}}, 0);
+		note({{"wtKick1", "zero"}}, 0);
+		note({{"wtFireTimeMs", "80"}}, 0);
+		note({}, 0);
+		Keys all = kCharlie9;
+		all.push_back({"wtKick10", "1,0,abc"});
+		all.push_back({"wtKickMaintain", "0.5"});
+		note(all, 0);
+		bool plain = true;
+		for (const std::string &s : said)
+		{
+			for (size_t i = 0; i + 2 < s.size(); i++)
+				plain &= !(s[i] == 'w' && s[i + 1] == 't' && isupper(static_cast<unsigned char>(s[i + 2])));
+			plain &= s.find("BO3") == std::string::npos && s.size() < 160 && (s.empty() || isupper(static_cast<unsigned char>(s[0])));
+		}
+		Check(plain, "no note or create error names a wt* key or BO3, each fits 160 bytes and starts as a sentence");
 	}
 
 	void TestSizes()
@@ -724,6 +787,7 @@ int main(int argc, char **argv)
 	TestTilt();
 	TestCamShake();
 	TestUnsupported();
+	TestFormWords();
 	TestSizes();
 	TestDeterminism();
 	printf("%d passed, %d failed\n", g_pass, g_fail);
