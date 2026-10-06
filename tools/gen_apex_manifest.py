@@ -899,8 +899,7 @@ def shown(path):
 
 
 def counts(manifest):
-    """Sections; rows shown by default (an empty asset with weapon tech on: unfolded sections, rules false hidden);
-    tables."""
+    """Sections; rows of the unfolded sections that have no rule (always shown while weapon tech is on); tables."""
     secs = manifest['sections']
     rows = tables = 0
     for s in secs:
@@ -939,7 +938,7 @@ def main():
     print(f'gen_apex_manifest: key table {len(table)} ({len(tails)} tails, {len(comp)} composites; docs table '
           f'{len(doc_keys)}), manifest {len(have)} ({sum(1 for v in have.values() if v[2] == "record")} record lists, '
           f'{len(set(have) & set(PENDING))} proposed: {", ".join(sorted(set(have) & set(PENDING)))}), excluded '
-          f'{len(EXCLUDED)}; {nsec} sections, {nrows} rows shown by default, {ntables} tables, {len(covered)} values '
+          f'{len(EXCLUDED)}; {nsec} sections, {nrows} rows always shown, {ntables} tables, {len(covered)} values '
           f'in parts or fixed tables checked against their cfg lines; guns lists in kWtcLists (cfg-wide, no wt* key): '
           f'{", ".join(f"[{s}] {k}" for s, k, *_ in lists)}')
     old = None
