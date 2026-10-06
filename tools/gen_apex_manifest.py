@@ -190,7 +190,8 @@ SECTIONS = [
               'weapon too.', refType='weapon', src='docs wop_alias'),
             F('wtFireTimeMs', 'number', 'Fire time (ms)',
               'Milliseconds between shots that the kick is tuned for: bursts, the full-auto ramp and the preview\'s '
-              'fire rate use it. Match the weapon\'s real rate of fire. Unset: 100.', integer=True,
+              'fire rate use it. Match the weapon\'s real rate of fire. Unset: 100 (the preview uses the GDT\'s '
+              'fireTime).', integer=True,
               src='docs wop_weapon default 100 ms; bo3_wop.h ParseWop wants > 0; no range documented'),
             F('wtKickPct', 'text', 'Burst kick scale',
               'Scales the kick for the first and the late shots of a burst, per mode: the start scale before the start '

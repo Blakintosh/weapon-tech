@@ -117,7 +117,7 @@
           "kind": "number",
           "label": "Fire time (ms)",
           "integer": true,
-          "description": "Milliseconds between shots that the kick is tuned for: bursts, the full-auto ramp and the preview's fire rate use it. Match the weapon's real rate of fire. Unset: 100."
+          "description": "Milliseconds between shots that the kick is tuned for: bursts, the full-auto ramp and the preview's fire rate use it. Match the weapon's real rate of fire. Unset: 100 (the preview uses the GDT's fireTime)."
         },
         {
           "key": "wtKickPct",
