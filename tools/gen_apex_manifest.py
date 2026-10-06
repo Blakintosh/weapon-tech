@@ -54,9 +54,15 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, 'kit', 'apex', 'extension.json')
 
-# The interim line under the Weapon tech header. The game reads weapon_tech.cfg, not the .gdtx, until the linker patch
-# that reads .gdtx files lands (developed elsewhere): then set this to None and regenerate. Nothing else refers to it.
-INTERIM_NOTICE = "The game doesn't read these yet. Copy this weapon's section into weapon_tech.cfg."
+# The line under the Weapon tech header while the linker patch that reads the .gdtx files is not installed (Apex looks
+# for CONSUMER below). With the patch installed Apex shows nothing here; nothing else refers to this.
+INTERIM_NOTICE = ("Your linker doesn't read these values yet, so the game won't see them. Install the weapon-tech linker patch,"
+                  " or copy this weapon's section into weapon_tech.cfg.")
+
+# What marks the patch as installed: the linker hook (a jansson64r.dll proxy in the BO3 bin folder) carries the fence it
+# writes into zone\weapon_tech.cfg. The patch being installed doesn't mean it is on for a map ("weapontech": true in that
+# map's linker.json); Apex can tell the first, not the second.
+CONSUMER = {'file': 'bin/jansson64r.dll', 'contains': 'generated:apex-gdtx'}
 
 # Copy as weapon_tech.cfg: the header and key = value lines of a [weapon:<name>] section (the keys are the same).
 EXPORT = {'format': 'ini-section', 'header': '[weapon:{asset}]', 'command': 'Copy as weapon_tech.cfg'}
@@ -900,6 +906,7 @@ def build(version, maxima):
     }
     if INTERIM_NOTICE:
         manifest['notice'] = INTERIM_NOTICE
+        manifest['consumer'] = CONSUMER
     manifest['export'] = EXPORT
     manifest['simulator'] = {'module': 'weapon_tech_sim.dll'}
     manifest['sections'] = sections

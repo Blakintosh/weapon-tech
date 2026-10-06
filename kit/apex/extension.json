@@ -55,7 +55,8 @@
   "enabledBy": "wtEnabled",
   "title": "Weapon tech",
   "offNotice": "Weapon tech is off for this weapon.",
-  "notice": "The game doesn't read these yet. Copy this weapon's section into weapon_tech.cfg.",
+  "notice": "Your linker doesn't read these values yet, so the game won't see them. Install the weapon-tech linker patch, or copy this weapon's section into weapon_tech.cfg.",
+  "consumer": {"file": "bin/jansson64r.dll", "contains": "generated:apex-gdtx"},
   "export": {"format": "ini-section", "header": "[weapon:{asset}]", "command": "Copy as weapon_tech.cfg"},
   "simulator": {"module": "weapon_tech_sim.dll"},
   "sections": [

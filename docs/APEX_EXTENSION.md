@@ -90,11 +90,18 @@ and only values you set (an empty field isn't written).
   keeps the orphaned values and lists them in its startup banner.
 - APE never touches a `.gdtx`, so you can keep using APE for the rest.
 
-## Getting the values into the game (for now)
+## Getting the values into the game
 
-The game reads weapon tech's settings from weapon_tech.cfg, not from the `.gdtx`, so the Weapon tech section says:
-"The game doesn't read these yet. Copy this weapon's section into weapon_tech.cfg." Until the map build reads the
-`.gdtx` itself:
+The game reads weapon tech's settings from weapon_tech.cfg, not from the `.gdtx`. Two ways to get them there:
+
+**With the linker patch (no copying).** The patched linker hook (`bin\jansson64r.dll`) reads the `.gdtx` files when a map
+is linked with weapon tech on (`"weapontech": true` in the map's `linker.json`) and writes each enabled weapon's section
+into a fenced `generated:apex-gdtx` block of the map's `zone\weapon_tech.cfg`, before the cfg is baked. Apex checks that
+the hook is installed and, while it is, says nothing here. It can tell the hook is installed, not that it is switched on
+for a given map: if a map's cfg has no generated block, check its `linker.json`.
+
+**Without it (by hand).** The Weapon tech section then says "Your linker doesn't read these values yet, so the game won't
+see them. Install the weapon-tech linker patch, or copy this weapon's section into weapon_tech.cfg." To copy:
 
 1. Open the weapon in Apex and run **Copy as weapon_tech.cfg** (the button on the Weapon tech header, or the command
    palette). It copies the weapon's section with every value it has, its own or its parent's:

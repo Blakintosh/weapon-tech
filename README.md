@@ -129,7 +129,8 @@ No linker changes are needed. When you publish:
 weapon's `wt*` keys beside its GDT values and previews the IW8 kick on the viewmodel. The release's `apex\weapon-tech\`
 folder is the extension: copy it to `%AppData%\Apex\extensions\` (or add `-Apex` to the install line) and turn
 weapon-tech on per weapon with its Enabled switch. Apex keeps the values in a `.gdtx` file beside each GDT, which the
-game doesn't read yet: copy each weapon's section into weapon_tech.cfg with Apex's **Copy as weapon_tech.cfg**.
+game reads through the linker patch (a map linked with `"weapontech": true`); without the patch, copy each weapon's
+section into weapon_tech.cfg with Apex's **Copy as weapon_tech.cfg**.
 [`docs/APEX_EXTENSION.md`](docs/APEX_EXTENSION.md) has the details.
 
 ## Feature guide

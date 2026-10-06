@@ -340,9 +340,10 @@ in the form: nothing was provably dead (the group switches switch groups off, Pi
 layer roots and the jog / idle-active slots can't be inferred), so `EXCLUDED` is empty.
 
 Top-level members: `title` (Weapon tech), `offNotice`, `export` (Copy as weapon_tech.cfg, a `[weapon:<asset>]`
-section) and `notice`, the interim line "The game doesn't read these yet. Copy this weapon's section into
-weapon_tech.cfg." It is the generator's `INTERIM_NOTICE`: set it to `None` and regenerate when the map build reads the
-`.gdtx` (a linker patch for that is being developed separately).
+section), `notice` (the generator's `INTERIM_NOTICE`: "Your linker doesn't read these values yet...") and `consumer`
+(the generator's `CONSUMER`: `bin/jansson64r.dll` containing `generated:apex-gdtx`, the fence the linker patch writes).
+Apex shows the notice only while that file is missing or lacks the text, i.e. while the linker patch that reads the
+`.gdtx` files isn't installed; it can't tell whether the patch is on for a given map.
 
 The guard fails when a `wt*` key of the header or the docs table is neither in the data nor in `EXCLUDED` (with its
 reason), when the data has a key the table doesn't (`PENDING` holds `wtEnabled` until `tools/wtenabled.patch` lands),
