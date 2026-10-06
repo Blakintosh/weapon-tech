@@ -1,0 +1,164 @@
+Proposed, not applied: wt_cfgv2.h adopts wtEnabled, Apex's per-weapon on/off key for weapon-tech.
+
+Why. Apex keeps weapon-tech's wt* keys in <gdt>.gdtx beside each GDT and turns the extension on per weapon with
+wtEnabled (kit/apex/extension.json: "enabledBy": "wtEnabled", default off, inherited from the parent weapon). Today
+wt_cfgv2.h doesn't know the key: a [weapon:] section holding it logs "unknown key 'wtEnabled' (ignored)", and a weapon
+switched off in Apex would still get its settings.
+
+What changes (src/wt_cfgv2.h only):
+  1. wtEnabled is a composite key (CF_ENABLED, kWtcComposite), so it is consumed and never logged as unknown.
+  2. wtEnabled = off (0 / false / no) drops the whole [weapon:] section at its end: no lines, and in pass 1 the
+     section's guns-list tags are taken back, so the feature sections' guns lists apply to that weapon as if the
+     section weren't there. Absent or on: exactly as today, so every hand-written section keeps working (checked: the
+     flat lines of examples/weapon_tech.cfg and kit/weapon_tech.cfg are byte-identical before and after).
+  3. The group switches (wtRecoil / wtSway / wtLoco / wtInterrupt = off) apply at the section's end too, wherever the
+     switch is in the section. Today they only drop the keys that come after them, but a compiler writing keys in the
+     .gdtx's order (sorted: wtKick1 before wtRecoil) would lose the switch. Each tail line is buffered with its group's
+     digit and filtered at flush; the file order of the lines that stay is unchanged.
+
+The GDT compiler (the weapontech linker feature, which includes this header) should resolve wtEnabled as Apex does
+(the weapon's own .gdtx block, else its parent chain's, else off) and write a [weapon:<name>] section only for a
+weapon it is on for. Writing "wtEnabled = 1" in that section is harmless after this patch; a compiler that writes
+disabled sections with "wtEnabled = 0" is also handled (point 2). docs/CONFIG_REFERENCE.md's [weapon:<name>] table
+should gain a row with the patch (it isn't in this diff because the main checkout has uncommitted edits there):
+
+    | `wtEnabled` | `off`: the section is left out whole (its guns-list entries apply again); absent or `on`: read |
+
+and tools/gen_apex_manifest.py's PENDING entry for wtEnabled then goes (the generator says so when it sees the key).
+
+Checked on a copy (nothing applied): `git apply --check` on this branch and on the main checkout; an A/B program
+normalising the same texts with the old and the new header (hand-written section: same lines; wtEnabled = 0: nothing,
+and the [inspect] guns entry for that gun comes back; wtEnabled = 1: no warning; wtRecoil = off after wtKick1: the
+kick and fire-time lines dropped, a raw wop_kick passthrough kept as today); build_sim.ps1 -Src <patched src>: 70
+passed, 0 failed.
+
+Apply: git apply tools/wtenabled.patch
+
+diff --git a/src/wt_cfgv2.h b/src/wt_cfgv2.h
+index d8876d9..6c4158b 100644
+--- a/src/wt_cfgv2.h
++++ b/src/wt_cfgv2.h
+@@ -15,6 +15,10 @@
+  *   - [weapon:<name>] the per-weapon form a GDT compiler emits: wt* keys named as in gdt_schema\DESIGN_weapontech_gdt.md
+  *                  (kWtcTails / the composites below), or any per-weapon cfg key without the weapon (wop = 1,0,2,...).
+  *                  Lines for that weapon there replace its entries in the feature sections' guns lists.
++ *                  wtEnabled = off drops the whole section (it then overrides no guns list either); absent or on, the
++ *                  section counts as before (hand-written sections predate the key). The group switches (wtRecoil,
++ *                  wtSway, wtLoco, wtInterrupt = off) apply wherever they are in the section: a GDT compiler, like
++ *                  Apex's .gdtx, may sort the keys.
+  *   - "# ==== BEGIN generated:<tool> ====" ... "# ==== END generated:<tool> ====" fence a generator's block; the
+  *     section in force before BEGIN is restored at END, so a block can open its own [section].
+  * Comments (#, //) and blank lines inside sections are dropped; a value keeps its trailing "# comment" (the parsers
+@@ -209,7 +213,8 @@ enum
+ 	CF_SRC, CF_KR_ON, CF_KR_MAINT, CF_KR_NODAMP, CF_CAM_A, CF_CAM_R, CF_CAM_O, CF_CAM_PU, CF_WALK_N, CF_WALK_RATE,
+ 	CF_JOG_LEAF, CF_JOG_W, CF_JOG_RATE, CF_JOG_N, CF_IA_ANIM, CF_IA_LEAF, CF_IA_W, CF_IA_RATE, CF_AE_ANIM, CF_AE_ROOT,
+ 	CF_AE_W, CF_AR_ANIM, CF_AR_ROOT, CF_AR_W, CF_AR_RATE, CF_AB_ANIM, CF_AB_ROOT, CF_AB_W, CF_AB_MAG, CF_IK_ON,
+-	CF_IK_HANDS, CF_IK_W, CF_IK_ORIENT, CF_INS_ON, CF_INS_T, CF_AUTOHIDE, CF_RECOIL, CF_SWAY, CF_LOCO, CF_INTR, CF_COUNT
++	CF_IK_HANDS, CF_IK_W, CF_IK_ORIENT, CF_INS_ON, CF_INS_T, CF_AUTOHIDE, CF_RECOIL, CF_SWAY, CF_LOCO, CF_INTR, CF_ENABLED,
++	CF_COUNT
+ };
+ static const char *const kWtcComposite[CF_COUNT] = {
+     "wtSource", "wtKickReturn", "wtKickMaintain", "wtKickNoDampening", "wtCamShakeAngles", "wtCamShakeRoll",
+@@ -218,7 +223,10 @@ static const char *const kWtcComposite[CF_COUNT] = {
+     "wtAdditiveEmptyAnim", "wtAdditiveEmptyRoot", "wtAdditiveEmptyWeight", "wtAdditiveRecoilAnim", "wtAdditiveRecoilRoot",
+     "wtAdditiveRecoilWeight", "wtAdditiveRecoilRate", "wtAdditiveBulletAnim", "wtAdditiveBulletRoot",
+     "wtAdditiveBulletWeight", "wtAdditiveBulletMag", "wtIk", "wtIkHands", "wtIkNotelessWeight", "wtIkOrient", "wtInspect",
+-    "wtInspectTime", "wtAmmoHideAuto", "wtRecoil", "wtSway", "wtLoco", "wtInterrupt"};
++    "wtInspectTime", "wtAmmoHideAuto", "wtRecoil", "wtSway", "wtLoco", "wtInterrupt", "wtEnabled"};
++
++/* WG_* -> the composite mode key that switches that group off */
++static const int kWtcGroupMode[] = {-1, CF_RECOIL, CF_SWAY, CF_LOCO, CF_INTR};
+ 
+ /* -1 not a mode word, 0 off, 1 on */
+ static int wtc_mode(const char *v)
+@@ -305,6 +313,11 @@ static void wtc_weapon_flush(WtcWeapon *w, WtcBuf *out, WtcInfo *info)
+ {
+ 	if (!w->active)
+ 		return;
++	if (wtc_group_off(w, CF_ENABLED))  /* wtEnabled = off: the section says nothing */
++	{
++		wtc_weapon_reset(w);
++		return;
++	}
+ 	char v[1024];
+ 	const char *n = w->name;
+ 	if (w->comp[CF_SRC])  /* first: the alias copies the source's wop block, so the weapon's own lines go on top */
+@@ -312,11 +325,18 @@ static void wtc_weapon_flush(WtcWeapon *w, WtcBuf *out, WtcInfo *info)
+ 		snprintf(v, sizeof(v), "%s,%s", n, w->comp[CF_SRC]);
+ 		wtc_line(out, info, "wop_alias", v);
+ 	}
+-	if (w->tails.p)
++	/* each tail line starts with its group's digit: a group switched off anywhere in the section drops its lines */
++	for (const char *p = w->tails.p; p && *p;)
+ 	{
+-		wtc_puts(out, w->tails.p);
+-		for (const char *p = w->tails.p; *p; p++)
+-			info->lines += *p == '\n';
++		const char *e = strchr(p, '\n');
++		const size_t len = e ? (size_t)(e - p) + 1 : strlen(p);
++		const int g = p[0] - '0';
++		if (g == WG_NONE || !wtc_group_off(w, kWtcGroupMode[g]))
++		{
++			wtc_put(out, p + 1, len - 1);
++			info->lines++;
++		}
++		p += len;
+ 	}
+ 	if (!wtc_group_off(w, CF_RECOIL) && (w->comp[CF_KR_ON] || w->comp[CF_KR_MAINT] || w->comp[CF_KR_NODAMP]))
+ 	{
+@@ -463,10 +483,7 @@ static void wtc_weapon_key(WtcWeapon *w, const char *key, const char *value, Wtc
+ 	const WtcTail *t = wtc_tail(key);
+ 	if (t)
+ 	{
+-		const int groupMode[] = {-1, CF_RECOIL, CF_SWAY, CF_LOCO, CF_INTR};
+-		if (t->group != WG_NONE && wtc_group_off(w, groupMode[t->group]))
+-			return;
+-		snprintf(line, sizeof(line), "%s=%s,%s%s\n", t->cfgkey, w->name, t->pre, value);
++		snprintf(line, sizeof(line), "%c%s=%s,%s%s\n", '0' + t->group, t->cfgkey, w->name, t->pre, value);
+ 		wtc_puts(&w->tails, line);
+ 		return;
+ 	}
+@@ -476,7 +493,7 @@ static void wtc_weapon_key(WtcWeapon *w, const char *key, const char *value, Wtc
+ 		return;
+ 	}
+ 	/* any per-weapon cfg key, the weapon left out: wop = 1,0,2,... -> wop=<w>,1,0,2,... */
+-	snprintf(line, sizeof(line), "%s=%s,%s\n", key, w->name, value);
++	snprintf(line, sizeof(line), "%c%s=%s,%s\n", '0' + WG_NONE, key, w->name, value);
+ 	wtc_puts(&w->tails, line);
+ }
+ 
+@@ -671,6 +688,7 @@ static char *wtc_normalise(const char *text, WtcInfo *info)
+ 	/* pass 1: sectioned at all? which guns does a [weapon:] section claim? */
+ 	WtcTags tags = {NULL, 0, 0};
+ 	char weapon[64] = {0};
++	int sectionTags = 0, sectionOff = 0;  /* the [weapon:] section's first tag; it has wtEnabled = off */
+ 	for (const char *p = text; (p = wtc_next(p, line, sizeof(line))) != NULL;)
+ 	{
+ 		char tmp[256];
+@@ -678,6 +696,10 @@ static char *wtc_normalise(const char *text, WtcInfo *info)
+ 		char *h = wtc_header(tmp);
+ 		if (h)
+ 		{
++			if (sectionOff)
++				tags.n = sectionTags;  /* a section set off overrides no guns list */
++			sectionTags = tags.n;
++			sectionOff = 0;
+ 			info->sectioned = 1;
+ 			weapon[0] = 0;
+ 			if (strncmp(h, "weapon:", 7) == 0)
+@@ -692,11 +714,15 @@ static char *wtc_normalise(const char *text, WtcInfo *info)
+ 			continue;
+ 		*eq = 0;
+ 		s = wtc_trim(s);
++		if (strcmp(s, "wtEnabled") == 0 && wtc_mode(wtc_nocomment(eq + 1)) == 0)
++			sectionOff = 1;
+ 		static const char *const kTags[] = {"inspect", "ik", "segreload", "last_shot", "ammohide_auto", "take_jukes"};
+ 		for (size_t i = 0; i < sizeof(kTags) / sizeof(kTags[0]); i++)
+ 			if (wtc_weapon_has_tag(s, kTags[i]))
+ 				wtc_tags_add(&tags, kTags[i], weapon);
+ 	}
++	if (sectionOff)
++		tags.n = sectionTags;
+ 	if (!info->sectioned)
+ 	{
+ 		free(tags.names);
