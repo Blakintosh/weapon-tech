@@ -36,6 +36,8 @@ The coverage guard (run on every call, --check included) fails when:
   - the docs table and the header disagree on the key set;
   - a group switch (wtRecoil, ...) comes after a key it switches off (wt_cfgv2.h reads them in file order, and Apex's
     export and the .gdtx follow the manifest's order);
+  - a hidden column isn't in HIDDEN, has another default, is combined, or its struct member is read anywhere in src/
+    but its own sscanf (or no sscanf fills it any more);
   - a value in parts, or the kick or offset-pattern table, doesn't cover its cfg line's documented format field for
     field (same count; same names where the docs name them).
 """
@@ -64,6 +66,20 @@ EXCLUDED = {}
 # Keys the manifest has that weapon-tech's key table doesn't have yet, with what adopts them.
 PENDING = {
     'wtEnabled': 'tools/wtenabled.patch (not applied): wt_cfgv2.h consumes it and drops a [weapon:] section set off',
+}
+
+# Record columns the manifest hides ("hidden": Apex shows no cell; a new row gets the default, a stored or pasted value
+# is kept as written). Only a column the cfg line needs and nothing reads: the guard reads src/ every run and fails when
+# the member is touched anywhere but its own sscanf (&x.member), and when the default isn't the one given here.
+# (key, column) -> member: the struct member the column parses into; default: what a new row holds, a value that changes
+# nothing; proof: the lines that say so (also written into the manifest's header).
+HIDDEN = {
+    ('wtKick#', 'pitchScale'): {
+        'member': 'pitchScale', 'default': 1,
+        'proof': 'bo3_wop.h:215-216 ParseWop needs all 8 fields; WopShotKick (bo3_wop.h:395-419) never reads it '
+                 '(:416 "IW8 never reads PitchScale for players"); bo3_iw8kick.h:128-133 Iw8KickPolar discards it; '
+                 'default 1: iw8_wop_cfg.py:80 writes 1 when IW8 has none',
+    },
 }
 
 # The switch that turns a tail group off (wt_cfgv2.h: WG_* -> the mode key).
@@ -234,12 +250,8 @@ SECTIONS = [
                       src='bo3_iw8kick.h: S = strength (deg/s)'),
                     C('sMax', 'number', 'Strength max', 'The strongest kick, in degrees per second; each shot is random '
                       'between the two.'),
-                    # Can't be cut: ParseWop's sscanf needs all 8 fields or the row is refused, and Apex has no hidden
-                    # column. Never read after parsing (bo3_wop.h WopShotKick, bo3_iw8kick.h Iw8KickPolar), so its
-                    # default seeds new rows with a value that changes nothing.
-                    C('pitchScale', 'number', 'Pitch scale (unused)',
-                      'Read but not used by the kick; the row needs a number here.', default=1,
-                      src='bo3_wop.h ParseWop (8 fields) and WopShotKick (never reads it)'),
+                    # Hidden (HIDDEN has the proof): the row needs it, nothing reads it.
+                    C('pitchScale', 'number', 'Pitch scale', 'Read but not used by the kick.', default=1, hidden=True),
                 ],
                 'combine': [
                     {'label': 'Applies to', 'columns': ['ads', 'gun'],
@@ -733,7 +745,24 @@ def manifest_keys():
     return out
 
 
-def guard(tails, comp, doc_keys, maxima, features, unresolved, formats):
+def member_uses(src, member):
+    """[(file:line, parsed)] for every x.member / x->member in src/ (comments stripped); parsed: it is a sscanf
+    target (&x.member), not a read."""
+    uses = []
+    for dirpath, _, files in os.walk(src):
+        for name in sorted(files):
+            if not name.endswith(('.h', '.cpp', '.c')):
+                continue
+            path = os.path.join(dirpath, name)
+            with open(path, encoding='utf-8', errors='replace') as f:
+                for n, line in enumerate(f, 1):
+                    code = line.split('//', 1)[0]
+                    for m in re.finditer(r'(&\s*)?\w+(?:\[[^\]]*\])?(?:\.|->)' + re.escape(member) + r'\b', code):
+                        uses.append((f'{os.path.relpath(path, src)}:{n}', bool(m.group(1))))
+    return uses
+
+
+def guard(tails, comp, doc_keys, maxima, features, unresolved, formats, src):
     errors = []
     code = set(tails) | set(comp)
     table = code | set(doc_keys)
@@ -792,6 +821,33 @@ def guard(tails, comp, doc_keys, maxima, features, unresolved, formats):
         for f in s.get('fields', []):
             if f.get('feature') and f['feature'] not in features:
                 errors.append(f'{f["key"]} names [features] {f["feature"]}, which the docs [features] table lacks')
+    # Hidden columns: listed in HIDDEN with their proof, the same default, not combined, and still unread in src/.
+    hidden = set()
+    for k, (s, item, what) in have.items():
+        if what != 'record':
+            continue
+        combined = {c for g in item.get('combine', []) for c in g['columns']}
+        for c in item['columns']:
+            if not c.get('hidden'):
+                continue
+            hidden.add((k, c['name']))
+            h = HIDDEN.get((k, c['name']))
+            if h is None:
+                errors.append(f'{k}: column {c["name"]} is hidden but not in HIDDEN (a hidden column needs its proof)')
+                continue
+            if c.get('default') != h['default']:
+                errors.append(f'{k}: hidden column {c["name"]} has default {c.get("default")!r}, HIDDEN says '
+                              f'{h["default"]!r} (the value that changes nothing)')
+            if c['name'] in combined:
+                errors.append(f'{k}: hidden column {c["name"]} is in a combine (Apex would leave the group out)')
+            uses = member_uses(src, h['member'])
+            reads = [w for w, parsed in uses if not parsed]
+            if reads:
+                errors.append(f'{k}: hidden column {c["name"]} is read ({h["member"]} at {", ".join(reads)}): show it')
+            if not any(parsed for _, parsed in uses):
+                errors.append(f'{k}: no sscanf into {h["member"]} found in src/: check HIDDEN against the parser')
+    for k, c in sorted(set(HIDDEN) - hidden):
+        errors.append(f'HIDDEN lists {k} {c}, which the data does not hide')
     for k in PENDING:
         if k in code:
             print(f'gen_apex_manifest: note: {k} is in wt_cfgv2.h now; take it out of PENDING')
@@ -842,13 +898,14 @@ HEADER = """// GENERATED by tools/gen_apex_manifest.py from src/wt_cfgv2.h, src/
 // proposed; {nexcl} excluded.{pending}
 // Values in parts and tables, checked field for field against the documented cfg lines:
 {covered}
+// Hidden columns (no cell; a new row gets the default, a stored or pasted value is kept as written), with the proof:
+{hidden}
 //
 // What this format can't say, so it isn't here or is approximate:
-// - wtKick#'s pitchScale is never read, but the row needs it (8 fields): a column with a default of 1 seeds new rows.
 // - The old additive keys (wtAdditiveEmpty/Recoil/Bullet*) can't show as rows of the Layers table (three keys, one
 //   row): they sit in More, labelled as the older form of a row.
-// - A section's fields always come before its tables, so the offset-pattern curves and table are their own folded
-//   section rather than part of More.
+// - Parts can't be hidden, so the two read-but-unused parts show, labelled so: the curves' "ADS end (unused)" (adsEnd,
+//   bo3_wop.h:161-162 parses it, nothing reads it) and "Gasp (unused)" of the idle crouch and prone value.
 // - wtWop#'s last field allows a trailing "# label" (iw8_wop_cfg.py writes one): it is a text column, so labelled rows
 //   read as written and only unlabelled ones get the "at most 7" check.
 // - wtInterrupt#: the game finds the source as the first token that isn't a state name, so states and actions may be
@@ -887,7 +944,9 @@ def render(manifest, tails, comp, doc_keys, covered):
     pending = ''.join(f'\n// Proposed: {k}: {why}.' for k, why in PENDING.items() if k in have)
     head = HEADER.format(nkeys=len(table), ntails=len(tails), ncomp=len(comp), nman=len(have),
                          npending=sum(k in have for k in PENDING), nexcl=len(EXCLUDED), pending=pending,
-                         covered='\n'.join('//   ' + c for c in covered))
+                         covered='\n'.join('//   ' + c for c in covered),
+                         hidden='\n'.join(f'//   {k} {c} = {h["default"]}: {h["proof"]}.'
+                                         for (k, c), h in HIDDEN.items()))
     return head + fmt_json(manifest, 0) + '\n'
 
 
@@ -922,7 +981,7 @@ def main():
     tails, comp, lists = read_header(a.src)
     code = set(tails) | set(comp)
     doc_keys, maxima, features, unresolved, formats = read_docs(a.docs, code)
-    errors, covered = guard(tails, comp, doc_keys, maxima, features, unresolved, formats)
+    errors, covered = guard(tails, comp, doc_keys, maxima, features, unresolved, formats, a.src)
     if errors:
         print('gen_apex_manifest: the manifest and the key table disagree:', file=sys.stderr)
         for e in errors:

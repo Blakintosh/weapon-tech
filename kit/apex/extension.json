@@ -25,13 +25,14 @@
 //   wtSwayAdvFire -> sway_advfire=<w>,fireMs,startMs,finishMs,dzScale,toGun
 //   wtSwayIdleMisc -> sway_idlemisc=<w>,crouch,prone,gasp
 //   wtSwayAdsBob -> sway_adsbob=<w>,pitch,yaw,tiltP,tiltY,tiltR,tiltOffset,crouch
+// Hidden columns (no cell; a new row gets the default, a stored or pasted value is kept as written), with the proof:
+//   wtKick# pitchScale = 1: bo3_wop.h:215-216 ParseWop needs all 8 fields; WopShotKick (bo3_wop.h:395-419) never reads it (:416 "IW8 never reads PitchScale for players"); bo3_iw8kick.h:128-133 Iw8KickPolar discards it; default 1: iw8_wop_cfg.py:80 writes 1 when IW8 has none.
 //
 // What this format can't say, so it isn't here or is approximate:
-// - wtKick#'s pitchScale is never read, but the row needs it (8 fields): a column with a default of 1 seeds new rows.
 // - The old additive keys (wtAdditiveEmpty/Recoil/Bullet*) can't show as rows of the Layers table (three keys, one
 //   row): they sit in More, labelled as the older form of a row.
-// - A section's fields always come before its tables, so the offset-pattern curves and table are their own folded
-//   section rather than part of More.
+// - Parts can't be hidden, so the two read-but-unused parts show, labelled so: the curves' "ADS end (unused)" (adsEnd,
+//   bo3_wop.h:161-162 parses it, nothing reads it) and "Gasp (unused)" of the idle crouch and prone value.
 // - wtWop#'s last field allows a trailing "# label" (iw8_wop_cfg.py writes one): it is a text column, so labelled rows
 //   read as written and only unlabelled ones get the "at most 7" check.
 // - wtInterrupt#: the game finds the source as the first token that isn't a state name, so states and actions may be
@@ -233,9 +234,10 @@
             {
               "name": "pitchScale",
               "kind": "number",
-              "label": "Pitch scale (unused)",
+              "label": "Pitch scale",
               "default": 1,
-              "description": "Read but not used by the kick; the row needs a number here."
+              "hidden": true,
+              "description": "Read but not used by the kick."
             }
           ],
           "combine": [
