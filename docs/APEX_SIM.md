@@ -77,8 +77,9 @@ manifest default), then
    view with the hip or ADS set (`ads > 0.5`) in 5 ms substeps with the remainder carried, gun with every parameter
    lerped hip -> ADS in 5 ms substeps and a shorter last one.
 5. **Outputs** (mirror `ViewAxisHook` and `GunHookWork`):
-   - `viewAngles` = view spring angles (pitch, yaw; cg `kickAngles` in game) + VIEW_ANGLES patterns x `cam_shake`
-     (pitch/yaw, roll; with pitchUp the pattern pitch is `-|pitch|`);
+   - `viewAngles` = view spring angles **of the step before** (pitch, yaw; cg `kickAngles` in game, which the camera
+     shows one frame late: see "Verified in game") + this step's VIEW_ANGLES patterns x `cam_shake` (pitch/yaw, roll;
+     with pitchUp the pattern pitch is `-|pitch|`);
    - `viewOrigin` = VIEW_ORIGIN patterns x `cam_shake` origin, in view axes (forward, left, up);
    - `gunAngles` = WEAPON_ANGLES patterns + gun spring + tilt (`pitch*P, yaw*Y, roll = yaw*R`, factors lerped
      hip -> ADS);
@@ -156,8 +157,11 @@ Not simulated at all, for any weapon:
 
 ## Determinism
 
-Every run of the same script gives the same bits. The kick LCG starts at `0x1234567` on create and reset. In game it is
-set once per process and runs on across bursts, so only the first burst after the game starts matches it. The noisy
+Every run of the same script gives the same bits. The kick LCG starts at `0x1234567` on create and reset. In game it
+starts there when weapon_tech.dll loads (`g_wops` is static; the cfg's `wop_*` lines aren't live, so nothing else resets
+it) and runs on across bursts, hip and ADS alike, so the preview's first burst matches the game's first burst after the
+DLL loads; a later game burst matches only a script that fires every shot since the load, in order, in the same modes
+(verified for 62 shots, "Verified in game"). The noisy
 sine pattern seeds from the burst's start time and the random spline from the ADS start time, both in ms of the clock;
 here the clock starts at 100 s on every reset, so the script fixes them (the explicit seed). In game they differ from
 burst to burst, and the note says so for weapons that have such a pattern.
@@ -165,6 +169,13 @@ burst to burst, and the note says so for weapons that have such a pattern.
 Two choices where the game has no single answer: the first step after create / reset integrates its `dt` (the weapon
 counts as held; the game's first frame after a weapon switch integrates 0), and a step's shots are fired at the step's
 time before the springs advance over its `dt`, as `CG_FireWeapon` runs before the anim hook within a game frame.
+
+One thing the game has that a reset can't know: the view spring's substep phase. `Iw8KickAdvance` integrates in 5 ms
+steps and carries the remainder (`timeRemainingMs`) from frame to frame for as long as the weapon is held, at rest too,
+so where a shot lands on that 5 ms grid depends on every frame since the weapon came out. The preview starts the grid at
+the reset. The same shots and frames replayed from the frame before the first shot instead of from the DLL's first
+frame differed by up to 0.23 deg of view pitch (peak 10.9) and 11.5 deg/s of view velocity; from the first frame they
+were equal. The gun spring has no carry (a shorter last substep), so it doesn't depend on history.
 
 ## What is the same source and what is reviewed
 
@@ -177,7 +188,9 @@ draws, the hip/ADS choice for the view spring and the gun lerp, the 0.2 s frame 
 patterns + tilt, cam_shake), the cam_shake line reading. `weapon_tech_sim_test.exe` checks the glue against the headers
 called directly (velocities and LCG state over 30 shots, spring angles over 400 uneven frames at five ADS values, tilt
 and pivot) and against hand-worked values (set choice, kick percent, burst window, cam_shake), but those checks share
-the reading of the hook code with the glue: a misreading would be in both.
+the reading of the hook code with the glue: a misreading would be in both. The game run below checked most of the glue
+against the real hooks ("Verified in game"); the 0.2 s clamp, cam_shake and the VIEW_ANGLES pattern path were not
+exercised there.
 
 ## Comparing with the game
 
@@ -191,15 +204,97 @@ build\sim\weapon_tech_sim_test.exe build\sim\weapon_tech_sim.dll --timeline my_g
 `my_gun.txt` is the weapon's `[weapon:<name>]` body (`key = value` lines). `steps.csv` is optional: one
 `dt,ads,shots` per line; without it the built-in script runs at 144 fps with the gun's fire time.
 
-In game, set `perf_hotlog=1` (live) and lock the frame rate to the script's (`com_maxfps 144`). weapon_tech.log then has:
+In game, set `perf_hotlog=1` (live) and `com_maxfps 144`. BO3's limiter waits `1000 / maxfps` whole milliseconds, so 144
+gives frames of 6.0 to 7.2 ms (about 150 fps, never exactly 144): for an exact comparison take the frame times from the
+game (below) rather than from the script. weapon_tech.log then has:
 
 | Log line | CSV columns | Expect |
 |---|---|---|
-| `additive: kick shot N ads A view vel (p y) gun vel (p y)` (shots 1-3 and every 10th) | `kickShot`, `firedViewP/Y`, `firedGunP/Y` (with a spring the logged vel is the fired one) | equal to the printed 0.1, for the first burst of that weapon after the game starts, shots fired in the same mode (the LCG state carries over between bursts in game) |
-| `additive: kickAngles pitch p yaw y ...` (every 0.1 s while firing) | `viewKickP`, `viewKickY` | close; frame and shot timing differ from the script |
+| `additive: kick shot N ads A view vel (p y) gun vel (p y)` (shots 1-3 and every 10th) | `kickShot`, `firedViewP/Y`, `firedGunP/Y` (with a spring the logged vel is the fired one) | equal to the printed 0.1 when the script fires every shot since the DLL loaded, in order, in the same modes (the LCG carries over between bursts in game) |
+| `additive: kickAngles pitch p yaw y ...` (every 0.1 s while firing) | `viewKickP`, `viewKickY` (this frame's spring; the camera shows it a frame later, `outViewAng*`) | close; frame and shot timing differ from the script; equal with the game's frames |
 | `additive: wop ads A gunAng ... gunOrg ... viewAng ... viewOrg ...` | `wopGunAng*`, `wopGunOrg*`, `wopViewAng*`, `wopViewOrg*` (raw, before cam_shake, spring and tilt) | close for the deterministic patterns; noise patterns differ |
 
 The `out*` columns are what Apex draws: the sums above.
+
+## Verified in game
+
+2026-10-06, weapon_tech.dll and weapon_tech_sim.dll built from the same tree (e31895f; the fix below is 2509910), BO3
+Enhanced through bo3-harness (zm_repl, offline devmap, hidden window), `ar_malima_iw9_zm` with its real recoil from
+zm_wz_hud's weapon_tech.cfg: 9 kick rows (hip view, hip gun, 6 ADS view rows from bullets 0, 2, 4, 7, 10, 13, ADS
+gun), four springs, tilt, 16 patterns (7 of them noise). In game the gun fires every 80 ms (its `wop_weapon` says 94).
+
+**One source of truth.** `tools/ingame/make_inputs.py` turns the cfg's 38 flat `wop*` lines for the gun into the wt*
+keys of its `[weapon:ar_malima_iw9_zm]` section (`malima_wt.txt`, what Apex passes the module) and writes game cfgs that
+contain that section verbatim. `wt_cfgdump.exe` on the game cfg gives back the 38 original lines, identical. The
+`_det` variant drops the 7 clock-seeded noise rows, so the pattern outputs can be compared; the `_adsvar` variant also
+makes the ADS springs unlike the hip ones (malima's are equal), so the hip/ADS spring choice and the gun lerp show.
+
+**Sessions** (each after a fresh DLL load, so the LCG starts at its seed; `tools/ingame/drive.py`: hip tap, hip burst
+of 22, a second hip burst of 7-8 without a reload, ADS in, ADS tap, ADS burst of 22, a second ADS burst of 8; the clip is
+set back to 30 by script between bursts, which isn't a reload; 61-62 shots each):
+
+| | DLL | cfg | What it gives |
+|---|---|---|---|
+| A | as built | full | the shipped perf_hotlog lines only |
+| B | `simcmp.patch` | full | every frame and shot at full precision |
+| C, D | `simcmp.patch` | det | + what the view and gun hooks added each frame (D) |
+| E | `simcmp.patch` | adsvar | fire through ADS in and out (74 partial-ADS frames, shots at ADS 0.024 / 0.34 / 0.66 / 0.98) |
+| F | `simcmp.patch` | det | + cg kickAngles before and after the anim hook |
+| G | as built | det | the shipped lines only |
+
+`simcmp.patch` only adds `HotLog` lines (`SIMCMP shot`, `frame`, `viewin`, `view`, `gun`, `cgkick`); apply it to a
+scratch copy, never commit it.
+
+**Results** (game minus simulator):
+
+| Quantity | How | Result |
+|---|---|---|
+| Kick velocity, view and gun, every shot (LCG, set choice incl. ADS rows from bullets 2-13, kick percent, view-then-gun draw order, burst reset, LCG carried across bursts and hip/ADS) | A: 18 logged shots vs `kickseq.py`; B-E: all 62 + 27 shots at full precision | equal (0.0 at the log's 0.1; 0 at %.9g) |
+| Shot counting / burst reset at `1.5 * fireTime + 0.05` | B-E: the game's shot number on every shot vs the sim's | equal |
+| View spring angles and velocity (cg kickAngles) | B-E: replay of the game's own frames (`replay.py`) from the DLL's first frame | equal (0 at %.9g, 3,874-4,004 frames per session) |
+| Gun spring, incl. hip -> ADS lerp | B-E | equal (0) |
+| View spring hip/ADS params at `ads > 0.5` | E | equal (0) |
+| Kick set mode at `ads >= 0.0001`, ADS from the frame | E: the fire hook's ADS equals that frame's anim-hook ADS on all 27 shots | equal |
+| Patterns: VIEW_ORIGIN, WEAPON_ORIGIN, WEAPON_ANGLES (curves, full-auto, pivots, ADS curve) | C, D, E: the det variant | equal to float rounding (<= 5e-7) |
+| Gun output: patterns + spring + tilt (lerped hip -> ADS) + tilt pivot | D, E: what GunHookWork added vs `outGunAng*`, `outGunOrg*` (`compose.py`) | equal to float rounding (<= 5e-7) |
+| View origin output (patterns in view axes) | D, E: ViewAxisHook's `o` vs `outViewOrg*` | equal to float rounding |
+| View angles output | D, E, F: the angles ViewAxisHook received minus the aim vs the spring (`viewlag.py`) | **was wrong, fixed**: the camera shows the previous frame's kickAngles (to the angle quantum 0.0055 deg on all 1,016 + 448 + 1,031 live-spring frames; up to 0.71 deg from this frame's). Fixed in 2509910; after it `outViewAng*` is within 0.0055 deg on every live frame |
+| Periodic lines of an unmodified DLL vs a timeline rebuilt from the log (`recon.py`: dt from the harness frame rate, shots interpolated between the logged ones, ADS from the drive) | A, G | kickAngles pitch median 0.04-0.05 deg, max 0.49-0.95 (peak 11.1), yaw max 0.18; wop lines median <= 0.06, max 1.38 on gunOrg F at a shot; the max differences sit on shots the log doesn't time (4-9, 11-19, 21+), which B-E show are timing, not glue |
+
+**Not verified:** the 0.2 s frame clamp (longest frame 79 ms); `cam_shake` and its pitchUp (malima sets none, the
+default 1,1,1,0 was in force); a VIEW_ANGLES pattern with a non-zero magnitude (malima's only deterministic one is 0,0,0;
+its view-angle noise rows were dropped); noise and spline patterns (seeded by the game clock, by design not comparable);
+kick percent other than 1 (malima's is 1 throughout); kick return; weapons without a spring or without a row for the mode
+(the game's own kick, unsupported here anyway); `wop_alias` weapons; frame rates other than about 150 fps.
+
+**Seen in game that the preview doesn't show:** once weapon_tech's view spring comes to rest it stops writing cg
+kickAngles and BO3's own kick recovery takes them back; in F, kickAngles then moved by up to 0.07 deg (down) for 20-40 ms
+without the DLL writing them, and in D the camera dipped 0.71 deg for 150 ms right after the first shot of the session
+(source not separated from the spawn settle). Other camera motion while the spring is at rest (landing, ADS out) isn't
+weapon_tech's either.
+
+**Rerun:**
+
+```
+cd <scratch>
+python <wt>\tools\ingame\make_inputs.py <zm_wz_hud weapon_tech.cfg>
+<wt>\build.ps1 -Out <scratch>\wt ; <wt>\build_sim.ps1 -Out <scratch>\sim
+(copy <wt> to <scratch>\instr, git apply tools\ingame\simcmp.patch there, instr\build.ps1 -Out <scratch>\wt_instr)
+cd J:\Github\bo3-harness
+python -m bo3h boot --map zm_repl --keep --dll <scratch>\wt\weapon_tech.dll --cfg <scratch>\game_full.cfg --set repl_weapon=ar_malima_iw9
+python <wt>\tools\ingame\drive.py <scratch> A ; copy J:\bo3h\root\weapon_tech.log <scratch>\A_weapon_tech.log
+python -m bo3h dll <scratch>\wt_instr\weapon_tech.dll --cfg <scratch>\game_det.cfg     (fresh DLL = fresh LCG), drive, copy
+python -m bo3h kill
+set SIMDIR=<scratch>\sim
+python <wt>\tools\ingame\kickseq.py A_weapon_tech.log malima_wt.txt h1,h22,h7,a1,a22,a8   (counts from the drive's clip readouts)
+python <wt>\tools\ingame\replay.py D_weapon_tech.log malima_wt_det.txt D --patterns
+python <wt>\tools\ingame\compose.py D_weapon_tech.log D
+python <wt>\tools\ingame\viewlag.py D_weapon_tech.log
+python <wt>\tools\ingame\recon.py G_weapon_tech.log G_drive.json malima_wt_det.txt G --patterns
+```
+
+`drive_e.py` is session E's script (fire through ADS in and out). The harness copies the DLL and `weapon_tech.cfg` into
+`usermaps\zm_repl\zone` of the game install, as it always does; nothing else is written there.
 
 ## After a header changes
 
