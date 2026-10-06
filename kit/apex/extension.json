@@ -7,10 +7,33 @@
 // Keys: 74 in the key table (34 tails, 40 composites); 75 in this manifest, 1 of them
 // proposed; 0 excluded.
 // Proposed: wtEnabled: tools/wtenabled.patch (not applied): wt_cfgv2.h consumes it and drops a [weapon:] section set off.
+// Values in parts and tables, checked field for field against the documented cfg lines:
+//   wtKickPct -> wop_kickpct=<w>,startBullets,endBullets,hipGunStart,hipGunEnd,hipViewStart,hipViewEnd,adsGunStart,adsGunEnd,adsViewStart,adsViewEnd
+//   wtKick# -> wop_kick=<w>,ads,gun,bullet,dir,dev,sMin,sMax,pitchScale
+//   wtSpringViewHip -> wop_spring=<w>,0,0,accel,retAccelScale,retSpeedCurveScale,maxPitch,maxYaw
+//   wtSpringViewAds -> wop_spring=<w>,0,1,accel,retAccelScale,retSpeedCurveScale,maxPitch,maxYaw
+//   wtSpringGunHip -> wop_spring=<w>,1,0,accel,retAccelScale,retSpeedCurveScale,maxPitch,maxYaw
+//   wtSpringGunAds -> wop_spring=<w>,1,1,accel,retAccelScale,retSpeedCurveScale,maxPitch,maxYaw
+//   wtTilt -> wop_tilt=<w>,hipPitch,hipYaw,hipRoll,hipPivot,adsPitch,adsYaw,adsRoll,adsPivot
+//   wtWopCurveHoldSlow -> wop_curve=<w>,0,blend,decay,shotDecayFrac,hold,adsBegin,adsEnd,interpIn,interpOut
+//   wtWopCurveHoldFast -> wop_curve=<w>,1,blend,decay,shotDecayFrac,hold,adsBegin,adsEnd,interpIn,interpOut
+//   wtWopCurveKick -> wop_curve=<w>,2,blend,decay,shotDecayFrac,hold,adsBegin,adsEnd,interpIn,interpOut
+//   wtWopCurveSnapDecay -> wop_curve=<w>,3,blend,decay,shotDecayFrac,hold,adsBegin,adsEnd,interpIn,interpOut
+//   wtWopCurveAds -> wop_curve=<w>,4,blend,decay,shotDecayFrac,hold,adsBegin,adsEnd,interpIn,interpOut
+//   wtWopCurveAlwaysOn -> wop_curve=<w>,5,blend,decay,shotDecayFrac,hold,adsBegin,adsEnd,interpIn,interpOut
+//   wtWop# -> wop=<w>,curve,pattern,target,freq,blendTime,mx,my,mz,hipScale,rotOffset,faScale,faBullets,faDecay,kickIndex
+//   wtSwayAdvFire -> sway_advfire=<w>,fireMs,startMs,finishMs,dzScale,toGun
+//   wtSwayIdleMisc -> sway_idlemisc=<w>,crouch,prone,gasp
+//   wtSwayAdsBob -> sway_adsbob=<w>,pitch,yaw,tiltP,tiltY,tiltR,tiltOffset,crouch
 //
 // What this format can't say, so it isn't here or is approximate:
-// - wtWop#'s last field allows a trailing "# label" (iw8_wop_cfg.py writes one): kickIndex is a text column, so
-//   labelled rows read as written and only unlabelled ones get the "at most 7" check.
+// - wtKick#'s pitchScale is never read, but the row needs it (8 fields): a column with a default of 1 seeds new rows.
+// - The old additive keys (wtAdditiveEmpty/Recoil/Bullet*) can't show as rows of the Layers table (three keys, one
+//   row): they sit in More, labelled as the older form of a row.
+// - A section's fields always come before its tables, so the offset-pattern curves and table are their own folded
+//   section rather than part of More.
+// - wtWop#'s last field allows a trailing "# label" (iw8_wop_cfg.py writes one): it is a text column, so labelled rows
+//   read as written and only unlabelled ones get the "at most 7" check.
 // - wtInterrupt#: the game finds the source as the first token that isn't a state name, so states and actions may be
 //   joined by commas as well as +. The table reads a +-joined rule; a comma-joined one shows extra fields (kept as
 //   written, valid in game).
@@ -18,232 +41,1549 @@
 // - Composite keys whose presence alone writes a cfg line (wtFireTimeMs, the kick return, cam_shake, IK and inspect
 //   keys, wtAmmoHideAuto, the sway blocks) have no "default": a build tool falls back to the manifest default, and
 //   writing one would change the cfg. Their unset behaviour is in the description.
-// - The [features] switches and guns lists are cfg-wide, not per weapon: the tooltips name the switch a key needs.
-//   slots_take_jukes (the [additives] take_jukes list) has no wt* key, so no field.
-// - Any per-weapon cfg key also works in a [weapon:] section with the weapon left out (wop = ..., ik_alias = ...);
-//   only the wt* keys are fields. A key's order inside a [weapon:] section matters for the group switches (wtRecoil
-//   etc. must come before the keys they switch off) until tools/wtenabled.patch moves that check to the section's end.
+// - The group switches (wtRecoil, wtSway, wtLoco, wtInterrupt) show only while off, and come first: wt_cfgv2.h drops
+//   only the keys that follow them in a [weapon:] section.
+// - The [features] switches and guns lists are cfg-wide, not per weapon. slots_take_jukes (the [additives]
+//   take_jukes list) has no wt* key, so no field. Any per-weapon cfg key also works in a [weapon:] section with the
+//   weapon left out (wop = ..., ik_alias = ...); only the wt* keys are fields.
 {
   "apexSchema": 1,
   "id": "weapon-tech",
   "version": "0.1.1-alpha",
   "targets": ["weapon"],
   "enabledBy": "wtEnabled",
+  "title": "Weapon tech",
+  "offNotice": "Weapon tech is off for this weapon.",
+  "notice": "The game doesn't read these yet. Copy this weapon's section into weapon_tech.cfg.",
+  "export": {"format": "ini-section", "header": "[weapon:{asset}]", "command": "Copy as weapon_tech.cfg"},
   "simulator": {"module": "weapon_tech_sim.dll"},
   "sections": [
     {
       "title": "Weapon tech",
       "fields": [
-        {"key": "wtEnabled", "kind": "toggle", "label": "Enabled", "default": 0, "description": "Turns weapon-tech on for this weapon and the weapons derived from it. Off hides its settings and keeps their values, and the GDT compiler writes no [weapon:] section for it."},
-        {"key": "wtSource", "kind": "text", "label": "Copies from", "description": "Another weapon (variant name) this one starts from: its kick block is copied first and this weapon's own values go on top. Locomotion, sway, IK, segmented reload, inspect and interrupts treat it as an alias too. Cfg: wop_alias=<w>,<source>."},
-        {"key": "wtRecoil", "kind": "toggle", "label": "Kick and offsets", "default": 1, "description": "Off leaves this weapon's kick, spring, tilt, curve and offset-pattern keys out of the cfg."},
-        {"key": "wtSway", "kind": "toggle", "label": "Sway", "default": 1, "description": "Off leaves this weapon's sway keys out of the cfg."},
-        {"key": "wtLoco", "kind": "toggle", "label": "Locomotion", "default": 1, "description": "Off leaves this weapon's walk, jog and idle-active keys out of the cfg."},
-        {"key": "wtInterrupt", "kind": "toggle", "label": "Interrupts", "default": 1, "description": "Off leaves this weapon's interrupt rules out of the cfg."}
+        {
+          "key": "wtEnabled",
+          "kind": "toggle",
+          "label": "Enabled",
+          "default": 0,
+          "description": "Turns weapon tech on for this weapon and the weapons based on it. Off hides its settings and keeps their values."
+        },
+        {
+          "key": "wtRecoil",
+          "kind": "toggle",
+          "label": "Recoil settings",
+          "default": 1,
+          "visibleWhen": "!wtRecoil",
+          "description": "Off leaves this weapon's recoil, recovery and offset-pattern settings out of the game. Shown only while off: to drop recoil, clear its settings instead."
+        },
+        {
+          "key": "wtSway",
+          "kind": "toggle",
+          "label": "Sway settings",
+          "default": 1,
+          "visibleWhen": "!wtSway",
+          "description": "Off leaves this weapon's sway settings out of the game. Shown only while off."
+        },
+        {
+          "key": "wtLoco",
+          "kind": "toggle",
+          "label": "Movement settings",
+          "default": 1,
+          "visibleWhen": "!wtLoco",
+          "description": "Off leaves this weapon's walk, jog and idle-active settings out of the game. Shown only while off."
+        },
+        {
+          "key": "wtInterrupt",
+          "kind": "toggle",
+          "label": "Interrupt rules",
+          "default": 1,
+          "visibleWhen": "!wtInterrupt",
+          "description": "Off leaves this weapon's interrupt rules out of the game. Shown only while off."
+        }
       ]
     },
     {
-      "title": "Recoil & Kick",
-      "visibleWhen": "wtRecoil",
+      "title": "Recoil",
       "fields": [
-        {"key": "wtFireTimeMs", "kind": "number", "label": "Fire time (ms)", "integer": true, "description": "Milliseconds between shots as the IW8 kick sees them (burst reset, sustained fire, full-auto ramp); the preview fires at this rate. Unset: 100, and the preview uses the GDT's fireTime. Cfg: wop_weapon=<weapon>,<value>. Needs [features] kick on."},
-        {"key": "wtKickPct", "kind": "text", "label": "Kick percent", "description": "startBullets,endBullets, then hip gun start,end, hip view start,end, ADS gun start,end, ADS view start,end: the kick scales from start to end over those shots. Unset: 1.0 throughout. Cfg: wop_kickpct=<weapon>,<value>. Needs [features] kick on."},
-        {"key": "wtSpringViewHip", "kind": "text", "label": "Spring: view, hip", "description": "accel,retAccelScale,retSpeedCurveScale,maxPitch,maxYaw. Replaces BO3's view kick integrator at the hip. Cfg: wop_spring=<weapon>,0,0,<value>. Needs [features] kick on."},
-        {"key": "wtSpringViewAds", "kind": "text", "label": "Spring: view, ADS", "description": "accel,retAccelScale,retSpeedCurveScale,maxPitch,maxYaw. Replaces BO3's view kick integrator in ADS. Cfg: wop_spring=<weapon>,0,1,<value>. Needs [features] kick on."},
-        {"key": "wtSpringGunHip", "kind": "text", "label": "Spring: gun, hip", "description": "accel,retAccelScale,retSpeedCurveScale,maxPitch,maxYaw. Replaces BO3's gun kick integrator at the hip. Cfg: wop_spring=<weapon>,1,0,<value>. Needs [features] kick on."},
-        {"key": "wtSpringGunAds", "kind": "text", "label": "Spring: gun, ADS", "description": "accel,retAccelScale,retSpeedCurveScale,maxPitch,maxYaw. Replaces BO3's gun kick integrator in ADS. Cfg: wop_spring=<weapon>,1,1,<value>. Needs [features] kick on."},
-        {"key": "wtTilt", "kind": "text", "label": "Tilt", "description": "8 values: hip pitch, yaw, roll factor, pivot offset, then the same for ADS. Needs a gun spring. Unset: 0. Cfg: wop_tilt=<weapon>,<value>. Needs [features] kick on."},
-        {"key": "wtKickReturn", "kind": "choice", "label": "Kick return", "choices": ["on", "off"], "description": "This weapon's view-kick return. Unset: on, but only when the cfg's global wop_kickreturn=1 (off by default). Cfg: wop_kickreturn=<w>,<on>[,<maintain>[,<noDamp>]]. Needs [features] kick_return on."},
-        {"key": "wtKickMaintain", "kind": "number", "label": "Kick return: maintain", "min": 0, "max": 1, "description": "How much of the kick the aim keeps on return (0 to 1). Unset: 0. Cfg: wop_kickreturn=<w>,<on>[,<maintain>[,<noDamp>]]. Needs [features] kick_return on."},
-        {"key": "wtKickNoDampening", "kind": "choice", "label": "Kick return: no dampening", "choices": ["on", "off"], "description": "Turns off the input-driven dampening of the view return. Unset: off. Cfg: wop_kickreturn=<w>,<on>[,<maintain>[,<noDamp>]]. Needs [features] kick_return on."}
+        {
+          "key": "wtSource",
+          "kind": "assetRef",
+          "label": "Recoil from",
+          "refType": "weapon",
+          "description": "Starts this weapon from another weapon's recoil; this weapon's own values go on top. Where this weapon has none of its own, its sway, movement, hand IK, inspect, reload and interrupt settings follow that weapon too."
+        },
+        {
+          "key": "wtFireTimeMs",
+          "kind": "number",
+          "label": "Fire time (ms)",
+          "integer": true,
+          "description": "Milliseconds between shots that the kick is tuned for: bursts, the full-auto ramp and the preview's fire rate use it. Match the weapon's real rate of fire. Unset: 100."
+        },
+        {
+          "key": "wtKickPct",
+          "kind": "text",
+          "label": "Burst kick scale",
+          "description": "Scales the kick for the first and the late shots of a burst, per mode: the start scale before the start shot, the end scale from the end shot on, full kick between. Unset: full kick throughout.",
+          "parts": [
+            {
+              "name": "startBullets",
+              "kind": "number",
+              "label": "Start until shot",
+              "integer": true,
+              "description": "Shots before this one use the start scales."
+            },
+            {
+              "name": "endBullets",
+              "kind": "number",
+              "label": "End from shot",
+              "integer": true,
+              "description": "This shot and later ones use the end scales."
+            },
+            {
+              "name": "hipGunStart",
+              "kind": "number",
+              "label": "Hip gun: start",
+              "description": "Gun kick scale at the hip, early shots."
+            },
+            {
+              "name": "hipGunEnd",
+              "kind": "number",
+              "label": "Hip gun: end",
+              "description": "Gun kick scale at the hip, late shots."
+            },
+            {
+              "name": "hipViewStart",
+              "kind": "number",
+              "label": "Hip view: start",
+              "description": "View kick scale at the hip, early shots."
+            },
+            {
+              "name": "hipViewEnd",
+              "kind": "number",
+              "label": "Hip view: end",
+              "description": "View kick scale at the hip, late shots."
+            },
+            {
+              "name": "adsGunStart",
+              "kind": "number",
+              "label": "ADS gun: start",
+              "description": "Gun kick scale in ADS, early shots."
+            },
+            {
+              "name": "adsGunEnd",
+              "kind": "number",
+              "label": "ADS gun: end",
+              "description": "Gun kick scale in ADS, late shots."
+            },
+            {
+              "name": "adsViewStart",
+              "kind": "number",
+              "label": "ADS view: start",
+              "description": "View kick scale in ADS, early shots."
+            },
+            {
+              "name": "adsViewEnd",
+              "kind": "number",
+              "label": "ADS view: end",
+              "description": "View kick scale in ADS, late shots."
+            }
+          ]
+        }
       ],
       "records": [
         {
           "key": "wtKick#",
-          "label": "Kick sets",
+          "label": "Kick",
           "max": 24,
-          "description": "IW8 angular kick sets, one per row. A shot uses the set for its mode (hip or ADS, view or gun) with the highest \"from shot\" at or below it; a tie goes to the later row. Any row installs the fire hook. Cfg: wop_kick=<weapon>,<value>. Needs [features] kick on.",
+          "description": "The kick of each shot, a row per mode and starting shot. A shot uses its mode's row with the highest From shot at or below it (a tie goes to the later row). With no row for a mode, the game's own kick applies there.",
           "columns": [
-            {"name": "ads", "kind": "toggle", "label": "ADS", "description": "On: the set applies in ADS; off: at the hip."},
-            {"name": "gun", "kind": "toggle", "label": "Gun", "description": "On: the gun kick; off: the view kick."},
-            {"name": "bullet", "kind": "number", "label": "From shot", "integer": true, "description": "The shot of the burst this set starts at."},
-            {"name": "dir", "kind": "number", "label": "Direction", "description": "dir."},
-            {"name": "dev", "kind": "number", "label": "Deviation", "description": "dev."},
-            {"name": "sMin", "kind": "number", "label": "Strength min", "description": "sMin."},
-            {"name": "sMax", "kind": "number", "label": "Strength max", "description": "sMax."},
-            {"name": "pitchScale", "kind": "number", "label": "Pitch scale", "description": "pitchScale (read; the IW8 kick doesn't use it)."}
+            {"name": "ads", "kind": "toggle", "label": "ADS", "description": "On: aiming down sights; off: at the hip."},
+            {"name": "gun", "kind": "toggle", "label": "Gun", "description": "On: the gun's kick; off: the view's."},
+            {
+              "name": "bullet",
+              "kind": "number",
+              "label": "From shot",
+              "integer": true,
+              "description": "The shot of the burst this row starts at (the first shot is 1)."
+            },
+            {
+              "name": "dir",
+              "kind": "number",
+              "label": "Direction (deg)",
+              "description": "0 kicks straight up, positive to the right, negative to the left."
+            },
+            {
+              "name": "dev",
+              "kind": "number",
+              "label": "Spread (deg)",
+              "description": "Each shot's direction varies by up to half this either way."
+            },
+            {
+              "name": "sMin",
+              "kind": "number",
+              "label": "Strength min",
+              "description": "The weakest kick, in degrees per second."
+            },
+            {
+              "name": "sMax",
+              "kind": "number",
+              "label": "Strength max",
+              "description": "The strongest kick, in degrees per second; each shot is random between the two."
+            },
+            {
+              "name": "pitchScale",
+              "kind": "number",
+              "label": "Pitch scale (unused)",
+              "default": 1,
+              "description": "Read but not used by the kick; the row needs a number here."
+            }
+          ],
+          "combine": [
+            {
+              "label": "Applies to",
+              "columns": ["ads", "gun"],
+              "description": "Which kick this row drives: the view or the gun, at the hip or in ADS.",
+              "choices": [
+                {"value": ["0", "0"], "label": "Hip view"},
+                {"value": ["0", "1"], "label": "Hip gun"},
+                {"value": ["1", "0"], "label": "ADS view"},
+                {"value": ["1", "1"], "label": "ADS gun"}
+              ]
+            }
           ]
+        }
+      ]
+    },
+    {
+      "title": "Recoil recovery",
+      "fields": [
+        {
+          "key": "wtSpringViewHip",
+          "kind": "text",
+          "label": "View spring (hip)",
+          "description": "How the view comes back from its kick at the hip. Unset: the game's own recovery.",
+          "parts": [
+            {
+              "name": "accel",
+              "kind": "number",
+              "label": "Stiffness",
+              "description": "How hard the view is pulled back to centre, in degrees per second squared."
+            },
+            {
+              "name": "retAccelScale",
+              "kind": "number",
+              "label": "Return speed",
+              "description": "Scales the pull while the kick is on its way back: higher returns faster."
+            },
+            {
+              "name": "retSpeedCurveScale",
+              "kind": "number",
+              "label": "Return curve",
+              "description": "Scales the distance over which the return eases into the centre."
+            },
+            {
+              "name": "maxPitch",
+              "kind": "number",
+              "label": "Max climb",
+              "description": "The furthest the kick goes up or down, in degrees."
+            },
+            {
+              "name": "maxYaw",
+              "kind": "number",
+              "label": "Max drift",
+              "description": "The furthest the kick goes left or right, in degrees."
+            }
+          ]
+        },
+        {
+          "key": "wtSpringViewAds",
+          "kind": "text",
+          "label": "View spring (ADS)",
+          "description": "How the view comes back from its kick in ADS (from half way in). Unset: the game's own recovery.",
+          "parts": [
+            {
+              "name": "accel",
+              "kind": "number",
+              "label": "Stiffness",
+              "description": "How hard the view is pulled back to centre, in degrees per second squared."
+            },
+            {
+              "name": "retAccelScale",
+              "kind": "number",
+              "label": "Return speed",
+              "description": "Scales the pull while the kick is on its way back: higher returns faster."
+            },
+            {
+              "name": "retSpeedCurveScale",
+              "kind": "number",
+              "label": "Return curve",
+              "description": "Scales the distance over which the return eases into the centre."
+            },
+            {
+              "name": "maxPitch",
+              "kind": "number",
+              "label": "Max climb",
+              "description": "The furthest the kick goes up or down, in degrees."
+            },
+            {
+              "name": "maxYaw",
+              "kind": "number",
+              "label": "Max drift",
+              "description": "The furthest the kick goes left or right, in degrees."
+            }
+          ]
+        },
+        {
+          "key": "wtSpringGunHip",
+          "kind": "text",
+          "label": "Gun spring (hip)",
+          "description": "How the gun comes back from its kick at the hip; blends into the ADS spring as you aim. Unset: the game's own recovery.",
+          "parts": [
+            {
+              "name": "accel",
+              "kind": "number",
+              "label": "Stiffness",
+              "description": "How hard the gun is pulled back to centre, in degrees per second squared."
+            },
+            {
+              "name": "retAccelScale",
+              "kind": "number",
+              "label": "Return speed",
+              "description": "Scales the pull while the kick is on its way back: higher returns faster."
+            },
+            {
+              "name": "retSpeedCurveScale",
+              "kind": "number",
+              "label": "Return curve",
+              "description": "Scales the distance over which the return eases into the centre."
+            },
+            {
+              "name": "maxPitch",
+              "kind": "number",
+              "label": "Max climb",
+              "description": "The furthest the kick goes up or down, in degrees."
+            },
+            {
+              "name": "maxYaw",
+              "kind": "number",
+              "label": "Max drift",
+              "description": "The furthest the kick goes left or right, in degrees."
+            }
+          ]
+        },
+        {
+          "key": "wtSpringGunAds",
+          "kind": "text",
+          "label": "Gun spring (ADS)",
+          "description": "How the gun comes back from its kick in ADS. Unset: the game's own recovery.",
+          "parts": [
+            {
+              "name": "accel",
+              "kind": "number",
+              "label": "Stiffness",
+              "description": "How hard the gun is pulled back to centre, in degrees per second squared."
+            },
+            {
+              "name": "retAccelScale",
+              "kind": "number",
+              "label": "Return speed",
+              "description": "Scales the pull while the kick is on its way back: higher returns faster."
+            },
+            {
+              "name": "retSpeedCurveScale",
+              "kind": "number",
+              "label": "Return curve",
+              "description": "Scales the distance over which the return eases into the centre."
+            },
+            {
+              "name": "maxPitch",
+              "kind": "number",
+              "label": "Max climb",
+              "description": "The furthest the kick goes up or down, in degrees."
+            },
+            {
+              "name": "maxYaw",
+              "kind": "number",
+              "label": "Max drift",
+              "description": "The furthest the kick goes left or right, in degrees."
+            }
+          ]
+        },
+        {
+          "key": "wtTilt",
+          "kind": "text",
+          "label": "Gun roll with kick",
+          "description": "Turns and rolls the gun with its spring's kick, about a point ahead of it; blends from hip to ADS. Needs a gun spring. Unset: none.",
+          "parts": [
+            {
+              "name": "hipPitch",
+              "kind": "number",
+              "label": "Hip: pitch",
+              "description": "Extra pitch per degree of the gun's climb."
+            },
+            {
+              "name": "hipYaw",
+              "kind": "number",
+              "label": "Hip: yaw",
+              "description": "Extra yaw per degree of the gun's drift."
+            },
+            {
+              "name": "hipRoll",
+              "kind": "number",
+              "label": "Hip: roll",
+              "description": "Roll per degree of the gun's drift."
+            },
+            {
+              "name": "hipPivot",
+              "kind": "number",
+              "label": "Hip: pivot forward",
+              "description": "How far ahead of the gun it turns about."
+            },
+            {
+              "name": "adsPitch",
+              "kind": "number",
+              "label": "ADS: pitch",
+              "description": "Extra pitch per degree of the gun's climb."
+            },
+            {
+              "name": "adsYaw",
+              "kind": "number",
+              "label": "ADS: yaw",
+              "description": "Extra yaw per degree of the gun's drift."
+            },
+            {
+              "name": "adsRoll",
+              "kind": "number",
+              "label": "ADS: roll",
+              "description": "Roll per degree of the gun's drift."
+            },
+            {
+              "name": "adsPivot",
+              "kind": "number",
+              "label": "ADS: pivot forward",
+              "description": "How far ahead of the gun it turns about."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Animation layers",
+      "fields": [
+        {
+          "key": "wtEmptyLastShot",
+          "kind": "choice",
+          "label": "Empty layer comes on",
+          "choices": [
+            {"value": "auto", "label": "Automatic"},
+            {"value": "hold", "label": "After the last-shot anim"},
+            {"value": "iw", "label": "When the clip is empty (IW)"}
+          ],
+          "description": "When the empty layer comes on after the last round. Unset: weapon_tech.cfg's default (automatic)."
+        }
+      ],
+      "records": [
+        {
+          "key": "wtAdditiveSlot#",
+          "label": "Layers",
+          "description": "Additive anims layered on the viewmodel, a row per purpose and side. A new or changed anim needs a restart of the game.",
+          "columns": [
+            {
+              "name": "kind",
+              "kind": "choice",
+              "label": "Kind",
+              "choices": [
+                {"value": "empty", "label": "Empty"},
+                {"value": "bullet", "label": "Bullets"},
+                {"value": "recoil", "label": "Recoil"}
+              ],
+              "description": "What drives the layer: the empty clip, the rounds left, or firing."
+            },
+            {
+              "name": "purpose",
+              "kind": "choice",
+              "label": "Purpose",
+              "prefix": "slot:",
+              "choices": [
+                {"value": "bullets", "label": "Bullets"},
+                {"value": "empty", "label": "Empty"},
+                {"value": "recoil_ads", "label": "Recoil, ADS"},
+                {"value": "idle", "label": "Idle slot"},
+                {"value": "recoil", "label": "Recoil slot"},
+                {"value": "empty_left", "label": "Empty, left gun"},
+                {"value": "bullets_left", "label": "Bullets, left gun"}
+              ],
+              "description": "The slot it plays in. Idle and Recoil are the two older slots, which take any kind."
+            },
+            {
+              "name": "anim",
+              "kind": "anim",
+              "label": "Anim",
+              "description": "The additive xanim. A left-gun layer needs one made for the left gun's bones."
+            },
+            {
+              "name": "weight",
+              "kind": "number",
+              "label": "Weight",
+              "default": 1,
+              "optional": true,
+              "description": "How strongly the layer plays."
+            },
+            {
+              "name": "magOrRate",
+              "kind": "number",
+              "label": "Mag size / rate",
+              "optional": true,
+              "description": "Bullets: the magazine size the anim is made for (above 0). Recoil: its playback rate (1 when unset)."
+            },
+            {
+              "name": "side",
+              "kind": "choice",
+              "label": "Side",
+              "prefix": "side:",
+              "named": true,
+              "default": "right",
+              "choices": [{"value": "right", "label": "Right gun"}, {"value": "left", "label": "Left gun"}],
+              "description": "Which gun of a dual-wield weapon it follows."
+            }
+          ],
+          "unique": ["purpose", "side"],
+          "checks": [
+            {"when": "kind == \"bullet\" && !(magOrRate > 0)", "message": "A Bullets layer needs a mag size above 0."},
+            {
+              "when": "side == \"left\" && purpose != \"empty\" && purpose != \"bullets\" && purpose != \"empty_left\" && purpose != \"bullets_left\"",
+              "message": "Only the Empty and Bullets purposes have a left-gun layer."
+            },
+            {"when": "purpose == \"recoil_ads\" && kind != \"recoil\"", "message": "Recoil, ADS takes a Recoil layer."},
+            {
+              "when": "(purpose == \"empty_left\" || (purpose == \"empty\" && side == \"left\")) && kind != \"empty\"",
+              "message": "The left gun's Empty purpose takes an Empty layer."
+            },
+            {
+              "when": "(purpose == \"bullets_left\" || (purpose == \"bullets\" && side == \"left\")) && kind != \"bullet\"",
+              "message": "The left gun's Bullets purpose takes a Bullets layer."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Inspect & reloads",
+      "fields": [
+        {
+          "key": "wtInspect",
+          "kind": "choice",
+          "label": "Inspect",
+          "choices": ["on", "off"],
+          "description": "This weapon can be inspected. Unset: on when an inspect length is set, else weapon_tech.cfg's [inspect] list decides."
+        },
+        {
+          "key": "wtInspectTime",
+          "kind": "number",
+          "label": "Inspect length (s)",
+          "visibleWhen": "wtInspect == \"\" || wtInspect",
+          "description": "Overrides how long the inspect lasts. Unset: the GDT's lowReadyLoopTime, else the anim's own length."
+        },
+        {
+          "key": "wtSegReloadEmpty",
+          "kind": "choice",
+          "label": "Empty reload chambers",
+          "choices": [
+            {"value": "end", "label": "At the end (MW2019)"},
+            {"value": "start", "label": "At the start (MWII)"},
+            {"value": "off", "label": "Off"},
+            {"value": "mw", "label": "At the end (mw)"},
+            {"value": "mw19", "label": "At the end (mw19)"},
+            {"value": "mw2019", "label": "At the end (mw2019)"},
+            {"value": "mwii", "label": "At the start (mwii)"},
+            {"value": "mw2", "label": "At the start (mw2)"},
+            {"value": "mw22", "label": "At the start (mw22)"},
+            {"value": "0", "label": "Off (0)"}
+          ],
+          "description": "Where a segmented (one round at a time) reload from empty chambers the round. Unset: weapon_tech.cfg's [segreload] list decides (none without one)."
         }
       ]
     },
     {
       "title": "Offset patterns",
-      "visibleWhen": "wtRecoil",
+      "collapsedUnlessSet": true,
       "fields": [
-        {"key": "wtWopCurveHoldSlow", "kind": "text", "label": "Curve 0: hold, slow", "description": "blend,decay,shotDecayFrac,hold,adsBegin,adsEnd,interpIn,interpOut. Unset: zeros. Cfg: wop_curve=<weapon>,0,<value>. Needs [features] kick on."},
-        {"key": "wtWopCurveHoldFast", "kind": "text", "label": "Curve 1: hold, fast", "description": "blend,decay,shotDecayFrac,hold,adsBegin,adsEnd,interpIn,interpOut. Unset: zeros. Cfg: wop_curve=<weapon>,1,<value>. Needs [features] kick on."},
-        {"key": "wtWopCurveKick", "kind": "text", "label": "Curve 2: kick", "description": "blend,decay,shotDecayFrac,hold,adsBegin,adsEnd,interpIn,interpOut. Unset: zeros. Cfg: wop_curve=<weapon>,2,<value>. Needs [features] kick on."},
-        {"key": "wtWopCurveSnapDecay", "kind": "text", "label": "Curve 3: snap decay", "description": "blend,decay,shotDecayFrac,hold,adsBegin,adsEnd,interpIn,interpOut. Unset: zeros. Cfg: wop_curve=<weapon>,3,<value>. Needs [features] kick on."},
-        {"key": "wtWopCurveAds", "kind": "text", "label": "Curve 4: ADS", "description": "blend,decay,shotDecayFrac,hold,adsBegin,adsEnd,interpIn,interpOut. Unset: zeros. Cfg: wop_curve=<weapon>,4,<value>. Needs [features] kick on."},
-        {"key": "wtWopCurveAlwaysOn", "kind": "text", "label": "Curve 5: always on", "description": "blend,decay,shotDecayFrac,hold,adsBegin,adsEnd,interpIn,interpOut. Unset: zeros. Cfg: wop_curve=<weapon>,5,<value>. Needs [features] kick on."}
+        {
+          "key": "wtWopCurveHoldSlow",
+          "kind": "text",
+          "label": "Curve: hold fire, slow",
+          "description": "How patterns on this curve fade in while the trigger is held. Unset: zeros.",
+          "parts": [
+            {
+              "name": "blend",
+              "kind": "number",
+              "label": "Blend in (s)",
+              "description": "Seconds to blend in. The kick curves use it as their length when a pattern's blend time is 0."
+            },
+            {"name": "decay", "kind": "number", "label": "Blend out (s)", "description": "Seconds to blend out."},
+            {
+              "name": "shotDecayFrac",
+              "kind": "number",
+              "label": "Release between shots",
+              "description": "Between 0 and 1: the curve lets go this fraction of a fire time after each shot. 0: it holds through the burst."
+            },
+            {
+              "name": "hold",
+              "kind": "number",
+              "label": "Hold (s)",
+              "description": "Seconds the ADS curve holds before blending out (ADS curve only)."
+            },
+            {
+              "name": "adsBegin",
+              "kind": "number",
+              "label": "ADS start",
+              "description": "The ADS fraction the ADS curve starts at (ADS curve only)."
+            },
+            {
+              "name": "adsEnd",
+              "kind": "number",
+              "label": "ADS end (unused)",
+              "description": "Read but not used: any number."
+            },
+            {
+              "name": "interpIn",
+              "kind": "choice",
+              "label": "Ease in",
+              "choices": [
+                {"value": 0, "label": "Linear"},
+                {"value": 1, "label": "Ease in (cubic)"},
+                {"value": 2, "label": "Ease out (cubic)"},
+                {"value": 3, "label": "Ease in (quartic)"},
+                {"value": 4, "label": "Ease out (quartic)"},
+                {"value": 5, "label": "Ease in (exponential)"},
+                {"value": 6, "label": "Ease out (exponential)"}
+              ],
+              "description": "The blend-in shape."
+            },
+            {
+              "name": "interpOut",
+              "kind": "choice",
+              "label": "Ease out",
+              "choices": [
+                {"value": 0, "label": "Linear"},
+                {"value": 1, "label": "Ease in (cubic)"},
+                {"value": 2, "label": "Ease out (cubic)"},
+                {"value": 3, "label": "Ease in (quartic)"},
+                {"value": 4, "label": "Ease out (quartic)"},
+                {"value": 5, "label": "Ease in (exponential)"},
+                {"value": 6, "label": "Ease out (exponential)"}
+              ],
+              "description": "The blend-out shape."
+            }
+          ]
+        },
+        {
+          "key": "wtWopCurveHoldFast",
+          "kind": "text",
+          "label": "Curve: hold fire, fast",
+          "description": "How patterns on this curve fade in while the trigger is held. Unset: zeros.",
+          "parts": [
+            {
+              "name": "blend",
+              "kind": "number",
+              "label": "Blend in (s)",
+              "description": "Seconds to blend in. The kick curves use it as their length when a pattern's blend time is 0."
+            },
+            {"name": "decay", "kind": "number", "label": "Blend out (s)", "description": "Seconds to blend out."},
+            {
+              "name": "shotDecayFrac",
+              "kind": "number",
+              "label": "Release between shots",
+              "description": "Between 0 and 1: the curve lets go this fraction of a fire time after each shot. 0: it holds through the burst."
+            },
+            {
+              "name": "hold",
+              "kind": "number",
+              "label": "Hold (s)",
+              "description": "Seconds the ADS curve holds before blending out (ADS curve only)."
+            },
+            {
+              "name": "adsBegin",
+              "kind": "number",
+              "label": "ADS start",
+              "description": "The ADS fraction the ADS curve starts at (ADS curve only)."
+            },
+            {
+              "name": "adsEnd",
+              "kind": "number",
+              "label": "ADS end (unused)",
+              "description": "Read but not used: any number."
+            },
+            {
+              "name": "interpIn",
+              "kind": "choice",
+              "label": "Ease in",
+              "choices": [
+                {"value": 0, "label": "Linear"},
+                {"value": 1, "label": "Ease in (cubic)"},
+                {"value": 2, "label": "Ease out (cubic)"},
+                {"value": 3, "label": "Ease in (quartic)"},
+                {"value": 4, "label": "Ease out (quartic)"},
+                {"value": 5, "label": "Ease in (exponential)"},
+                {"value": 6, "label": "Ease out (exponential)"}
+              ],
+              "description": "The blend-in shape."
+            },
+            {
+              "name": "interpOut",
+              "kind": "choice",
+              "label": "Ease out",
+              "choices": [
+                {"value": 0, "label": "Linear"},
+                {"value": 1, "label": "Ease in (cubic)"},
+                {"value": 2, "label": "Ease out (cubic)"},
+                {"value": 3, "label": "Ease in (quartic)"},
+                {"value": 4, "label": "Ease out (quartic)"},
+                {"value": 5, "label": "Ease in (exponential)"},
+                {"value": 6, "label": "Ease out (exponential)"}
+              ],
+              "description": "The blend-out shape."
+            }
+          ]
+        },
+        {
+          "key": "wtWopCurveKick",
+          "kind": "text",
+          "label": "Curve: kick",
+          "description": "A bump on every shot, scaled up by sustained fire. Unset: zeros.",
+          "parts": [
+            {
+              "name": "blend",
+              "kind": "number",
+              "label": "Blend in (s)",
+              "description": "Seconds to blend in. The kick curves use it as their length when a pattern's blend time is 0."
+            },
+            {"name": "decay", "kind": "number", "label": "Blend out (s)", "description": "Seconds to blend out."},
+            {
+              "name": "shotDecayFrac",
+              "kind": "number",
+              "label": "Release between shots",
+              "description": "Between 0 and 1: the curve lets go this fraction of a fire time after each shot. 0: it holds through the burst."
+            },
+            {
+              "name": "hold",
+              "kind": "number",
+              "label": "Hold (s)",
+              "description": "Seconds the ADS curve holds before blending out (ADS curve only)."
+            },
+            {
+              "name": "adsBegin",
+              "kind": "number",
+              "label": "ADS start",
+              "description": "The ADS fraction the ADS curve starts at (ADS curve only)."
+            },
+            {
+              "name": "adsEnd",
+              "kind": "number",
+              "label": "ADS end (unused)",
+              "description": "Read but not used: any number."
+            },
+            {
+              "name": "interpIn",
+              "kind": "choice",
+              "label": "Ease in",
+              "choices": [
+                {"value": 0, "label": "Linear"},
+                {"value": 1, "label": "Ease in (cubic)"},
+                {"value": 2, "label": "Ease out (cubic)"},
+                {"value": 3, "label": "Ease in (quartic)"},
+                {"value": 4, "label": "Ease out (quartic)"},
+                {"value": 5, "label": "Ease in (exponential)"},
+                {"value": 6, "label": "Ease out (exponential)"}
+              ],
+              "description": "The blend-in shape."
+            },
+            {
+              "name": "interpOut",
+              "kind": "choice",
+              "label": "Ease out",
+              "choices": [
+                {"value": 0, "label": "Linear"},
+                {"value": 1, "label": "Ease in (cubic)"},
+                {"value": 2, "label": "Ease out (cubic)"},
+                {"value": 3, "label": "Ease in (quartic)"},
+                {"value": 4, "label": "Ease out (quartic)"},
+                {"value": 5, "label": "Ease in (exponential)"},
+                {"value": 6, "label": "Ease out (exponential)"}
+              ],
+              "description": "The blend-out shape."
+            }
+          ]
+        },
+        {
+          "key": "wtWopCurveSnapDecay",
+          "kind": "text",
+          "label": "Curve: snap decay",
+          "description": "A snap on every shot that decays, scaled up by sustained fire. Unset: zeros.",
+          "parts": [
+            {
+              "name": "blend",
+              "kind": "number",
+              "label": "Blend in (s)",
+              "description": "Seconds to blend in. The kick curves use it as their length when a pattern's blend time is 0."
+            },
+            {"name": "decay", "kind": "number", "label": "Blend out (s)", "description": "Seconds to blend out."},
+            {
+              "name": "shotDecayFrac",
+              "kind": "number",
+              "label": "Release between shots",
+              "description": "Between 0 and 1: the curve lets go this fraction of a fire time after each shot. 0: it holds through the burst."
+            },
+            {
+              "name": "hold",
+              "kind": "number",
+              "label": "Hold (s)",
+              "description": "Seconds the ADS curve holds before blending out (ADS curve only)."
+            },
+            {
+              "name": "adsBegin",
+              "kind": "number",
+              "label": "ADS start",
+              "description": "The ADS fraction the ADS curve starts at (ADS curve only)."
+            },
+            {
+              "name": "adsEnd",
+              "kind": "number",
+              "label": "ADS end (unused)",
+              "description": "Read but not used: any number."
+            },
+            {
+              "name": "interpIn",
+              "kind": "choice",
+              "label": "Ease in",
+              "choices": [
+                {"value": 0, "label": "Linear"},
+                {"value": 1, "label": "Ease in (cubic)"},
+                {"value": 2, "label": "Ease out (cubic)"},
+                {"value": 3, "label": "Ease in (quartic)"},
+                {"value": 4, "label": "Ease out (quartic)"},
+                {"value": 5, "label": "Ease in (exponential)"},
+                {"value": 6, "label": "Ease out (exponential)"}
+              ],
+              "description": "The blend-in shape."
+            },
+            {
+              "name": "interpOut",
+              "kind": "choice",
+              "label": "Ease out",
+              "choices": [
+                {"value": 0, "label": "Linear"},
+                {"value": 1, "label": "Ease in (cubic)"},
+                {"value": 2, "label": "Ease out (cubic)"},
+                {"value": 3, "label": "Ease in (quartic)"},
+                {"value": 4, "label": "Ease out (quartic)"},
+                {"value": 5, "label": "Ease in (exponential)"},
+                {"value": 6, "label": "Ease out (exponential)"}
+              ],
+              "description": "The blend-out shape."
+            }
+          ]
+        },
+        {
+          "key": "wtWopCurveAds",
+          "kind": "text",
+          "label": "Curve: ADS in",
+          "description": "A settle as the weapon comes up to aim. Unset: zeros.",
+          "parts": [
+            {
+              "name": "blend",
+              "kind": "number",
+              "label": "Blend in (s)",
+              "description": "Seconds to blend in. The kick curves use it as their length when a pattern's blend time is 0."
+            },
+            {"name": "decay", "kind": "number", "label": "Blend out (s)", "description": "Seconds to blend out."},
+            {
+              "name": "shotDecayFrac",
+              "kind": "number",
+              "label": "Release between shots",
+              "description": "Between 0 and 1: the curve lets go this fraction of a fire time after each shot. 0: it holds through the burst."
+            },
+            {
+              "name": "hold",
+              "kind": "number",
+              "label": "Hold (s)",
+              "description": "Seconds the ADS curve holds before blending out (ADS curve only)."
+            },
+            {
+              "name": "adsBegin",
+              "kind": "number",
+              "label": "ADS start",
+              "description": "The ADS fraction the ADS curve starts at (ADS curve only)."
+            },
+            {
+              "name": "adsEnd",
+              "kind": "number",
+              "label": "ADS end (unused)",
+              "description": "Read but not used: any number."
+            },
+            {
+              "name": "interpIn",
+              "kind": "choice",
+              "label": "Ease in",
+              "choices": [
+                {"value": 0, "label": "Linear"},
+                {"value": 1, "label": "Ease in (cubic)"},
+                {"value": 2, "label": "Ease out (cubic)"},
+                {"value": 3, "label": "Ease in (quartic)"},
+                {"value": 4, "label": "Ease out (quartic)"},
+                {"value": 5, "label": "Ease in (exponential)"},
+                {"value": 6, "label": "Ease out (exponential)"}
+              ],
+              "description": "The blend-in shape."
+            },
+            {
+              "name": "interpOut",
+              "kind": "choice",
+              "label": "Ease out",
+              "choices": [
+                {"value": 0, "label": "Linear"},
+                {"value": 1, "label": "Ease in (cubic)"},
+                {"value": 2, "label": "Ease out (cubic)"},
+                {"value": 3, "label": "Ease in (quartic)"},
+                {"value": 4, "label": "Ease out (quartic)"},
+                {"value": 5, "label": "Ease in (exponential)"},
+                {"value": 6, "label": "Ease out (exponential)"}
+              ],
+              "description": "The blend-out shape."
+            }
+          ]
+        },
+        {
+          "key": "wtWopCurveAlwaysOn",
+          "kind": "text",
+          "label": "Curve: always on",
+          "description": "Full strength at all times. Unset: zeros.",
+          "parts": [
+            {
+              "name": "blend",
+              "kind": "number",
+              "label": "Blend in (s)",
+              "description": "Seconds to blend in. The kick curves use it as their length when a pattern's blend time is 0."
+            },
+            {"name": "decay", "kind": "number", "label": "Blend out (s)", "description": "Seconds to blend out."},
+            {
+              "name": "shotDecayFrac",
+              "kind": "number",
+              "label": "Release between shots",
+              "description": "Between 0 and 1: the curve lets go this fraction of a fire time after each shot. 0: it holds through the burst."
+            },
+            {
+              "name": "hold",
+              "kind": "number",
+              "label": "Hold (s)",
+              "description": "Seconds the ADS curve holds before blending out (ADS curve only)."
+            },
+            {
+              "name": "adsBegin",
+              "kind": "number",
+              "label": "ADS start",
+              "description": "The ADS fraction the ADS curve starts at (ADS curve only)."
+            },
+            {
+              "name": "adsEnd",
+              "kind": "number",
+              "label": "ADS end (unused)",
+              "description": "Read but not used: any number."
+            },
+            {
+              "name": "interpIn",
+              "kind": "choice",
+              "label": "Ease in",
+              "choices": [
+                {"value": 0, "label": "Linear"},
+                {"value": 1, "label": "Ease in (cubic)"},
+                {"value": 2, "label": "Ease out (cubic)"},
+                {"value": 3, "label": "Ease in (quartic)"},
+                {"value": 4, "label": "Ease out (quartic)"},
+                {"value": 5, "label": "Ease in (exponential)"},
+                {"value": 6, "label": "Ease out (exponential)"}
+              ],
+              "description": "The blend-in shape."
+            },
+            {
+              "name": "interpOut",
+              "kind": "choice",
+              "label": "Ease out",
+              "choices": [
+                {"value": 0, "label": "Linear"},
+                {"value": 1, "label": "Ease in (cubic)"},
+                {"value": 2, "label": "Ease out (cubic)"},
+                {"value": 3, "label": "Ease in (quartic)"},
+                {"value": 4, "label": "Ease out (quartic)"},
+                {"value": 5, "label": "Ease in (exponential)"},
+                {"value": 6, "label": "Ease out (exponential)"}
+              ],
+              "description": "The blend-out shape."
+            }
+          ]
+        },
+        {
+          "key": "wtCameraFree",
+          "kind": "number",
+          "label": "Free camera",
+          "min": 0,
+          "max": 1,
+          "description": "1: camera anims move only the camera and the gun stays put (IW8); 0: the gun turns with the camera (BO3); between blends. Unset: weapon_tech.cfg's camera_free (0)."
+        },
+        {
+          "key": "wtCamShakeAngles",
+          "kind": "number",
+          "label": "Shake scale: pitch and yaw",
+          "description": "Scales the view-angle patterns' pitch and yaw. Unset or -1: the Recoil from weapon's, else weapon_tech.cfg's cam_shake (1)."
+        },
+        {
+          "key": "wtCamShakeRoll",
+          "kind": "number",
+          "label": "Shake scale: roll",
+          "description": "Scales the view-angle patterns' roll. Unset or -1: the Recoil from weapon's, else weapon_tech.cfg's cam_shake (1)."
+        },
+        {
+          "key": "wtCamShakeOrigin",
+          "kind": "number",
+          "label": "Shake scale: position",
+          "description": "Scales the view-position patterns. Unset or -1: the Recoil from weapon's, else weapon_tech.cfg's cam_shake (1)."
+        },
+        {
+          "key": "wtCamShakePitchUp",
+          "kind": "choice",
+          "label": "Shake pitch only goes up",
+          "choices": ["on", "off"],
+          "description": "On: the view patterns' pitch only ever lifts the view. Unset: the Recoil from weapon's, else weapon_tech.cfg's cam_shake (off)."
+        }
       ],
       "records": [
         {
           "key": "wtWop#",
-          "label": "Offset patterns",
+          "label": "Patterns",
           "max": 16,
-          "description": "IW8 weapon offset patterns, one per row: a shape times a magnitude times its curve's strength, added to the view or the gun. Cfg: wop=<weapon>,<value>. Needs [features] kick on.",
+          "description": "IW8 offset patterns, a row each: a shape times a strength times its curve, added to the view or the gun. tools/iw8_wop_cfg.py prints rows from an IW8 weapon; paste them here.",
           "columns": [
-            {"name": "curve", "kind": "number", "label": "Curve", "integer": true, "min": 0, "max": 5, "description": "0 hold slow, 1 hold fast, 2 kick, 3 snap decay, 4 ADS, 5 always on."},
-            {"name": "pattern", "kind": "number", "label": "Pattern", "integer": true, "min": 0, "max": 3, "description": "0 keyframe, 1 noisy sine, 2 random spline, 3 sine."},
-            {"name": "target", "kind": "number", "label": "Target", "integer": true, "min": 0, "max": 3, "description": "0 view origin, 1 view angles, 2 gun origin, 3 gun angles."},
-            {"name": "freq", "kind": "number", "label": "Frequency", "description": "freq."},
-            {"name": "blendTime", "kind": "number", "label": "Blend time", "description": "blendTime."},
-            {"name": "mx", "kind": "number", "label": "Magnitude x", "description": "mx."},
-            {"name": "my", "kind": "number", "label": "Magnitude y", "description": "my."},
-            {"name": "mz", "kind": "number", "label": "Magnitude z", "description": "mz."},
-            {"name": "hipScale", "kind": "number", "label": "Hip scale", "description": "hipScale: the strength at the hip, lerped to 1 in ADS."},
-            {"name": "rotOffset", "kind": "number", "label": "Rotation offset", "description": "rotOffset: gun-angle patterns pivot about a point this far forward."},
-            {"name": "faScale", "kind": "number", "label": "Full-auto scale", "description": "faScale."},
-            {"name": "faBullets", "kind": "number", "label": "Full-auto shots", "integer": true, "description": "faBullets."},
-            {"name": "faDecay", "kind": "number", "label": "Full-auto decay", "description": "faDecay."},
-            {"name": "kickIndex", "kind": "text", "label": "Kick index", "description": "kickIndex, at most 7. A \"# label\" may follow it; Apex shows the field as text so labelled rows read as written."}
+            {
+              "name": "curve",
+              "kind": "choice",
+              "label": "Curve",
+              "choices": [
+                {"value": 0, "label": "Hold fire, slow"},
+                {"value": 1, "label": "Hold fire, fast"},
+                {"value": 2, "label": "Kick"},
+                {"value": 3, "label": "Snap decay"},
+                {"value": 4, "label": "ADS in"},
+                {"value": 5, "label": "Always on"}
+              ],
+              "description": "The curve that fades the pattern in and out."
+            },
+            {
+              "name": "pattern",
+              "kind": "choice",
+              "label": "Shape",
+              "choices": [
+                {"value": 0, "label": "Steady"},
+                {"value": 1, "label": "Noisy sine"},
+                {"value": 2, "label": "Random spline"},
+                {"value": 3, "label": "Sine"}
+              ],
+              "description": "The pattern's shape over time."
+            },
+            {
+              "name": "target",
+              "kind": "choice",
+              "label": "Target",
+              "choices": [
+                {"value": 0, "label": "View position"},
+                {"value": 1, "label": "View angles"},
+                {"value": 2, "label": "Gun position"},
+                {"value": 3, "label": "Gun angles"}
+              ],
+              "description": "What the pattern moves."
+            },
+            {
+              "name": "freq",
+              "kind": "number",
+              "label": "Frequency",
+              "description": "Seconds per radian of a sine, or per random spline; 0 holds the shape still."
+            },
+            {
+              "name": "blendTime",
+              "kind": "number",
+              "label": "Blend time (s)",
+              "description": "Kick and snap-decay curves: how long each shot's bump lasts; 0 uses the curve's blend in."
+            },
+            {
+              "name": "mx",
+              "kind": "number",
+              "label": "Strength x",
+              "description": "Forward for a position, pitch (degrees) for angles."
+            },
+            {
+              "name": "my",
+              "kind": "number",
+              "label": "Strength y",
+              "description": "Left for a position, yaw (degrees) for angles."
+            },
+            {
+              "name": "mz",
+              "kind": "number",
+              "label": "Strength z",
+              "description": "Up for a position, roll (degrees) for angles."
+            },
+            {
+              "name": "hipScale",
+              "kind": "number",
+              "label": "Hip scale",
+              "description": "The strength at the hip, rising to full in ADS."
+            },
+            {
+              "name": "rotOffset",
+              "kind": "number",
+              "label": "Pivot forward",
+              "description": "Gun angles turn about a point this far ahead."
+            },
+            {
+              "name": "faScale",
+              "kind": "number",
+              "label": "Full-auto scale",
+              "description": "Kick and snap-decay curves: the strength once full auto is reached."
+            },
+            {
+              "name": "faBullets",
+              "kind": "number",
+              "label": "Full-auto shots",
+              "integer": true,
+              "description": "Shots of sustained fire to reach full auto."
+            },
+            {
+              "name": "faDecay",
+              "kind": "number",
+              "label": "Full-auto decay",
+              "description": "How long the full-auto build-up takes to fade between bursts, as a multiple of itself."
+            },
+            {
+              "name": "kickIndex",
+              "kind": "text",
+              "label": "Full-auto slot",
+              "description": "Which of 8 shared full-auto build-ups (0 to 7) the pattern uses; -1 for none. A \"# label\" may follow."
+            }
           ],
-          "checks": [
-            {"when": "kickIndex > 7", "message": "Kick index is at most 7: weapon-tech refuses the row."}
-          ]
+          "checks": [{"when": "kickIndex > 7", "message": "Full-auto slot is at most 7: weapon tech skips the row."}]
         }
       ]
     },
     {
-      "title": "Camera",
+      "title": "More",
+      "collapsedUnlessSet": true,
       "fields": [
-        {"key": "wtCameraFree", "kind": "number", "label": "Camera free", "min": 0, "max": 1, "description": "1: IW8 camera anims move only the camera (tag_camera) and the viewmodel stays put, while a WOP weapon is held. Unset: the cfg's camera_free (0 by default). Cfg: camera_free=<weapon>,<value>. Needs [features] camera on."},
-        {"key": "wtCamShakeAngles", "kind": "number", "label": "Shake: pitch and yaw", "description": "Scales the view-angle patterns' pitch and yaw. Unset or -1: the wtSource weapon's, then the cfg's cam_shake (1). Cfg: cam_shake=<w>,<a>,<r>,<o>[,<pitchUp>]. Needs [features] camera on."},
-        {"key": "wtCamShakeRoll", "kind": "number", "label": "Shake: roll", "description": "Scales the view-angle patterns' roll. Unset or -1: the wtSource weapon's, then the cfg's cam_shake (1). Cfg: cam_shake=<w>,<a>,<r>,<o>[,<pitchUp>]. Needs [features] camera on."},
-        {"key": "wtCamShakeOrigin", "kind": "number", "label": "Shake: origin", "description": "Scales the view-origin patterns. Unset or -1: the wtSource weapon's, then the cfg's cam_shake (1). Cfg: cam_shake=<w>,<a>,<r>,<o>[,<pitchUp>]. Needs [features] camera on."},
-        {"key": "wtCamShakePitchUp", "kind": "choice", "label": "Shake: pitch only up", "choices": ["on", "off"], "description": "On: view-pattern pitch only lifts the view. Unset: the wtSource weapon's, then the cfg's cam_shake (off). Cfg: cam_shake=<w>,<a>,<r>,<o>[,<pitchUp>]. Needs [features] camera on."}
-      ]
-    },
-    {
-      "title": "Sway",
-      "visibleWhen": "wtSway",
-      "fields": [
-        {"key": "wtSwayAdv", "kind": "text", "label": "Torso", "description": "15 values (masses above 0). Unset: off. Cfg: sway_adv=<weapon>,<value>. Needs [features] locomotion on."},
-        {"key": "wtSwayAdvGun", "kind": "text", "label": "Gun", "description": "15 values (masses above 0). Unset: off. Cfg: sway_advgun=<weapon>,<value>. Needs [features] locomotion on."},
-        {"key": "wtSwayAdvFire", "kind": "text", "label": "Fire", "description": "fireMs,startMs,finishMs,dzScale,toGun. Unset: 300,200,200,0.5,0.5. Cfg: sway_advfire=<weapon>,<value>. Needs [features] locomotion on."},
-        {"key": "wtSwayIdle1", "kind": "text", "label": "Idle 1", "description": "16 values. Unset: off. Cfg: sway_idle=<weapon>,1,<value>. Needs [features] locomotion on."},
-        {"key": "wtSwayIdle2", "kind": "text", "label": "Idle 2", "description": "16 values. Unset: off. Cfg: sway_idle=<weapon>,2,<value>. Needs [features] locomotion on."},
-        {"key": "wtSwayIdleMisc", "kind": "text", "label": "Idle: crouch, prone, gasp", "description": "crouch,prone,gasp. Unset: 1,1,0. Cfg: sway_idlemisc=<weapon>,<value>. Needs [features] locomotion on."},
-        {"key": "wtSwayStance", "kind": "text", "label": "Stance", "description": "16 values. Unset: off. Cfg: sway_stance=<weapon>,<value>. Needs [features] locomotion on."},
-        {"key": "wtSwayAdsBob", "kind": "text", "label": "ADS bob", "description": "pitch,yaw,tiltP,tiltY,tiltR,tiltOffset,crouch. Unset: off. Cfg: sway_adsbob=<weapon>,<value>. Needs [features] locomotion on."},
-        {"key": "wtSwayGraphDeadzone", "kind": "text", "label": "Graph: deadzone", "description": "x0,y0,x1,y1,... with 2 to 16 knots. Unset: linear. Cfg: sway_graph=<weapon>,0,<value>. Needs [features] locomotion on."},
-        {"key": "wtSwayGraphGun", "kind": "text", "label": "Graph: gun", "description": "x0,y0,x1,y1,... with 2 to 16 knots. Unset: linear. Cfg: sway_graph=<weapon>,1,<value>. Needs [features] locomotion on."}
-      ]
-    },
-    {
-      "title": "Locomotion & Idle",
-      "visibleWhen": "wtLoco",
-      "fields": [
-        {"key": "wtLocoWalkStrides", "kind": "number", "label": "Walk strides", "integer": true, "min": 1, "max": 64, "description": "Locks the walk anim to the bob cycle over this many strides. Unset: no walk lock. Cfg: locomotion=<w>,walk,bob,<n>[,<rate>]. Needs [features] locomotion on."},
-        {"key": "wtLocoWalkRate", "kind": "number", "label": "Walk rate", "visibleWhen": "wtLocoWalkStrides > 0", "description": "The walk lock's rate (above 0). Cfg: locomotion=<w>,walk,bob,<n>[,<rate>]. Needs [features] locomotion on."},
-        {"key": "wtLocoJogLeaf", "kind": "number", "label": "Jog leaf", "integer": true, "min": 185, "max": 192, "description": "The juke leaf (root 184) a visual-only jog loop plays in. Unset: no jog. Cfg: locomotion=<w>,jog,<leaf>[,<w>[,<rate>[,<n>]]]. Needs [features] locomotion on."},
-        {"key": "wtLocoJogWeight", "kind": "number", "label": "Jog weight", "default": 1, "min": 0, "max": 2, "visibleWhen": "wtLocoJogLeaf > 0", "description": "The jog layer's weight. Cfg: locomotion=<w>,jog,<leaf>[,<w>[,<rate>[,<n>]]]. Needs [features] locomotion on."},
-        {"key": "wtLocoJogRate", "kind": "number", "label": "Jog rate", "default": 1, "visibleWhen": "wtLocoJogLeaf > 0", "description": "The jog loop's rate (above 0). Cfg: locomotion=<w>,jog,<leaf>[,<w>[,<rate>[,<n>]]]. Needs [features] locomotion on."},
-        {"key": "wtLocoJogStrides", "kind": "number", "label": "Jog strides", "default": 4, "integer": true, "min": 1, "max": 64, "visibleWhen": "wtLocoJogLeaf > 0", "description": "Strides per jog loop. Cfg: locomotion=<w>,jog,<leaf>[,<w>[,<rate>[,<n>]]]. Needs [features] locomotion on."},
-        {"key": "wtIdleActiveAnim", "kind": "anim", "label": "Idle active anim", "description": "IW8's hip idle-active additive. * keeps the slot's own anim. Cfg: idle_active=<w>,<anim>,<leaf>[,<w>[,<rate>]]. Needs [features] locomotion on."},
-        {"key": "wtIdleActiveLeaf", "kind": "choice", "label": "Idle active leaf", "default": "194", "choices": ["194", "196", "185", "186", "187", "188", "189", "190", "191", "192"], "visibleWhen": "wtIdleActiveAnim != \"\"", "description": "The leaf it plays in. Refused when it shares a root with this weapon's additive layers or jog. Cfg: idle_active=<w>,<anim>,<leaf>[,<w>[,<rate>]]. Needs [features] locomotion on."},
-        {"key": "wtIdleActiveWeight", "kind": "number", "label": "Idle active weight", "default": 1, "min": 0, "max": 2, "visibleWhen": "wtIdleActiveAnim != \"\"", "description": "The idle-active layer's weight. Cfg: idle_active=<w>,<anim>,<leaf>[,<w>[,<rate>]]. Needs [features] locomotion on."},
-        {"key": "wtIdleActiveRate", "kind": "number", "label": "Idle active rate", "visibleWhen": "wtIdleActiveAnim != \"\"", "description": "The idle-active layer's rate (above 0). Cfg: idle_active=<w>,<anim>,<leaf>[,<w>[,<rate>]]. Needs [features] locomotion on."}
-      ]
-    },
-    {
-      "title": "Additives & Animation Slots",
-      "fields": [
-        {"key": "wtAdditiveEmptyAnim", "kind": "anim", "label": "Empty anim", "description": "The empty layer's xanim, written into slot root+1. A new or changed anim needs a restart. Cfg: additive=<w>,<kind>,<root>,<anim>[,<weight>[,<rate|mag>]]. Needs [features] additives on."},
-        {"key": "wtAdditiveEmptyRoot", "kind": "choice", "label": "Empty root", "default": "195", "choices": ["193", "195"], "visibleWhen": "wtAdditiveEmptyAnim != \"\"", "description": "The empty layer's additive root. Cfg: additive=<w>,<kind>,<root>,<anim>[,<weight>[,<rate|mag>]]. Needs [features] additives on."},
-        {"key": "wtAdditiveEmptyWeight", "kind": "number", "label": "Empty weight", "default": 1, "visibleWhen": "wtAdditiveEmptyAnim != \"\"", "description": "The empty layer's weight. Cfg: additive=<w>,<kind>,<root>,<anim>[,<weight>[,<rate|mag>]]. Needs [features] additives on."},
-        {"key": "wtAdditiveRecoilAnim", "kind": "anim", "label": "Recoil anim", "description": "The recoil layer's xanim, written into slot root+1. Cfg: additive=<w>,<kind>,<root>,<anim>[,<weight>[,<rate|mag>]]. Needs [features] additives on."},
-        {"key": "wtAdditiveRecoilRoot", "kind": "choice", "label": "Recoil root", "default": "195", "choices": ["193", "195"], "visibleWhen": "wtAdditiveRecoilAnim != \"\"", "description": "The recoil layer's additive root. Cfg: additive=<w>,<kind>,<root>,<anim>[,<weight>[,<rate|mag>]]. Needs [features] additives on."},
-        {"key": "wtAdditiveRecoilWeight", "kind": "number", "label": "Recoil weight", "default": 1, "visibleWhen": "wtAdditiveRecoilAnim != \"\"", "description": "The recoil layer's weight. Cfg: additive=<w>,<kind>,<root>,<anim>[,<weight>[,<rate|mag>]]. Needs [features] additives on."},
-        {"key": "wtAdditiveRecoilRate", "kind": "number", "label": "Recoil rate", "default": 1, "visibleWhen": "wtAdditiveRecoilAnim != \"\"", "description": "The recoil layer's playback speed: 1 is the anim's own 30 fps, 0 holds the reference frame. Cfg: additive=<w>,<kind>,<root>,<anim>[,<weight>[,<rate|mag>]]. Needs [features] additives on."},
-        {"key": "wtAdditiveBulletAnim", "kind": "anim", "label": "Bullet anim", "description": "The bullets layer's xanim. Needs a mag size above 0. Cfg: additive=<w>,<kind>,<root>,<anim>[,<weight>[,<rate|mag>]]. Needs [features] additives on."},
-        {"key": "wtAdditiveBulletRoot", "kind": "choice", "label": "Bullet root", "default": "193", "choices": ["193", "195"], "visibleWhen": "wtAdditiveBulletAnim != \"\"", "description": "The bullets layer's additive root. Cfg: additive=<w>,<kind>,<root>,<anim>[,<weight>[,<rate|mag>]]. Needs [features] additives on."},
-        {"key": "wtAdditiveBulletWeight", "kind": "number", "label": "Bullet weight", "default": 1, "visibleWhen": "wtAdditiveBulletAnim != \"\"", "description": "The bullets layer's weight. Cfg: additive=<w>,<kind>,<root>,<anim>[,<weight>[,<rate|mag>]]. Needs [features] additives on."},
-        {"key": "wtAdditiveBulletMag", "kind": "number", "label": "Bullet mag size", "integer": true, "visibleWhen": "wtAdditiveBulletAnim != \"\"", "description": "The magazine size the bullets anim is made for (above 0; the layer is refused without it). Cfg: additive=<w>,<kind>,<root>,<anim>[,<weight>[,<rate|mag>]]. Needs [features] additives on."},
-        {"key": "wtEmptyLastShot", "kind": "choice", "label": "Empty layer after the last shot", "choices": ["auto", "iw", "hold"], "description": "When the empty layer comes on after the last round. hold: after the last-shot anim; iw: as soon as the clip is 0; auto: decided per weapon from its anim names. Unset: the cfg's default (auto). Cfg: empty_lastshot=<weapon>,<value>. Needs [features] last_shot on."}
+        {
+          "key": "wtKickReturn",
+          "kind": "choice",
+          "label": "Kick return",
+          "choices": ["on", "off"],
+          "description": "This weapon's IW8 kick return: what you pull against the kick stays in your aim. Unset: on, when weapon_tech.cfg turns kick_return on in [features] (off by default)."
+        },
+        {
+          "key": "wtKickMaintain",
+          "kind": "number",
+          "label": "Kick return: aim kept",
+          "min": 0,
+          "max": 1,
+          "description": "How much of the kick stays in your aim after it returns, 0 to 1. Unset: 0."
+        },
+        {
+          "key": "wtKickNoDampening",
+          "kind": "choice",
+          "label": "Kick return: no input dampening",
+          "choices": ["on", "off"],
+          "description": "On: your own aim movement while firing doesn't damp the return. Unset: off."
+        },
+        {
+          "key": "wtSwayAdv",
+          "kind": "text",
+          "label": "Sway: torso",
+          "description": "IW8 advanced sway, torso part: 15 values (torsoSmooth, fireTorsoSmooth, torsoViewSmoothMs, deadzone adjust, speed and max pitch / yaw, then mass, spring and damping pitch / yaw; masses above 0). Turns advanced sway on. Unset: off."
+        },
+        {
+          "key": "wtSwayAdvGun",
+          "kind": "text",
+          "label": "Sway: gun",
+          "description": "IW8 advanced sway, gun part: 15 values (gunViewSmoothMs, speed, offset, mass, spring and damping pitch / yaw, pivot forward / left / up, yawToRoll; masses above 0). Unset: off."
+        },
+        {
+          "key": "wtSwayAdvFire",
+          "kind": "text",
+          "label": "Sway: while firing",
+          "description": "How sway changes while firing. Unset: 300,200,200,0.5,0.5.",
+          "parts": [
+            {
+              "name": "fireMs",
+              "kind": "number",
+              "label": "Fire (ms)",
+              "description": "How long firing counts as firing after a shot."
+            },
+            {
+              "name": "startMs",
+              "kind": "number",
+              "label": "Blend in (ms)",
+              "description": "Milliseconds to blend into the firing sway."
+            },
+            {
+              "name": "finishMs",
+              "kind": "number",
+              "label": "Blend out (ms)",
+              "description": "Milliseconds to blend back out."
+            },
+            {
+              "name": "dzScale",
+              "kind": "number",
+              "label": "Deadzone scale",
+              "description": "Scales the sway deadzone while firing."
+            },
+            {
+              "name": "toGun",
+              "kind": "number",
+              "label": "Torso to gun",
+              "description": "How much torso sway goes to the gun while firing."
+            }
+          ]
+        },
+        {
+          "key": "wtSwayIdle1",
+          "kind": "text",
+          "label": "Sway: idle 1",
+          "description": "IW8 advanced idle, first setting: 16 values (hip and ADS speed, hip pitch / yaw / roll / forward / rotation, the same in ADS, hip and ADS view pitch / yaw). Unset: off."
+        },
+        {
+          "key": "wtSwayIdle2",
+          "kind": "text",
+          "label": "Sway: idle 2",
+          "description": "IW8 advanced idle, second setting: 16 values, as idle 1. Unset: off."
+        },
+        {
+          "key": "wtSwayIdleMisc",
+          "kind": "text",
+          "label": "Sway: idle crouch and prone",
+          "description": "Scales the idle when crouched and prone. Unset: 1,1,0.",
+          "parts": [
+            {"name": "crouch", "kind": "number", "label": "Crouch", "description": "Idle scale when crouched."},
+            {"name": "prone", "kind": "number", "label": "Prone", "description": "Idle scale when prone."},
+            {
+              "name": "gasp",
+              "kind": "number",
+              "label": "Gasp (unused)",
+              "description": "Read but not used: any number."
+            }
+          ]
+        },
+        {
+          "key": "wtSwayStance",
+          "kind": "text",
+          "label": "Sway: stance",
+          "description": "16 values: stand offset, rotation and pivot (forward / left / up each), crouch rotation and pivot, then the crouch rotation rate. Unset: off."
+        },
+        {
+          "key": "wtSwayAdsBob",
+          "kind": "text",
+          "label": "Sway: ADS bob",
+          "description": "The gun's bob while aiming. Unset: off.",
+          "parts": [
+            {"name": "pitch", "kind": "number", "label": "Pitch", "description": "Bob pitch."},
+            {"name": "yaw", "kind": "number", "label": "Yaw", "description": "Bob yaw."},
+            {"name": "tiltP", "kind": "number", "label": "Tilt pitch", "description": "Tilt pitch."},
+            {"name": "tiltY", "kind": "number", "label": "Tilt yaw", "description": "Tilt yaw."},
+            {"name": "tiltR", "kind": "number", "label": "Tilt roll", "description": "Tilt roll."},
+            {"name": "tiltOffset", "kind": "number", "label": "Tilt offset", "description": "Tilt offset."},
+            {"name": "crouch", "kind": "number", "label": "Crouch", "description": "Bob scale when crouched."}
+          ]
+        },
+        {
+          "key": "wtSwayGraphDeadzone",
+          "kind": "text",
+          "label": "Sway: deadzone graph",
+          "description": "x0,y0,x1,y1,... with 2 to 16 points: how the deadzone responds. Unset: linear."
+        },
+        {
+          "key": "wtSwayGraphGun",
+          "kind": "text",
+          "label": "Sway: gun graph",
+          "description": "x0,y0,x1,y1,... with 2 to 16 points: how the gun responds. Unset: linear."
+        },
+        {
+          "key": "wtLocoWalkStrides",
+          "kind": "number",
+          "label": "Walk: strides per loop",
+          "integer": true,
+          "min": 1,
+          "max": 64,
+          "description": "Locks the walk anim to the view bob, this many strides per loop (4 for an MW2019 walk loop). Unset: the game's own walk."
+        },
+        {
+          "key": "wtLocoWalkRate",
+          "kind": "number",
+          "label": "Walk: rate",
+          "visibleWhen": "wtLocoWalkStrides > 0",
+          "description": "Scales the walk's phase; 1 keeps footsteps in step."
+        },
+        {
+          "key": "wtLocoJogLeaf",
+          "kind": "number",
+          "label": "Jog: anim slot",
+          "integer": true,
+          "min": 185,
+          "max": 192,
+          "description": "The juke anim slot, 185 to 192 (185 is jukeLeftAnim), whose anim plays as a jog loop. Unset: no jog."
+        },
+        {
+          "key": "wtLocoJogWeight",
+          "kind": "number",
+          "label": "Jog: weight",
+          "default": 1,
+          "min": 0,
+          "max": 2,
+          "visibleWhen": "wtLocoJogLeaf > 0",
+          "description": "How strongly the jog plays."
+        },
+        {
+          "key": "wtLocoJogRate",
+          "kind": "number",
+          "label": "Jog: rate",
+          "default": 1,
+          "visibleWhen": "wtLocoJogLeaf > 0",
+          "description": "Scales the jog loop's speed."
+        },
+        {
+          "key": "wtLocoJogStrides",
+          "kind": "number",
+          "label": "Jog: strides per loop",
+          "default": 4,
+          "integer": true,
+          "min": 1,
+          "max": 64,
+          "visibleWhen": "wtLocoJogLeaf > 0",
+          "description": "Strides per jog loop."
+        },
+        {
+          "key": "wtIdleActiveAnim",
+          "kind": "anim",
+          "label": "Idle active: anim",
+          "description": "IW8's hip idle-active additive; * keeps the slot's own anim."
+        },
+        {
+          "key": "wtIdleActiveLeaf",
+          "kind": "choice",
+          "label": "Idle active: slot",
+          "default": "194",
+          "choices": [
+            {"value": "194", "label": "Idle slot (194)"},
+            {"value": "196", "label": "Recoil slot (196)"},
+            "185",
+            "186",
+            "187",
+            "188",
+            "189",
+            "190",
+            "191",
+            "192"
+          ],
+          "visibleWhen": "wtIdleActiveAnim != \"\"",
+          "description": "The anim slot it plays in. Refused when this weapon's layers or jog use the same one."
+        },
+        {
+          "key": "wtIdleActiveWeight",
+          "kind": "number",
+          "label": "Idle active: weight",
+          "default": 1,
+          "min": 0,
+          "max": 2,
+          "visibleWhen": "wtIdleActiveAnim != \"\"",
+          "description": "How strongly it plays."
+        },
+        {
+          "key": "wtIdleActiveRate",
+          "kind": "number",
+          "label": "Idle active: rate",
+          "visibleWhen": "wtIdleActiveAnim != \"\"",
+          "description": "Scales its speed (above 0)."
+        },
+        {
+          "key": "wtAmmoHide",
+          "kind": "text",
+          "label": "Ammo hide: joints",
+          "description": "joint1,joint2,... (up to 24): joint k hides while the clip holds fewer than k rounds."
+        },
+        {
+          "key": "wtAmmoHideOrder",
+          "kind": "text",
+          "label": "Ammo hide: spend order",
+          "description": "joint,joint,... first spent first. tools/ammohide_order.py writes it."
+        },
+        {
+          "key": "wtAmmoHideSpend",
+          "kind": "text",
+          "label": "Ammo hide: spend clips",
+          "description": "joint:clip,...: a joint hides at that clip or fewer. tools/ammohide_order.py writes it."
+        },
+        {
+          "key": "wtAmmoHideReverse",
+          "kind": "text",
+          "label": "Ammo hide: reverse order",
+          "description": "Any value reverses the built-in hide order, 0 and off included; clear it to stop. A last resort when neither written list fits."
+        },
+        {
+          "key": "wtAmmoHideAuto",
+          "kind": "choice",
+          "label": "Ammo hide: automatic",
+          "choices": ["on", "off"],
+          "description": "Hides spent rounds for a weapon with a Bullets layer and no joints list. Unset: weapon_tech.cfg's ammohide_auto (on)."
+        },
+        {
+          "key": "wtAdditiveEmptyAnim",
+          "kind": "anim",
+          "label": "Old empty layer: anim",
+          "description": "An Empty layer in the older form. Layers holds the same thing as a row (Idle or Recoil slot)."
+        },
+        {
+          "key": "wtAdditiveEmptyRoot",
+          "kind": "choice",
+          "label": "Old empty layer: slot",
+          "default": "195",
+          "choices": [{"value": "193", "label": "Idle slot"}, {"value": "195", "label": "Recoil slot"}],
+          "visibleWhen": "wtAdditiveEmptyAnim != \"\"",
+          "description": "Which of the two old layer slots it plays in."
+        },
+        {
+          "key": "wtAdditiveEmptyWeight",
+          "kind": "number",
+          "label": "Old empty layer: weight",
+          "default": 1,
+          "visibleWhen": "wtAdditiveEmptyAnim != \"\"",
+          "description": "How strongly it plays."
+        },
+        {
+          "key": "wtAdditiveRecoilAnim",
+          "kind": "anim",
+          "label": "Old recoil layer: anim",
+          "description": "A Recoil layer in the older form. Layers holds the same thing as a row (Idle or Recoil slot)."
+        },
+        {
+          "key": "wtAdditiveRecoilRoot",
+          "kind": "choice",
+          "label": "Old recoil layer: slot",
+          "default": "195",
+          "choices": [{"value": "193", "label": "Idle slot"}, {"value": "195", "label": "Recoil slot"}],
+          "visibleWhen": "wtAdditiveRecoilAnim != \"\"",
+          "description": "Which of the two old layer slots it plays in."
+        },
+        {
+          "key": "wtAdditiveRecoilWeight",
+          "kind": "number",
+          "label": "Old recoil layer: weight",
+          "default": 1,
+          "visibleWhen": "wtAdditiveRecoilAnim != \"\"",
+          "description": "How strongly it plays."
+        },
+        {
+          "key": "wtAdditiveRecoilRate",
+          "kind": "number",
+          "label": "Old recoil layer: rate",
+          "default": 1,
+          "visibleWhen": "wtAdditiveRecoilAnim != \"\"",
+          "description": "Playback speed: 1 is the anim's own 30 fps, 0 holds its first frame."
+        },
+        {
+          "key": "wtAdditiveBulletAnim",
+          "kind": "anim",
+          "label": "Old bullets layer: anim",
+          "description": "A Bullets layer in the older form. Layers holds the same thing as a row (Idle or Recoil slot)."
+        },
+        {
+          "key": "wtAdditiveBulletRoot",
+          "kind": "choice",
+          "label": "Old bullet layer: slot",
+          "default": "193",
+          "choices": [{"value": "193", "label": "Idle slot"}, {"value": "195", "label": "Recoil slot"}],
+          "visibleWhen": "wtAdditiveBulletAnim != \"\"",
+          "description": "Which of the two old layer slots it plays in."
+        },
+        {
+          "key": "wtAdditiveBulletWeight",
+          "kind": "number",
+          "label": "Old bullets layer: weight",
+          "default": 1,
+          "visibleWhen": "wtAdditiveBulletAnim != \"\"",
+          "description": "How strongly it plays."
+        },
+        {
+          "key": "wtAdditiveBulletMag",
+          "kind": "number",
+          "label": "Old bullets layer: mag size",
+          "integer": true,
+          "visibleWhen": "wtAdditiveBulletAnim != \"\"",
+          "description": "The magazine size the anim is made for (above 0; the layer is refused without it)."
+        },
+        {
+          "key": "wtIk",
+          "kind": "choice",
+          "label": "Hand IK (experimental)",
+          "choices": ["on", "off"],
+          "description": "Keeps the hands on the gun with IK. Unset: on when another hand IK setting is set, else weapon_tech.cfg's [ik] list decides."
+        },
+        {
+          "key": "wtIkHands",
+          "kind": "choice",
+          "label": "Hand IK: hands",
+          "choices": [{"value": "l", "label": "Left"}, {"value": "r", "label": "Right"}, {"value": "lr", "label": "Both"}],
+          "visibleWhen": "wtIk == \"\" || wtIk",
+          "description": "Which hands IK moves. Unset: both."
+        },
+        {
+          "key": "wtIkNotelessWeight",
+          "kind": "number",
+          "label": "Hand IK: weight without notetracks",
+          "min": 0,
+          "max": 1,
+          "visibleWhen": "wtIk == \"\" || wtIk",
+          "description": "The IK weight for anims without ik_in / ik_out notetracks, 0 to 1. Unset: 1."
+        },
+        {
+          "key": "wtIkOrient",
+          "kind": "choice",
+          "label": "Hand IK: orient hands",
+          "choices": ["on", "off"],
+          "visibleWhen": "wtIk == \"\" || wtIk",
+          "description": "Also turns the hands to the gun. Unset: on."
+        }
       ],
       "records": [
         {
-          "key": "wtAdditiveSlot#",
-          "label": "Purpose slots",
-          "description": "Purpose-slot additive layers, one per row: one per purpose and side. A layer's xanim is written into its slot; a new or changed anim needs a restart. Cfg: additive=<weapon>,<value>. Needs [features] additives on.",
-          "columns": [
-            {"name": "kind", "kind": "choice", "label": "Kind", "choices": ["empty", "bullet", "recoil"], "description": "The layer's kind."},
-            {"name": "purpose", "kind": "choice", "label": "Purpose", "prefix": "slot:", "choices": ["bullets", "empty", "recoil_ads", "idle", "recoil", "empty_left", "bullets_left"], "description": "bullets (root 192), empty (190), recoil_ads (189), idle and recoil (the old 193 and 195). empty_left and bullets_left are side:left of empty and bullets."},
-            {"name": "anim", "kind": "anim", "label": "Xanim", "description": "The layer's xanim. A left one must key the left gun's bones."},
-            {"name": "weight", "kind": "number", "label": "Weight", "default": 1, "optional": true, "description": "The layer's weight."},
-            {"name": "magOrRate", "kind": "number", "label": "Mag or rate", "optional": true, "description": "A bullet layer's mag size (above 0), or a recoil layer's rate (1 when unset)."},
-            {"name": "side", "kind": "choice", "label": "Side", "prefix": "side:", "named": true, "default": "right", "choices": ["right", "left"], "description": "Which gun of a dual-wield weapon the layer follows. left works on empty and bullets; both is refused."}
-          ],
-          "unique": ["purpose", "side"],
-          "checks": [
-            {"when": "kind == \"bullet\" && !(magOrRate > 0)", "message": "A bullet layer needs a mag size above 0 after the weight."},
-            {"when": "side == \"left\" && purpose != \"empty\" && purpose != \"bullets\" && purpose != \"empty_left\" && purpose != \"bullets_left\"", "message": "side:left works on empty and bullets only: there is no other left layer."},
-            {"when": "purpose == \"recoil_ads\" && kind != \"recoil\"", "message": "slot:recoil_ads takes a recoil layer."},
-            {"when": "(purpose == \"empty_left\" || (purpose == \"empty\" && side == \"left\")) && kind != \"empty\"", "message": "The left empty layer takes an empty layer."},
-            {"when": "(purpose == \"bullets_left\" || (purpose == \"bullets\" && side == \"left\")) && kind != \"bullet\"", "message": "The left bullets layer takes a bullet layer."}
-          ]
-        }
-      ]
-    },
-    {
-      "title": "Ammo Hide",
-      "fields": [
-        {"key": "wtAmmoHide", "kind": "text", "label": "Joints", "description": "joint1,joint2,... (up to 24): joint k hides while the clip holds fewer than k rounds. Cfg: ammohide=<weapon>,<value>. Needs [features] ammo_hide on."},
-        {"key": "wtAmmoHideOrder", "kind": "text", "label": "Spend order", "description": "joint,joint,... first spent first. Usually generated by tools/ammohide_order.py. Cfg: ammohide_order=<weapon>,<value>. Needs [features] ammo_hide on."},
-        {"key": "wtAmmoHideSpend", "kind": "text", "label": "Spend clips", "description": "joint:clip,...: a joint hides at that clip or fewer. Usually generated by tools/ammohide_order.py. Cfg: ammohide_spend=<weapon>,<value>. Needs [features] ammo_hide on."},
-        {"key": "wtAmmoHideReverse", "kind": "text", "label": "Reverse order", "description": "Any value reverses the built-in hide order (the cfg line takes no value, so 0 or off reverse it too); clear it to stop. A last resort when neither generated list fits. Cfg: ammohide_reverse=<weapon>,<value>. Needs [features] ammo_hide on."},
-        {"key": "wtAmmoHideAuto", "kind": "choice", "label": "Auto hide", "choices": ["on", "off"], "description": "Spent-round hide for this weapon when it has a bullet layer and no joints list. Unset: the cfg's ammohide_auto (on by default). Cfg: ammohide_auto=<w>,<1|0>. Needs [features] ammo_hide on."}
-      ]
-    },
-    {
-      "title": "Inspect",
-      "fields": [
-        {"key": "wtInspect", "kind": "choice", "label": "Inspect", "choices": ["on", "off"], "description": "This weapon can be inspected. Unset: on when an inspect time is set, else the [inspect] guns list decides. Cfg: inspect=<w>,<on>[,<seconds>]. Needs [features] inspect on."},
-        {"key": "wtInspectTime", "kind": "number", "label": "Inspect time (s)", "visibleWhen": "wtInspect == \"\" || wtInspect", "description": "Overrides the inspect length. Unset: the GDT's lowReadyLoopTime, else the xanim's own length. Cfg: inspect=<w>,<on>[,<seconds>]. Needs [features] inspect on."}
-      ]
-    },
-    {
-      "title": "Interrupts",
-      "visibleWhen": "wtInterrupt",
-      "records": [
-        {
           "key": "wtInterrupt#",
-          "label": "Interrupt rules",
+          "label": "Interrupt rules (experimental)",
           "max": 8,
-          "description": "Which states this weapon's actions may cut short, and from when. Join several states or actions with + (the game also takes commas; Apex would read those as columns). A later rule for the same state replaces an earlier one. Cfg: interrupt=<weapon>,<value>. Needs [features] interrupts on.",
+          "description": "Which of this weapon's states its actions may cut short, and from when. Join several states or actions with +. A later rule for the same state replaces an earlier one.",
           "columns": [
-            {"name": "states", "kind": "text", "label": "States", "description": "raise first_raise quick_raise empty_raise raises reload reload_empty reload_start reload_loop reload_end reloads rechamber sprint_out all, joined by +."},
-            {"name": "source", "kind": "text", "label": "From", "description": "notetrack, interruptible, state_timer_end, fingers, statetimer, a fraction (0.85 or 85%) or ms (850 or 850ms), joined by |: the first that resolves wins."},
-            {"name": "actions", "kind": "text", "label": "Actions", "optional": true, "description": "fire ads sprint melee reload switch all none, joined by +. Unset: the state's defaults."}
+            {
+              "name": "states",
+              "kind": "text",
+              "label": "States",
+              "description": "raise first_raise quick_raise empty_raise raises reload reload_empty reload_start reload_loop reload_end reloads rechamber sprint_out all, joined by +."
+            },
+            {
+              "name": "source",
+              "kind": "text",
+              "label": "From",
+              "description": "notetrack, interruptible, state_timer_end, fingers, statetimer, a fraction (0.85 or 85%) or ms (850 or 850ms), joined by |: the first that resolves wins."
+            },
+            {
+              "name": "actions",
+              "kind": "text",
+              "label": "Actions",
+              "optional": true,
+              "description": "fire ads sprint melee reload switch all none, joined by +. Unset: the state's own."
+            }
           ]
         }
-      ]
-    },
-    {
-      "title": "Hand IK",
-      "fields": [
-        {"key": "wtIk", "kind": "choice", "label": "Hand IK", "choices": ["on", "off"], "description": "Turns hand IK on or off for this weapon. Unset: on when another IK key is set, else the [ik] guns list decides. Cfg: ik=<w>,<on>[,<hands>[,<w>[,<orient>]]]. Needs [features] ik on."},
-        {"key": "wtIkHands", "kind": "choice", "label": "Hands", "choices": ["l", "r", "lr"], "visibleWhen": "wtIk == \"\" || wtIk", "description": "Which hands IK moves. Unset: both. Cfg: ik=<w>,<on>[,<hands>[,<w>[,<orient>]]]. Needs [features] ik on."},
-        {"key": "wtIkNotelessWeight", "kind": "number", "label": "Weight without notetracks", "min": 0, "max": 1, "visibleWhen": "wtIk == \"\" || wtIk", "description": "The IK weight for anims without ik_in / ik_out notetracks. Unset: 1. Cfg: ik=<w>,<on>[,<hands>[,<w>[,<orient>]]]. Needs [features] ik on."},
-        {"key": "wtIkOrient", "kind": "choice", "label": "Orient hands", "choices": ["on", "off"], "visibleWhen": "wtIk == \"\" || wtIk", "description": "Also orients the hands. Unset: on. Cfg: ik=<w>,<on>[,<hands>[,<w>[,<orient>]]]. Needs [features] ik on."}
-      ]
-    },
-    {
-      "title": "Segmented Reloads",
-      "fields": [
-        {"key": "wtSegReloadEmpty", "kind": "choice", "label": "Empty reload chambers at", "choices": ["end", "start", "mw", "mw19", "mw2019", "mwii", "mw2", "mw22", "off", "0"], "description": "Where a segmented reload from empty chambers a round. Unset: the [segreload] guns list decides (none without one). Cfg: segreload_empty=<weapon>,<value>. Needs [features] segreload on."}
       ]
     }
   ]
