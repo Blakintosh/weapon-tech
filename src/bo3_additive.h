@@ -194,8 +194,9 @@ namespace
 	//       pitchUp=1 (also as a 4th value on the global line): the shake's pitch only ever goes up. The signed noise
 	//       patterns snap in on the shot, so an unlucky sample dipped the view below the kick.
 	//   camera_free=<0..1>  /  camera_free=<weapon>,<0..1>
-	//       IW8-style camera animation: 1 = tag_camera moves only the camera and the viewmodel stays put (IW8
-	//       CG_View_CalcViewAnimation), 0 = BO3 (the gun turns with the camera). Fractions blend. Default 0.
+	//       IW8-style camera animation: 1 = tag_camera moves only the camera and the gun keeps the un-animated view's
+	//       placement, so the camera moves independently of it (IW8 CG_View_CalcViewAnimation); 0 = BO3 (the gun turns
+	//       with the camera). Fractions blend. Default 0. The global value also covers guns with no WOP data.
 	struct CamTune
 	{
 		char weapon[64];
@@ -2571,12 +2572,14 @@ namespace
 
 	// IW8-style camera animation (camera_free). BO3's 0x140599B00, right after the refdef axis is built, copies the
 	// refdef into the gun basis (position) and then, when the viewmodel has tag_camera, overwrites the refdef and
-	// refdefViewAngles with the tag. The gun's ORIENTATION is read from refdefViewAngles later (CG_AddViewWeapon ->
-	// 0x14126D330), so it turns with the camera animation while its position (offset rotated by the pre-animation
-	// basis) doesn't, and the gun swings against the camera. IW8 keeps the viewmodel fixed on screen and moves only the
-	// world. So: remember refdefViewAngles as ViewAxisHook builds the axis (before the tag), and when the gun is
-	// placed move the gun's saved basis (axis + origin) onto the animated view. 0x140599B00 itself must NOT be wrapped: it is control-flow obfuscated and spins forever when
-	// its caller isn't CG_CalcViewValues (froze the game on the intro, 2026-10-01).
+	// refdefViewAngles with the tag. CG_CalculateWeaponPosition places the gun at offset * that saved basis, but takes
+	// its ORIENTATION from refdefViewAngles (0x14126D330: gun axis = axis(ang) * axis(cg+0x2D88E0)), so the gun turns
+	// with the camera animation. IW8 (CG_View_CalcViewAnimation) sets the viewmodel transform from the refdef BEFORE
+	// reading tag_camera and never moves it after: the camera alone animates and the gun stays where the
+	// un-animated view put it. So: remember refdefViewAngles as ViewAxisHook builds the axis (before the tag), and
+	// while the gun is placed hand CG_CalculateWeaponPosition those angles instead. 0x140599B00 itself must NOT be
+	// wrapped: it is control-flow obfuscated and spins forever when its caller isn't CG_CalcViewValues (froze the game
+	// on the intro, 2026-10-01).
 	float *g_camAngles;              // cg+0x2D88E0, seen by ViewAxisHook this frame
 	float g_camPre[3], g_camPost[3];  // refdefViewAngles before the tag_camera override / when the gun is placed
 	uintptr_t kAxisToAngles = 0x2389D90, kAnglesToAxis = 0x238B9E0;  // (axis, angles) / (angles, axis), NOTES_view.txt
@@ -2596,27 +2599,19 @@ namespace
 			for (int i = 0; i < 3; i++)
 				moved |= fabsf(Iw8AngleNormalize180(g_camPost[i] - g_camPre[i])) > 1e-4f;
 		}
-		const float f = moved && WopLive() ? CamFree(*g_wopHeld) : 0.0f;
+		// the held gun's camera_free (its own line or its wop_alias source's), else the global one for a gun with no WOP data
+		const float f = !moved ? 0.0f : WopLive() ? CamFree(*g_wopHeld) : g_camFree < 0.0f ? 0.0f : g_camFree > 1.0f ? 1.0f : g_camFree;
 		if (f <= 0.0f)
 		{
 			g_calcWeaponPos(cg, placement, ang);
 			return;
 		}
-		// The gun stays put on screen, so it must ride the animated camera. CG_CalculateWeaponPosition places it as
-		// offset * basis + origin from a basis the tag_camera block saved BEFORE it overrode the refdef: axis cg+0x2E7514
-		// (9 floats), origin cg+0x2E7538. Its orientation already follows the tag (refdefViewAngles), so only the position
-		// swings against the camera. Blend the saved basis toward the live refdef axis (cg+0x131D94) / origin (cg+0x131D78).
-		float *basis = reinterpret_cast<float *>(static_cast<uint8_t *>(cg) + kCgGunBasis);
-		const float *axis = reinterpret_cast<const float *>(static_cast<uint8_t *>(cg) + kCgViewAxis);
-		const float *org = reinterpret_cast<const float *>(static_cast<uint8_t *>(cg) + kCgViewOrg);
-		float saved[12];
-		memcpy(saved, basis, sizeof(saved));
-		for (int i = 0; i < 9; i++)
-			basis[i] += f * (axis[i] - basis[i]);
+		// The position basis is already the un-animated view's; swap the orientation's source for the duration of the call
+		// (it is only read in there: 0x14126D330 copies it to cg+0x2D90D4 and builds the gun axis from it).
 		for (int i = 0; i < 3; i++)
-			basis[9 + i] += f * (org[i] - basis[9 + i]);
+			view[i] = g_camPost[i] + f * Iw8AngleNormalize180(g_camPre[i] - g_camPost[i]);
 		g_calcWeaponPos(cg, placement, ang);
-		memcpy(basis, saved, sizeof(saved));
+		memcpy(view, g_camPost, sizeof(g_camPost));
 	}
 	void GunHookWork(void *cg, float *placement, float *ang)
 	{

@@ -310,7 +310,7 @@ sees and ignores them all. stub_boot's `stencil=1` is read here (section 11), so
 | `wop_debug_yaw=` | `<deg>` | 0 | **no**, and not reset by a reload | |
 | `cam_shake=` (global) | `<pitch/yaw>,<roll>,<origin>[,<pitchUp>]` | 1,1,1,0 | yes; reset to the default | A value starting with a letter is read as a weapon name. Names that start with a digit or `_` are taken as global. |
 | `cam_shake=` (per weapon) | `<weapon>,py,roll,origin[,pitchUp]` | unset (uses the global) | yes | Falls back to the wop_alias source, then the global. |
-| `camera_free=` | `<0..1>` or `<weapon>,<0..1>` | 0 | yes | 1 = IW8 camera anims: `tag_camera` moves only the camera and the viewmodel stays put. Only acts while a WOP weapon is held and `tag_camera` moved the view. |
+| `camera_free=` | `<0..1>` or `<weapon>,<0..1>` | 0 | yes | 1 = IW8 camera anims: `tag_camera` moves only the camera, and the gun keeps the un-animated view's position and orientation, so the camera moves independently of the gun. 0 = BO3: the gun turns with the camera. Only acts while `tag_camera` moved the view. A per-gun line needs that gun (or its `wop_alias` source) to have WOP data; the global line covers every gun. |
 
 ## 3. Locomotion and idle active: `[locomotion]` (bo3_locomotion.h)
 

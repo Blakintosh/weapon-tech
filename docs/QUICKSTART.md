@@ -287,7 +287,7 @@ anim mode. Both are live.
 
 **Common mistakes**
 - A global `cam_shake=` whose first value starts with a letter is read as a weapon name.
-- `camera_free` on a gun with no WOP data: nothing happens.
+- Per-gun `camera_free=<weapon>,...` on a gun with no WOP data does nothing; the global `camera_free=` still covers it.
 
 ## idle_active, locomotion and sway
 
