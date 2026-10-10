@@ -469,9 +469,10 @@ guns = shotgun_romeo870_kar_zm:end
 MW2019 slide movement with the slide gesture animation. **It applies to every player on the whole map.**
 
 **You need**
-- Nothing for the movement. For the gesture, three animations (in, loop, out; frame 0 = the gun's idle as the additive
-  reference) in the juke slots under additive root 184, by default leaves 187, 188 and 191. A gun without them just
-  has no gesture.
+- Nothing for the movement. For the gesture, three additive animations (in, loop, out; frame 0 = the gun's idle as the
+  additive reference), named either in the gun's GDT juke fields (`jukeForwardAnim` = in, `jukeBackwardAnim` = loop,
+  `jukeForwardADSAnim` = out) or in the cfg (`gesture_anims` below). A gun without them just has no gesture; BO3's own
+  slide anims are swapped for the idle on guns that have it.
 
 **Minimal cfg**
 
@@ -480,14 +481,25 @@ MW2019 slide movement with the slide gesture animation. **It applies to every pl
 slide = on
 ```
 
-Tuning goes in `[slide]` (`suit`, `gesture`, `camera`, `view`, ...); most of it is live.
+Tuning goes in `[slide]` (`suit`, `gesture`, `camera`, `view`, ...); most of it is live. A gun's gesture anims from
+the cfg instead of the GDT (the xanims must be in the zone):
+
+```ini
+[slide]
+gesture_anims = my_gun_zm,vm_my_gun_slide_in_additive,vm_my_gun_slide_loop_additive,vm_my_gun_slide_out_additive
+```
 
 **Confirm** (Log)
 - `slide: MW2019 slide installed: N call sites hooked; ...`
+- `slide: gesture layer ON for <gun> (variant N); frames in A loop B out C` the first time the gun is held.
+- With `debug = 1`: `slide: gesture idle -> in`, `in -> loop`, `loop -> out` on each slide.
 
 **Common mistakes**
 - Forgetting it is map-wide.
 - Gesture anims in the wrong leaves: set `gesture_nodes = in,loop,out` to match.
+- A `gesture_anims` xanim missing from the zone: the log says `gesture layer off for <gun>: ... is every
+  slide_gesture_anims xanim in the zone?`.
+- Expecting a gesture on a dual-wield gun: they get none.
 - Turning it on live: `slide` is read at start.
 
 ## Viewmodel FOV pin

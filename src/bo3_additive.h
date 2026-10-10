@@ -292,6 +292,7 @@ namespace
 	bool LocomotionConfigured();
 	void ApplyLocomotion(uint8_t *ps, uint8_t *vm, double now);
 	void (*g_slideVmFrame)(uint8_t *ps, uint8_t *vm, double now);  // bo3_slide.h sets it when the MW slide is installed
+	void (*g_slideBeforeTreeBuild)(int variant, uint8_t *def);      // bo3_slide.h too: gesture slot names before a build
 	void (*g_intVmFrame)(uint8_t *ps, uint8_t *vm);  // bo3_interrupt.h sets it with the PM_Weapon hook (state_timer_end rate)
 	// bo3_slots.h (included by weapon_tech.h): purpose slots
 	int ParseSlotAdditive(const char *value, AdditiveConfig &c);

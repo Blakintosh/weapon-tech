@@ -219,6 +219,9 @@ weapons.
 
 ### MW slide
 `slide_enable=1` turns on MW2019 slide movement for the whole map, with the slide gesture animations. Off by default.
+The gestures are additive in / loop / out xanims per gun, played in place of BO3's own slide anims. A gun names them in
+its GDT juke fields (`jukeForwardAnim` / `jukeBackwardAnim` / `jukeForwardADSAnim`, slots zombies never plays) or in
+the cfg with `slide_gesture_anims=<weapon>,<in>,<loop>,<out>`.
 
 ### Viewmodel FOV pin
 `vmfov=mw` (or a number of degrees) keeps the gun the same size on screen whatever the player's FOV. Off by default.

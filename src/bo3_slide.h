@@ -45,12 +45,15 @@
 // in the juke slots under additive root 184: jukeForwardAnim (187) = in, jukeBackwardAnim (188) = loop,
 // jukeForwardADSAnim (191) = out (GDT; ZM never jukes and the engine forces 184..192 to 0 every frame, so they are inert
 // until this layer drives them). A gun takes part when those leaves hold real anims (not the idle a blank slot gets).
+// The names come from the GDT, or per weapon from the cfg (slide_gesture_anims=, written into the variant's szXAnims
+// slots like additive= lines are), so a gun can take the gesture without a GDT edit or another gun's set.
 // SlideViewmodelFrame() runs in the viewmodel hook after CG_UpdateViewWeaponAnim (bo3_additive.h AfterViewWeaponAnim),
 // like bo3_locomotion.h: in plays once from the slide's start, then the loop, and the out from the slide's end; leaves
 // crossfade, the root fades in / out, stands down for reload / raise / drop / melee / offhand, ADS fades it.
 // BO3's own slide anims would play under it: for guns with the layer, slots whose name ends in slide_in / slide_loop /
-// slide_out / slide_air_in / slide_in_air are pointed at the gun's idle name (runtime, only with slide_enable=1; takes
-// effect from the next tree build, i.e. the next raise; the log lists every slot changed).
+// slide_out / slide_air_in / slide_in_air are pointed at the gun's idle name (runtime, only with slide_enable=1; the log
+// lists every slot changed). The cfg names and the swap are applied to each variant when it is first seen and again
+// right before each of its viewmodel tree builds (bo3_perf.h PerfBeforeTreeBuild), so they hold from the first raise.
 //
 // ---- Config (weapon_tech.cfg) -------------------------------------------------------------------------------------
 //   slide_enable=0|1          master switch, read at start only (default 0: nothing installed, nothing changes)
@@ -79,10 +82,13 @@
 //   slide_gesture_fps=30      the gesture xanims' frame rate (frame count = length x fps)
 //   slide_gesture_ref=1       frame 0 is the additive reference (played frames start at 1)
 //   slide_gesture_off=<weapon>   no gesture layer (and no native-anim swap) for that weapon (repeatable)
+//   slide_gesture_anims=<weapon>,<in>,<loop>,<out>   that weapon's gesture xanims (repeatable, start only, the last line
+//                             for a weapon wins; '-' keeps the GDT's name for that leaf). Each xanim must be in the zone.
 //   slide_native_anims=swap|keep   swap (default): BO3's slide anims -> the idle for guns with the layer
 //   slide_debug=0|1|2|3       1: start / end / jump lines; 2: also a per-frame speed trace while sliding and 600 ms after;
 //                             3: also velocity probes around PM_Accelerate / PM_StepSlideMove and between frames
-// Everything except slide_enable and the hook set is live when the cfg is the loose file (own watcher, 0.5 s).
+// Everything except slide_enable, slide_gesture_off, slide_gesture_anims and the hook set is live when the cfg is the
+// loose file (own watcher, 0.5 s).
 #pragma once
 #include <atomic>
 #include <cmath>
@@ -171,11 +177,21 @@ namespace
 
 	bool g_slEnable, g_slHooked, g_slSeenEnable;
 	void SlSwapNativeSlots();
+	void SlBeforeTreeBuild(int v, uint8_t *variant);
 	void SlideViewmodelFrame(uint8_t *ps, uint8_t *vm, double now);
 	SlideSettings g_slParse;  // filled while the cfg is read (start), then published
 	std::atomic<const SlideSettings *> g_sl{nullptr};
 	char g_slOff[32][64];  // slide_gesture_off=
 	int g_slOffCount;
+	// slide_gesture_anims=<weapon>,<in>,<loop>,<out>: the names stay here for the process (variants point at them)
+	struct SlAnimLine
+	{
+		char weapon[64];
+		char anim[3][64];  // "" = keep the GDT's name for that leaf
+	};
+	constexpr int kSlMaxAnimLines = 256;
+	SlAnimLine g_slAnims[kSlMaxAnimLines];
+	int g_slAnimCount;
 	FILETIME g_slCfgTime;
 	char g_slCfgPath[MAX_PATH];
 
@@ -355,6 +371,51 @@ namespace
 		return true;
 	}
 
+	// slide_gesture_anims=<weapon>,<in>,<loop>,<out> (the text after '='). A later line for the same weapon replaces it.
+	bool SlParseAnimLine(const char *text)
+	{
+		char buf[512];
+		strncpy_s(buf, text, _TRUNCATE);
+		if (char *hash = strchr(buf, '#'))
+			*hash = 0;
+		char *tok[4] = {};
+		int n = 0;
+		for (char *ctx = nullptr, *t = strtok_s(buf, ",", &ctx); t; t = strtok_s(nullptr, ",", &ctx))
+		{
+			if (n == 4)
+				return false;  // too many fields
+			while (*t == ' ' || *t == '\t')
+				t++;
+			for (char *e = t + strlen(t); e > t && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\r' || e[-1] == '\n');)
+				*--e = 0;
+			if (!*t || strlen(t) >= 64 || strpbrk(t, " \t"))
+				return false;
+			tok[n++] = t;
+		}
+		if (n != 4)
+			return false;
+		SlAnimLine line = {};
+		strcpy_s(line.weapon, tok[0]);
+		for (int i = 0; i < 3; i++)
+			if (strcmp(tok[i + 1], "-") != 0)
+				strcpy_s(line.anim[i], tok[i + 1]);
+		for (int i = 0; i < g_slAnimCount; i++)
+			if (!strcmp(g_slAnims[i].weapon, line.weapon))
+				return g_slAnims[i] = line, true;
+		if (g_slAnimCount >= kSlMaxAnimLines)
+			return false;
+		g_slAnims[g_slAnimCount++] = line;
+		return true;
+	}
+
+	const SlAnimLine *SlFindAnims(const char *weapon)
+	{
+		for (int i = 0; i < g_slAnimCount; i++)
+			if (!strcmp(g_slAnims[i].weapon, weapon))
+				return &g_slAnims[i];
+		return nullptr;
+	}
+
 	// Called with every cfg line (weapon_tech.h). known = true for slide_ keys.
 	bool ParseSlideLine(const char *line, bool &known)
 	{
@@ -374,6 +435,8 @@ namespace
 			strcpy_s(g_slOff[g_slOffCount++], w);
 			return true;
 		}
+		if (!strncmp(line, "slide_gesture_anims=", 20))
+			return SlParseAnimLine(line + 20);
 		bool k;
 		bool ok = SlParseSetting(g_slParse, line, k);
 		if (!k)
@@ -908,8 +971,9 @@ namespace
 		for (const char *p = text; (p = NextCfgLine(p, line, sizeof(line))) != nullptr;)
 		{
 			line[strcspn(line, "\r\n")] = 0;
-			if (strncmp(line, "slide_", 6) || !strncmp(line, "slide_enable=", 13) || !strncmp(line, "slide_gesture_off=", 18))
-				continue;
+			if (strncmp(line, "slide_", 6) || !strncmp(line, "slide_enable=", 13) || !strncmp(line, "slide_gesture_off=", 18) ||
+			    !strncmp(line, "slide_gesture_anims=", 20))
+				continue;  // start-only keys
 			bool known;
 			if (!SlParseSetting(s, line, known) || !known)
 			{
@@ -1033,7 +1097,9 @@ namespace
 		}
 		g_slHooked = true;
 		g_slideVmFrame = &SlideViewmodelFrame;
-		Log("slide: MW2019 slide installed: %zu call sites hooked; %d slide_gesture_off line(s)", _countof(kSlSites), g_slOffCount);
+		g_slideBeforeTreeBuild = &SlBeforeTreeBuild;
+		Log("slide: MW2019 slide installed: %zu call sites hooked; %d slide_gesture_off line(s), %d slide_gesture_anims line(s)",
+		    _countof(kSlSites), g_slOffCount, g_slAnimCount);
 		for (const SlSite &site : kSlSites)
 			Log("slide:   +%zx %s", site.call, site.what);
 		if (g_cfgPath[0])
@@ -1091,35 +1157,42 @@ namespace
 		return a >= b && !_stricmp(s + a - b, suffix);
 	}
 
-	// One pass over the variant table: for each new variant whose gesture slots hold names of their own, point BO3's slide
-	// anim slots at the idle (the tree loads slot names when it is built, on a raise).
-	void SlSwapNativeSlots()
+	// One variant's slot names (the tree loads them when it is built, on a raise): the cfg's gesture xanims
+	// (slide_gesture_anims=) into the gesture leaves, then, when the leaves hold names of their own, BO3's slide anim slots
+	// pointed at the idle. Every write compares the text first, so a repeat changes (and logs) nothing. summary: the
+	// first sight of this variant (the table pass), which logs the result even when nothing changed.
+	void SlPatchVariant(int v, uint8_t *variant, ReadCache &rc, bool summary)
 	{
 		const SlideSettings &s = Sl();
-		if (!s.gesture || !s.swapNative)
+		if (!s.gesture || !variant || !rc.Readable(variant, kVariantAnims + 8))
 			return;
-		uint8_t **variants = At<uint8_t *>(kWeaponVariants);
-		ReadCache rc;
-		for (int v = 1; v < 512; v++)
-		{
-			uint8_t *variant = variants[v];
-			if (!variant || g_slVariantSeen[v] == variant)
-				continue;
-			if (!rc.Readable(variant, kVariantAnims + 8))
-				continue;
-			g_slVariantSeen[v] = variant;
-			const char *name = *reinterpret_cast<const char *const *>(variant);
-			const char **anims = *reinterpret_cast<const char ***>(variant + kVariantAnims);
-			if (!name || !anims || rc.Span(name) < 2 || !rc.Readable(anims, sizeof(char *) * kNumWeapAnims) || SlWeaponOff(name))
-				continue;
-			const char *idle = anims[1];
-			auto own = [&](uint32_t n) {
-				const char *a = anims[n];
-				return a && rc.Span(a) >= 2 && a[0] && a != idle && !(idle && rc.Span(idle) >= 2 && !strcmp(a, idle));
-			};
-			if (!idle || !own(s.nodes[0]) || !own(s.nodes[1]) || !own(s.nodes[2]))
-				continue;
-			int swapped = 0;
+		const char *name = *reinterpret_cast<const char *const *>(variant);
+		const char **anims = *reinterpret_cast<const char ***>(variant + kVariantAnims);
+		if (!name || !anims || rc.Span(name) < 2 || !rc.Readable(anims, sizeof(char *) * kNumWeapAnims) || SlWeaponOff(name))
+			return;
+		// a game string vs one of ours: strcmp reads at most strlen(b) + 1 bytes of a
+		auto same = [&](const char *a, const char *b) { return a == b || (a && rc.Span(a) > strlen(b) && !strcmp(a, b)); };
+		int written = 0;
+		if (const SlAnimLine *line = SlFindAnims(name))
+			for (int i = 0; i < 3; i++)
+			{
+				const char *want = line->anim[i];
+				const uint32_t n = s.nodes[i];
+				if (!want[0] || same(anims[n], want))
+					continue;
+				const char *was = anims[n] && rc.Span(anims[n]) >= 64 && memchr(anims[n], 0, 64) ? anims[n] : "?";
+				Log("slide: %s (variant %d): gesture slot %u '%s' -> '%s' (slide_gesture_anims)", name, v, n, was, want);
+				anims[n] = want;
+				written++;
+			}
+		const char *idle = anims[1];
+		auto own = [&](uint32_t n) {
+			const char *a = anims[n];
+			return a && rc.Span(a) >= 2 && a[0] && a != idle && !(idle && rc.Span(idle) >= 2 && !strcmp(a, idle));
+		};
+		const bool layer = idle && own(s.nodes[0]) && own(s.nodes[1]) && own(s.nodes[2]);
+		int swapped = 0;
+		if (layer && s.swapNative)
 			for (int n = 2; n < kNumWeapAnims; n++)
 			{
 				if (n == static_cast<int>(s.nodes[0]) || n == static_cast<int>(s.nodes[1]) || n == static_cast<int>(s.nodes[2]))
@@ -1130,14 +1203,45 @@ namespace
 				if (SlEndsWith(a, "slide_in") || SlEndsWith(a, "slide_loop") || SlEndsWith(a, "slide_out") ||
 				    SlEndsWith(a, "slide_air_in") || SlEndsWith(a, "slide_in_air"))
 				{
-					Log("slide: %s (variant %d): slot %d '%s' -> the idle '%s' (gesture layer on; from the next raise)", name, v, n, a, idle);
+					Log("slide: %s (variant %d): slot %d '%s' -> the idle '%s' (gesture layer on)", name, v, n, a, idle);
 					anims[n] = idle;
 					swapped++;
 				}
 			}
-			Log("slide: %s (variant %d): gesture slots %u '%s', %u '%s', %u '%s'; %d native slide slot(s) swapped", name, v, s.nodes[0],
-			    anims[s.nodes[0]], s.nodes[1], anims[s.nodes[1]], s.nodes[2], anims[s.nodes[2]], swapped);
+		if (layer && (summary || written || swapped))
+			Log("slide: %s (variant %d): gesture slots %u '%s', %u '%s', %u '%s'; %d native slide slot(s) swapped%s", name, v,
+			    s.nodes[0], anims[s.nodes[0]], s.nodes[1], anims[s.nodes[1]], s.nodes[2], anims[s.nodes[2]], swapped,
+			    summary ? "" : " (before a tree build)");
+	}
+
+	// One pass over the variant table: each variant not seen yet (by pointer).
+	void SlSwapNativeSlots()
+	{
+		if (!Sl().gesture)
+			return;
+		uint8_t **variants = At<uint8_t *>(kWeaponVariants);
+		ReadCache rc;
+		for (int v = 1; v < 512; v++)
+		{
+			uint8_t *variant = variants[v];
+			if (!variant || g_slVariantSeen[v] == variant || !rc.Readable(variant, kVariantAnims + 8))
+				continue;
+			g_slVariantSeen[v] = variant;
+			SlPatchVariant(v, variant, rc, true);
 		}
+	}
+
+	// bo3_perf.h, on the game thread right before the viewmodel tree of variant v is built from its slot names: puts the
+	// cfg names and the swap in place (again: a zone reloaded at the same address loses them), so they hold from the
+	// first raise instead of the next one.
+	void SlBeforeTreeBuild(int v, uint8_t *variant)
+	{
+		if (!g_slHooked || v <= 0 || v >= 512 || !variant)
+			return;
+		ReadCache rc;
+		const bool first = g_slVariantSeen[v] != variant;
+		g_slVariantSeen[v] = variant;
+		SlPatchVariant(v, variant, rc, first);
 	}
 
 	bool SlStateBlocks(int state)
@@ -1231,7 +1335,9 @@ namespace
 					}
 					g.ok = all;
 					if (!all)
-						g.why = "gesture leaves hold no anims of their own (blank slot = idle)";
+						g.why = SlFindAnims(name) ? "gesture leaves hold no anims of their own: is every slide_gesture_anims xanim "
+						                            "in the zone? (a name written after this tree's build lands on the next raise)"
+						                          : "gesture leaves hold no anims of their own (blank slot = idle)";
 				}
 			}
 			static int s_logs;

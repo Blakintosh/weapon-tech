@@ -390,6 +390,7 @@ namespace
 		WT_TABLE(g_intEntries, g_intCount, weapon);
 		WT_TABLE(g_intAliases, g_intAliasCount, weapon);
 		WT_NAMES(g_slOff, g_slOffCount);
+		WT_TABLE(g_slAnims, g_slAnimCount, weapon);
 #undef WT_TABLE
 #undef WT_NAMES
 		struct

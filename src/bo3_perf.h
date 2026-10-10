@@ -483,6 +483,8 @@ namespace
 			for (int s = e->first; s >= 0; s = g_subs[s].next)
 				if (g_subs[s].kind == kSubAdditive || g_subs[s].kind == kSubLoco)
 					BindSub(g_subs[s], v, p, rc);  // puts back a slot name the variant lost
+		if (g_slideBeforeTreeBuild && p)
+			g_slideBeforeTreeBuild(v, p);  // the MW slide gesture's slot names (bo3_slide.h)
 		g_treeBuilds++;
 		g_perfGen++;
 		static bool s_logged;

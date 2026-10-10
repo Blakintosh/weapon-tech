@@ -435,8 +435,8 @@ Both are **opt-in**: with no `slide_enable=1` / `vmfov=` line nothing is install
 
 IW8 slide movement in BG (server Pmove and client prediction run the same hooks, from the ps, the usercmd and the cfg
 only, so they match) plus the MW slide gesture as an additive viewmodel layer. `slide_enable` and the hook set are read
-at start; everything else is **live** when the cfg is the loose file (the slide code has its own watcher, 0.5 s).
-Unknown `slide_*` keys are logged as bad lines.
+at start, and so are `slide_gesture_off` and `slide_gesture_anims`; everything else is **live** when the cfg is the
+loose file (the slide code has its own watcher, 0.5 s). Unknown `slide_*` keys are logged as bad lines.
 
 | Key | Format | Default | Notes |
 |---|---|---|---|
@@ -454,11 +454,30 @@ Unknown `slide_*` keys are logged as bad lines.
 | `slide_gesture_weight=` | float | 1 | Root weight. |
 | `slide_gesture_fps=` | float | 30 | The gesture xanims' frame rate (frame count = length x fps). |
 | `slide_gesture_ref=` | `0\|1` | 1 | Frame 0 is the additive reference (played frames start at 1). |
-| `slide_gesture_off=` | `<weapon>` (repeatable, up to 32) | none | No gesture layer (and no native-anim swap) for that weapon. |
-| `slide_native_anims=` | `swap\|keep` | swap | `swap`: for guns with the layer, slots named `*slide_in` / `slide_loop` / `slide_out` / `slide_air_in` / `slide_in_air` are pointed at the gun's idle name, so BO3's own slide anims do not play under the gesture. Takes effect from the next tree build (the next raise). |
+| `slide_gesture_off=` | `<weapon>` (repeatable, up to 32) | none | No gesture layer (and no native-anim swap) for that weapon. Start only. |
+| `slide_gesture_anims=` | `<weapon>,<in>,<loop>,<out>` (repeatable, up to 256) | none | That weapon's gesture xanims, written into its in / loop / out leaves (`slide_gesture_nodes`) before its viewmodel tree is built, the way `additive=` writes its slot. Use it to give a gun the gesture without filling its GDT juke fields, to reuse another gun's set (an alt mode on the same skeleton, say), or to override the GDT's. `-` for a leaf keeps the GDT's name there. The last line for a weapon wins. Every xanim must be loaded (an `xanim,<name>` line in the zone or one of its zpkgs, or a weapon that names it); a name that isn't loaded leaves the gun without the layer (the log says why). Start only. In `[slide]` it is `gesture_anims = ...`; in `[weapon:<name>]`, `slide_gesture_anims = <in>,<loop>,<out>`. A base gun and its PaP can share one slot-name array, so a line for one can show on both. |
+| `slide_native_anims=` | `swap\|keep` | swap | `swap`: for guns with the layer, slots named `*slide_in` / `slide_loop` / `slide_out` / `slide_air_in` / `slide_in_air` are pointed at the gun's idle name, so BO3's own slide anims do not play under the gesture. Applied when a variant is first seen and again right before each of its tree builds, so it holds from the first raise. |
 | `slide_debug=` | `0\|1\|2\|3` | 0 | 1: start / end / jump lines. 2: also a per-frame speed trace while sliding and for 600 ms after. 3: also velocity probes around PM_Accelerate / PM_StepSlideMove and between frames. |
 
 The gesture runs from the viewmodel anim hook and stands down for reload, raise, drop, melee and offhand; ADS fades it.
+Dual-wield guns get no gesture.
+
+Where a gun's gesture anims come from: BO3 has no anim slot for a slide additive, so the layer borrows the juke leaves
+under additive root 184, which zombies never plays (no juke, and the engine zeroes 184..192 every frame unless
+juking). By default the GDT juke fields hold them: `jukeForwardAnim` = in (187), `jukeBackwardAnim` = loop (188),
+`jukeForwardADSAnim` = out (191). `slide_gesture_anims=` fills or overrides the same leaves from the cfg. Each
+xanim is an additive whose frame 0 is the gun's own idle (the reference) and frames 1..N the gesture at
+`slide_gesture_fps`; the loop is played wrapped over frames 1..N. Example, a GL alt mode taking its PaP's set:
+
+```ini
+[slide]
+gesture_anims = ar_mike16_kar_upgraded_gl_zm,vm_p01_ar_mike16_ubgl_slide_in_additive,vm_p01_ar_mike16_ubgl_slide_loop_additive,vm_p01_ar_mike16_ubgl_slide_out_additive
+```
+
+Log lines: `slide: <weapon> (variant N): gesture slot 187 '' -> '<xanim>' (slide_gesture_anims)` when a name is
+written, `slide: <weapon> (variant N): gesture slots 187 '...', 188 '...', 191 '...'; K native slide slot(s) swapped`
+per gun with the layer, and the first time each gun is held `slide: gesture layer ON for <weapon> (variant N); frames
+in A loop B out C` (or `off: <why>`).
 
 ### Viewmodel FOV pin (`vmfov*`)
 
