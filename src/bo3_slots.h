@@ -34,6 +34,7 @@
 //   recoil_ads  189   119   recoil       as empty; the recoil runs at ADS (x ads)     live
 //   empty_left  186   124   empty        as empty; a dual-wield gun                    live (side:left of empty)
 //   bullets_left 185  108   bullet       as empty; a dual-wield gun                    live (side:left of bullets)
+//   ads         186   124   ads          as empty; not dual wield (empty_left's nodes)  live (time = ADS fraction)
 //   idle_alt    186   124   -            (its nodes went to empty_left, 2026-10-02)    reserved (no driver yet)
 //   gesture     185   -     -            (its root went to bullets_left)               reserved (mantle / ladder / fire mode)
 //   reload_add  190   -     -            shares empty's root (empty is off in reloads) reserved
@@ -82,6 +83,7 @@ namespace
 	    {"recoil_ads", 189, 119, kRootReqJuke, kSlotLive},
 	    {"empty_left", 186, 124, kRootReqJuke, kSlotLive},
 	    {"bullets_left", 185, 108, kRootReqJuke, kSlotLive},
+	    {"ads", 186, 124, kRootReqJuke, kSlotLive},
 	    {"idle_alt", 186, 124, kRootReqJuke, kSlotReserved},
 	    {"gesture", 185, 0, kRootReqJuke, kSlotReserved},
 	    {"reload_add", 190, 0, kRootReqJuke, kSlotReserved},
@@ -214,10 +216,16 @@ namespace
 		const AdditiveKind kind = !_stricmp(f[1], "recoil") ? AdditiveKind::Recoil
 		                          : !_stricmp(f[1], "bullet") ? AdditiveKind::Bullet
 		                          : !_stricmp(f[1], "empty")  ? AdditiveKind::Empty
+		                          : !_stricmp(f[1], "ads")    ? AdditiveKind::Ads
 		                                                      : static_cast<AdditiveKind>(-1);
 		if (static_cast<int>(kind) < 0)
 		{
-			Log("slots: '%s': kind must be empty, bullet or recoil", value);
+			Log("slots: '%s': kind must be empty, bullet, recoil or ads", value);
+			return 0;
+		}
+		if ((d == FindSlotDef("ads")) != (kind == AdditiveKind::Ads))
+		{
+			Log("slots: '%s': slot:ads takes an ads line, and an ads line goes in slot:ads", value);
 			return 0;
 		}
 		if (d == FindSlotDef("recoil_ads") && kind != AdditiveKind::Recoil)
@@ -386,6 +394,13 @@ namespace
 					    c.xanim, o.xanim);
 					keep = false;
 				}
+				else if (o.purpose >= 0 && kSlotDefs[o.purpose].root == kSlotDefs[c.purpose].root && !strcmp(o.weapon, c.weapon))
+				{
+					// slot:ads and slot:empty_left share root 186 (an ADS gun is never dual wield), so one gun can't have both
+					Log("slots: %s: slot:%s (%s) shares root %u with this gun's slot:%s line; ignored", c.weapon, kSlotDefs[c.purpose].name,
+					    c.xanim, kSlotDefs[c.purpose].root, kSlotDefs[o.purpose].name);
+					keep = false;
+				}
 			}
 			if (keep)
 				g_additives[out++] = c;
@@ -399,7 +414,7 @@ namespace
 		g_slotsVmFrame = &SlotsVmFrame;
 		g_slotsLive = true;
 		Log("slots: %d slot line(s); purposes: bullets 192/117, empty 190/118, recoil_ads 189/119, empty_left 186/124, bullets_left "
-		    "185/108 (root/leaf)", g_slotLineCount);
+		    "185/108, ads 186/124 (root/leaf)", g_slotLineCount);
 	}
 
 	// ---- per frame ------------------------------------------------------------------------------------------------------
@@ -476,6 +491,8 @@ namespace
 	{
 		const SlotDef &d = kSlotDefs[c.purpose];
 		run.why = "";
+		if (c.kind == AdditiveKind::Ads && Engine().isDualWield(weapon))
+			return run.why = "a dual-wield gun never ADSes", false;
 		if (c.side == kSideLeft)
 		{
 			if (!Engine().isDualWield(weapon))
@@ -595,6 +612,9 @@ namespace
 		if (fresh)
 		{
 			const bool newGun = variant != f.variant || dobj != f.dobj;
+			if (g_slotsDebug)
+				Log("slots: re-check: variant %d->%d dobj %p->%p tree %p->%p xa %p->%p gen %u->%u", f.variant, variant, f.dobj, dobj, f.tree,
+				    tree, f.xa, xa, f.gen, g_perfGen);
 			f.variant = variant, f.dobj = dobj, f.tree = tree, f.xa = xa, f.gen = g_perfGen;
 			f.xaOk = xa && XaLooksBuilt(xa);
 			uint8_t *vdef = variant ? At<uint8_t *>(kWeaponVariants)[variant] : nullptr;
@@ -711,6 +731,16 @@ namespace
 				t = static_cast<float>(k + 1) / static_cast<float>(c.magSize + 1);
 				t = t > 0.999f ? 0.999f : t;
 				target = (sideReloading && (left || !g_ammoHideReload)) || clip < 0 ? 0.0f : c.weight;
+			}
+			else if (c.kind == AdditiveKind::Ads)
+			{
+				// Scrubbed by the ADS fraction as WWII and MW2019 do it (no timed playback): time = fraction, rate 0, full
+				// weight while the fraction is above 0, instant on and off. So the clip runs forward into ADS, holds its
+				// last frame while aimed and runs backward on the way out. WWII 0x1400E2420 (additive_ads_root 125 ->
+				// anim 126, from a fraction of 0.001); IW8 PlayADSAnim (WEAP_ANIM_ADDITIVE_ADS_ROOT 30 -> ADS_UP 31).
+				t = ads > 0.999f ? 0.999f : ads;
+				target = ads >= 0.001f ? c.weight : 0.0f;
+				blend = 0;
 			}
 			else  // recoil: scrubbed by the burst (as ApplyAdditives); recoil_ads runs at ADS, the old recoil at the hip
 			{

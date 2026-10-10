@@ -74,6 +74,10 @@ one text file, `weapon_tech.cfg`.
 3. Add `rawfile,ui/t7/utility/weapon_tech_loader.lua` to `zone_source\<map>.zone`.
 4. Add the `LuiLoad` line above to your CSC, relink, and check the log.
 
+**In a mod instead of a map:** put the DLL and cfg in `mods\<mod>\zone\`, put the loader (with `MAP_NAME` set to the mod's
+folder name) in `core_mod.zone`, and `require("ui.t7.utility.weapon_tech_loader")` from a core UI Lua the mod overrides.
+It loads at launch with no CSC. See [Use it in a mod](docs/QUICKSTART.md#use-it-in-a-mod).
+
 Or load the DLL from any UI Lua you already run, before the player first raises a weapon:
 
 ```lua
@@ -167,8 +171,8 @@ On by default for every gun with a `bullet` line: spent rounds are hidden as the
 reload puts a full mag in.
 
 - **Hide order:** `tools/ammohide_order.py` works out the order from the bullets animation and writes it into your cfg.
-- **Reload timing:** follows Gramien-style `gramien_hide_full_magazine` / `gramien_show_full_magazine` /
-  `gramien_watch_ammo` notetracks on the reload anim if they're there. Otherwise the old count shows until the
+- **Reload timing:** follows `hide_full_magazine` / `show_full_magazine` /
+  `watch_ammo` notetracks (legacy `gramien_`-prefixed names still work) on the reload anim if they're there. Otherwise the old count shows until the
   ammo is added.
 - **Round guard:** any round the animation throws far away is hidden as well, so nothing floats near the camera.
 - **Opt out:** `ammohide_auto=<weapon>,0` for one gun.

@@ -1,15 +1,19 @@
--- weapon_tech_loader.lua: loads weapon_tech.dll from this map's zone folder.
+-- weapon_tech_loader.lua: loads weapon_tech.dll from this map's or mod's zone folder.
 --
--- Install: usermaps\<map>\ui\t7\utility\weapon_tech_loader.lua
--- Zone:    rawfile,ui/t7/utility/weapon_tech_loader.lua      (in zone_source\<map>.zone)
--- CSC:     LuiLoad("ui.t7.utility.weapon_tech_loader");      (in main() of scripts\zm\<map>.csc)
+-- Map:  usermaps\<map>\ui\t7\utility\weapon_tech_loader.lua
+--       Zone: rawfile,ui/t7/utility/weapon_tech_loader.lua      (in zone_source\<map>.zone)
+--       CSC:  LuiLoad("ui.t7.utility.weapon_tech_loader");      (in main() of scripts\zm\<map>.csc)
+-- Mod:  mods\<mod>\ui\t7\utility\weapon_tech_loader.lua
+--       Zone: rawfile,ui/t7/utility/weapon_tech_loader.lua      (in zone_source\core_mod.zone)
+--       Lua:  require("ui.t7.utility.weapon_tech_loader")       (in a core UI Lua the mod overrides, so it runs at launch)
 --
--- install.bat does the copy, fills in MAP_NAME and adds the zone line. The CSC line is yours to add.
--- Safe to run on every level load, and the map works if the DLL is missing: it never raises an error.
+-- install.bat does the map copy, fills in MAP_NAME and adds the zone line; the CSC line is yours to add. A mod is set up
+-- by hand (docs/QUICKSTART.md, "Use it in a mod"): set MAP_NAME to the mod's folder name under mods\.
+-- Safe to run more than once, and the map or mod works if the DLL is missing: it never raises an error.
 -- weapontech_active is 1 only when the DLL says it is running; scripts can check it with GetDvarInt.
 
-local MAP_NAME = "__WT_MAPNAME__"   -- install.bat sets this. By hand: your map's folder name under usermaps\
-local WORKSHOP_ID = nil             -- optional: your map's Workshop ID as a string, e.g. "1234567890"
+local MAP_NAME = "__WT_MAPNAME__"   -- install.bat sets this. By hand: your map's folder under usermaps\, or your mod's under mods\
+local WORKSHOP_ID = nil             -- optional: your map's or mod's Workshop ID as a string, e.g. "1234567890"
 
 local function SetActive(value)
     pcall(Engine.SetDvar, "weapontech_active", value)
@@ -28,6 +32,8 @@ local function Load()
     local candidates = {
         [[.\usermaps\]] .. MAP_NAME .. [[\zone\weapon_tech.dll]],
         [[usermaps\]] .. MAP_NAME .. [[\zone\weapon_tech.dll]],
+        [[.\mods\]] .. MAP_NAME .. [[\zone\weapon_tech.dll]],
+        [[mods\]] .. MAP_NAME .. [[\zone\weapon_tech.dll]],
     }
     if WORKSHOP_ID then
         candidates[#candidates + 1] = [[..\..\workshop\content\311210\]] .. WORKSHOP_ID .. [[\zone\weapon_tech.dll]]

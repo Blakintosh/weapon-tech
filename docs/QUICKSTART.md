@@ -31,6 +31,55 @@ shortest path to a working gun.
 Without the installer, do the same four things by hand; the README's [Quick start](../README.md#quick-start) has the
 steps.
 
+## Use it in a mod
+
+A mod (`mods\<mod>\`) has no map and no CSC, so the DLL is loaded from UI Lua that runs at launch instead. Tested with a
+zombies mod on BO3 Enhanced: the log shows `weapon_tech ... ACTIVE` at the main menu, before any map loads.
+
+1. Copy `weapon_tech.dll` and `kit\weapon_tech.cfg` (as `weapon_tech.cfg`) into `mods\<mod>\zone\`, next to the mod's
+   `.ff` files.
+2. Copy `kit\ui\t7\utility\weapon_tech_loader.lua` to `mods\<mod>\ui\t7\utility\` and set `MAP_NAME` in it to the mod's
+   folder name (`"my_mod"`; it looks in `mods\<name>\zone\` as well as `usermaps\`).
+3. Add the loader to the mod's **core** zone, `zone_source\core_mod.zone`. The core zone loads at launch, so don't use the
+   `zm_mod` zone:
+
+   ```
+   rawfile,ui/t7/utility/weapon_tech_loader.lua
+   ```
+
+4. Make a core UI Lua of the mod's run it. Pick a file the game loads at startup that your mod already overrides, or
+   override one, and add the line **after** any `require` of the original:
+
+   ```lua
+   require("ui.t7.utility.weapon_tech_loader")
+   ```
+
+   The zm_worldatwar mod does this in `ui\t6\lobby\lobbymenubuttons.lua` (it already replaced that file, so the
+   original is kept as `lobbymenubuttonsOg.luac`). The loader never raises an error, so a missing DLL just means the
+   mod runs as normal.
+5. Rebuild the mod's **core** zone (only `core_mod`; `zm_mod` needs no relink). In the Mod Tools launcher pick the mod
+   and build `core_mod`. From a command prompt in the BO3 folder:
+
+   ```
+   bin\linker_modtools.exe -language english -modsource -fs_game <mod> core_mod
+   ```
+
+6. Start the game with the mod and read `weapon_tech.log` next to `BlackOps3.exe`. Look for
+   `loaded from ...\mods\<mod>\zone` and, once a gun has a line in the cfg, `weapon_tech: ACTIVE (viewmodel hook in)`.
+
+After that, the DLL and the cfg are loose files: change them without relinking (the cfg is read live, see below). You
+only relink when you change the loader, its `require` line or the zone.
+
+**Common mistakes**
+- `NOT active` with a fine load line: no feature has a gun yet. A feature that is on with no gun lines installs nothing.
+  Add one (`additive=`, `wop_kick=`, ...) and restart.
+- No log at all: the loader isn't running. Check the zone line is in `core_mod.zone` (not `zm_mod.zone`), the `require`
+  line is in a Lua the game loads, `MAP_NAME` is the mod's folder name, and you relinked `core_mod`.
+- Don't relaunch the game while another copy is still starting or the Mod Tools launcher says "Game running": the
+  second copy can hang at startup and never write a log.
+- A mod's guns need the same things as a map's: full variant names in the cfg, and the animations in a zone the mod
+  loads.
+
 ## How the cfg works
 
 The starter cfg has a `[features]` list. A feature that is **off installs nothing**, even with its lines in the file, so
@@ -124,7 +173,7 @@ with a `bullet` line.
 
 **You need**
 - A `bullet` additive line (above). Round joints are recognised by name: `bullet`, `round`, `shell`, `j_b_<n>`, `j_ammo*`.
-- Optional: Gramien-style `gramien_hide_full_magazine` / `gramien_show_full_magazine` / `gramien_watch_ammo` notetracks on
+- Optional: `hide_full_magazine` / `show_full_magazine` / `watch_ammo` (legacy `gramien_` prefixed names still work) notetracks on
   the reload anim for exact reload timing.
 
 **Minimal cfg**

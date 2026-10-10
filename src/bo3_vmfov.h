@@ -40,8 +40,11 @@
 //   vmfov_ads=fade|hold      fade (default, MW2019 / BO3 behaviour): the shift fades out with the ADS fraction, so at
 //                            full ADS the gun is exactly the stock one (zooms with the world, optics as authored).
 //                            hold: the hip shift is kept through ADS (the gun keeps its hip distance from the eye).
-//   vmfov_depth=<units>      reference depth for <degrees> (default 20)
-//   vmfov_max=<units>        largest shift either way (default 6, MW2019's largest pull)
+//   vmfov=ramp               the gun's effective FOV follows the world FOV (the FOV menu's number, 16:9 horizontal) from vmfov_ramp:
+//                            default world 80..120 -> gun 80..95; at or below 80 no shift. Depth 10, limit 6.
+//   vmfov_ramp=a,b,c,d       world FOV a..b -> gun FOV c..d
+//   vmfov_depth=<units>      reference depth for <degrees> / ramp (default 20; 10 for ramp)
+//   vmfov_max=<units>        largest shift either way (default 3 for mw, 6 otherwise; MW2019 pulls up to 6, which looks too far back at ~105)
 //   vmfov_debug=0|1          1 Hz log line: world FOV (now / hip), ADS fraction, shift
 #pragma once
 #include <cmath>
@@ -59,14 +62,15 @@ namespace
 	// placement: +0x10 view-space offset (forward, left, up) before CG_CalculateWeaponPosition moves it to world
 	constexpr int kVmPlacementForward = 4;
 
-	enum VmMode : int { kVmOff = 0, kVmMw = 1, kVmPin = 2 };
+	enum VmMode : int { kVmOff = 0, kVmMw = 1, kVmPin = 2, kVmRamp = 3 };
 	struct VmFovConfig
 	{
 		int mode = kVmOff;
 		float fov = 65.0f;     // kVmPin: degrees, 4:3-horizontal
 		bool hold = false;     // vmfov_ads=hold
-		float depth = 20.0f;   // vmfov_depth
-		float maxShift = 6.0f; // vmfov_max
+		float depth = 0.0f;    // vmfov_depth; 0 = the mode's own (20 for a pinned FOV, 10 for ramp)
+		float ramp[4] = {80.0f, 120.0f, 80.0f, 95.0f};  // kVmRamp: world FOV lo, hi -> gun FOV lo, hi (cg_fov's convention)
+		float maxShift = -1.0f;// vmfov_max; <0 = the mode's own (3 for mw, 6 otherwise)
 		bool debug = false;
 	};
 	VmFovConfig g_vm;          // the one the hook reads (a reload replaces it as a whole)
@@ -79,6 +83,8 @@ namespace
 		if (c.mode == kVmPin)
 			snprintf(buf, n, "%.1f deg (4:3-horizontal; %.1f horizontal at 16:9)", c.fov,
 			         2.0f * atanf(tanf(c.fov * 0.00872664626f) * (4.0f / 3.0f)) * 57.2957795f);
+		else if (c.mode == kVmRamp)
+			snprintf(buf, n, "ramp (gun FOV %.0f->%.0f as world FOV %.0f->%.0f)", c.ramp[2], c.ramp[3], c.ramp[0], c.ramp[1]);
 		else
 			snprintf(buf, n, "%s", c.mode == kVmMw ? "mw (world FOV + MW2019 hip pull)" : "off");
 		return buf;
@@ -100,6 +106,8 @@ namespace
 				return c.mode = kVmOff, true;
 			if (strncmp(s, "mw", 2) == 0)
 				return c.mode = kVmMw, true;
+			if (strncmp(s, "ramp", 4) == 0)
+				return c.mode = kVmRamp, true;
 			if (sscanf_s(s, "%f", &f) != 1 || f < 20.0f || f > 150.0f)
 				return false;
 			c.mode = kVmPin;
@@ -115,6 +123,15 @@ namespace
 			if (strcmp(word, "hold") == 0)
 				return c.hold = true, true;
 			return false;
+		}
+		if (strncmp(line, "vmfov_ramp=", 11) == 0)
+		{
+			float r[4];
+			if (sscanf_s(line + 11, "%f , %f , %f , %f", &r[0], &r[1], &r[2], &r[3]) != 4 || r[0] < 20.0f || r[1] <= r[0] ||
+			    r[1] > 150.0f || r[2] < 20.0f || r[3] < 20.0f || r[2] > 150.0f || r[3] > 150.0f)
+				return false;
+			memcpy(c.ramp, r, sizeof(r));
+			return true;
 		}
 		if (strncmp(line, "vmfov_depth=", 12) == 0)
 			return sscanf_s(line + 12, "%f", &f) == 1 && f > 0.5f && f < 200.0f && ((c.depth = f), true);
@@ -146,7 +163,7 @@ namespace
 			lines += known;
 		}
 		if (c.mode == g_vm.mode && c.fov == g_vm.fov && c.hold == g_vm.hold && c.depth == g_vm.depth &&
-		    c.maxShift == g_vm.maxShift && c.debug == g_vm.debug)
+		    c.maxShift == g_vm.maxShift && c.debug == g_vm.debug && !memcmp(c.ramp, g_vm.ramp, sizeof(c.ramp)))
 			return;
 		char buf[96];
 		if (!g_vmHooked)
@@ -174,10 +191,27 @@ namespace
 			want = -6.0f * VmClamp((hipFov - 70.0f) / 15.0f, 0.0f, 1.0f);
 		else
 		{
-			const float tw = tanf(hipFov * 0.00872664626f), tv = tanf(c.fov * 0.00872664626f);
-			want = tw > 1e-4f ? (tv / tw - 1.0f) * c.depth : 0.0f;
+			float gunFov = c.fov;
+			float worldFov = hipFov;
+			if (c.mode == kVmRamp)
+			{
+				// The ramp is in the FOV menu's numbers: horizontal degrees at 16:9. The refdef FOV is 4:3-horizontal
+				// (menu 105 reads as 87.6 here), so convert it for the ramp. The tangent ratio below is the same in
+				// either convention, so the gun FOV just has to be in the same one as the world FOV.
+				const float k = 4.0f / 3.0f;
+				worldFov = 2.0f * atanf(tanf(hipFov * 0.00872664626f) * k) * 57.2957795f;
+				// gun FOV follows the world FOV linearly between the ramp's ends, flat outside them
+				const float t = VmClamp((worldFov - c.ramp[0]) / (c.ramp[1] - c.ramp[0]), 0.0f, 1.0f);
+				gunFov = c.ramp[2] + (c.ramp[3] - c.ramp[2]) * t;
+				if (worldFov < c.ramp[2])  // below the floor the gun is the world's own (no shift)
+					gunFov = worldFov;
+			}
+			const float depth = c.depth > 0.0f ? c.depth : (c.mode == kVmRamp ? 10.0f : 20.0f);
+			const float tw = tanf(worldFov * 0.00872664626f), tv = tanf(gunFov * 0.00872664626f);
+			want = tw > 1e-4f ? (tv / tw - 1.0f) * depth : 0.0f;
 		}
-		want = VmClamp(want, -c.maxShift, c.maxShift);
+		const float lim = c.maxShift >= 0.0f ? c.maxShift : (c.mode == kVmMw ? 3.0f : 6.0f);
+		want = VmClamp(want, -lim, lim);
 		if (!c.hold)
 			want *= 1.0f - ads;
 		return want - bo3;

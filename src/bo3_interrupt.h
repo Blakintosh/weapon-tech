@@ -152,7 +152,7 @@ namespace
 	{
 		char weapon[64], source[64];
 	};
-	constexpr int kIntMaxEntries = 128, kIntMaxAliases = 128;
+	constexpr int kIntMaxEntries = 256, kIntMaxAliases = 256;  // every gun and PaP of a whole mod (zm_worldatwar: 152)
 	IntEntry g_intEntries[kIntMaxEntries];
 	int g_intCount;
 	IntAlias g_intAliases[kIntMaxAliases];

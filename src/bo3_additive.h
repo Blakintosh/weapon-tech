@@ -11,7 +11,7 @@
 // Config (weapon_tech.cfg, read by weapon_tech.dll: weapon_tech.h; stub_boot.dll no longer includes this file):
 //   additive=<weapon>,<empty|recoil|bullet>,<root node 193|195>,<xanim>[,<weight>[,<mag size, bullet only>]]
 //   additive=<weapon>,<kind>,slot:<purpose>,<xanim>[,<weight>[,<mag|rate>]][,side:right]   a purpose slot (bo3_slots.h:
-//       bullets / empty / recoil_ads on extra additive roots; slot:idle / slot:recoil = the old 193 / 195)
+//       bullets / empty / recoil_ads / ads on extra additive roots; slot:idle / slot:recoil = the old 193 / 195)
 //   empty_melee_fix=1   gun keeps its own melee and normal/quick raise+drop when empty
 //   locomotion=, locomotion_jog=, locomotion_alias=, idle_active=, idle_active_fade=, locomotion_debug=
 //       MW19 walk / jog / idle active (bo3_locomotion.h, included at the end of this file)
@@ -87,7 +87,7 @@ namespace
 	                                 uint32_t notifyName, uint32_t notifyType, int restart);
 	using WeaponFn = uint64_t (*)(uint64_t weapon);
 
-	enum class AdditiveKind { Empty, Recoil, Bullet };
+	enum class AdditiveKind { Empty, Recoil, Bullet, Ads };
 	struct AdditiveConfig
 	{
 		char weapon[64];
@@ -117,24 +117,46 @@ namespace
 
 	// ammohide=<weapon>,<joint 1>,<joint 2>,... : joint k is hidden while the clip holds fewer than k rounds
 	// (a belt's spent links, a magazine's follower rounds).
+	constexpr int kAmmoHideJoints = 48;
 	struct AmmoHideConfig
 	{
 		char weapon[64];
-		char joints[24][32];
+		char joints[kAmmoHideJoints][32];
 		int count;
 		int variant = -1;
-		uint32_t names[24];  // script strings, made on first use
-		int16_t bones[24];   // DObjGetBoneIndex cache: -2 = look up, -1 = not in this DObj
+		uint32_t names[kAmmoHideJoints];  // script strings, made on first use
+		int16_t bones[kAmmoHideJoints];   // DObjGetBoneIndex cache: -2 = look up, -1 = not in this DObj
 		void *dobj;          // the DObj (and its first model) the cache is for
 		uint64_t models;
 		int lastHidden = -1;
 	};
-	constexpr int kMaxAmmoHides = 16;
+	constexpr int kMaxAmmoHides = 512;  // raised from 16 (2026-10-06): one line per magazine family per gun and PaP
 	AmmoHideConfig g_ammoHides[kMaxAmmoHides];
 	int g_ammoHideCount;
 
 	bool ParseAmmoHide(const char *value)
 	{
+		// ammohide=<weapon>,+,<joint>,...: continues the weapon's latest ammohide= line (a cfg line is 255 characters at most)
+		{
+			const char *c2 = strchr(value, ',');
+			if (c2 && c2[1] == '+' && (c2[2] == ',' || c2[2] == 0) && g_ammoHideCount > 0)
+			{
+				AmmoHideConfig &prev = g_ammoHides[g_ammoHideCount - 1];
+				if (static_cast<size_t>(c2 - value) != strlen(prev.weapon) || _strnicmp(value, prev.weapon, c2 - value) != 0)
+					return false;
+				for (const char *p = c2[2] ? c2 + 3 : c2 + 2; *p && prev.count < kAmmoHideJoints;)
+				{
+					size_t n = strcspn(p, ",");
+					if (n && n < sizeof(prev.joints[0]))
+					{
+						memcpy(prev.joints[prev.count], p, n);
+						prev.joints[prev.count++][n] = 0;
+					}
+					p += n + (p[n] == ',');
+				}
+				return true;
+			}
+		}
 		if (g_ammoHideCount >= kMaxAmmoHides)
 			return false;
 		AmmoHideConfig &h = g_ammoHides[g_ammoHideCount];
@@ -144,7 +166,7 @@ namespace
 		memcpy(h.weapon, value, comma - value);
 		h.weapon[comma - value] = 0;
 		h.count = 0;
-		for (const char *p = comma + 1; *p && h.count < 24;)
+		for (const char *p = comma + 1; *p && h.count < kAmmoHideJoints;)
 		{
 			size_t n = strcspn(p, ",");
 			if (n && n < sizeof(h.joints[0]))
@@ -833,9 +855,11 @@ namespace
 	}
 
 	bool g_beltDump;
+	char g_beltBones[32][48];  // belt_dump_bones=: replaces the default bone list when non-empty
+	int g_beltBoneCount;
 	void LogNode(void *dobj, uint32_t node);
 	// belt_dump=1: once a bullet layer's clip has been steady for 0.4 s, log the model-space skeleton mats (DObj +0x58:
-	// quat xyzw, trans xyz) of j_mag1 and j_bullet* on the viewmodel DObj, plus the layer's root/leaf state.
+	// quat xyzw, trans xyz) of j_mag1 and j_bullet* / j_ammo_* on the viewmodel DObj, plus the layer's root/leaf state.
 	void BeltDump(void *dobj, const AdditiveConfig &c, int clip)
 	{
 		uint8_t *o = static_cast<uint8_t *>(dobj);
@@ -846,12 +870,16 @@ namespace
 		auto getBone = reinterpret_cast<int (*)(void *, uint32_t, int16_t *, uint32_t)>(g_base + kDObjGetBoneIndex);
 		auto slStr = &SlString;
 		static const char *const kNames[] = {"tag_mag_attach", "j_mag1", "j_bullet011", "j_bullet010", "j_bullet09", "j_bullet08", "j_bullet07",
-		                                     "j_bullet06", "j_bullet05", "j_bullet04", "j_bullet03", "j_bullet02", "j_bullet01"};
+		                                     "j_bullet06", "j_bullet05", "j_bullet04", "j_bullet03", "j_bullet02", "j_bullet01",
+		                                     "j_ammo_011", "j_ammo_010", "j_ammo_09", "j_ammo_08", "j_ammo_07", "j_ammo_06",
+		                                     "j_ammo_05", "j_ammo_04", "j_ammo_03", "j_ammo_02", "j_ammo_01"};
 		Log("beltdump: clip %d bones %d", clip, numBones);
 		LogNode(dobj, c.root);
 		LogNode(dobj, c.root + 1);
-		for (const char *n : kNames)
+		const int count = g_beltBoneCount ? g_beltBoneCount : static_cast<int>(sizeof(kNames) / sizeof(kNames[0]));
+		for (int ni = 0; ni < count; ni++)
 		{
+			const char *n = g_beltBoneCount ? g_beltBones[ni] : kNames[ni];
 			int16_t b = -2;
 			if (!getBone(dobj, slStr(n, 0), &b, 0xFFFF) || b < 0 || b >= numBones)
 			{
@@ -892,6 +920,25 @@ namespace
 				RecordLocoAlias(weapon, source);
 				RecordSwayAlias(weapon, source);
 			}
+		}
+		if (strncmp(line, "belt_dump_bones=", 16) == 0)  // debug: comma-separated bone names for belt_dump (empty = the default list)
+		{
+			g_beltBoneCount = 0;
+			const char *p = line + 16;
+			while (*p && g_beltBoneCount < 32)
+			{
+				while (*p == ' ' || *p == '\t' || *p == ',')
+					p++;
+				int n = 0;
+				while (*p && *p != ',' && *p != ' ' && *p != '\t' && *p != '#' && *p != '\r' && *p != '\n' && n < 47)
+					g_beltBones[g_beltBoneCount][n++] = *p++;
+				if (*p == '#')
+					break;
+				g_beltBones[g_beltBoneCount][n] = 0;
+				if (n)
+					g_beltBoneCount++;
+			}
+			return true;
 		}
 		if (strncmp(line, "belt_dump=", 10) == 0)  // debug: log the bullet bones' model-space mats per clip (bullet layers)
 		{
@@ -1752,9 +1799,9 @@ namespace
 	}
 
 	// ---- RELOADVIEW (2026-10-02): the round count the mag shows through a reload --------------------------------------
-	// Gramien's notetracks on the reload anims (gramien.csc watch_weapon_notetracks): gramien_hide_full_magazine = keep
-	// showing the clip the old mag came out with, gramien_show_full_magazine = the new mag is full, gramien_watch_ammo =
-	// the live clip again. Read from the playing right-hand anim's XAnimParts notify list (+0xC0 16-byte entries: +0 scr
+	// Notetracks on the reload anims: hide_full_magazine = keep showing the clip the old mag came out with,
+	// show_full_magazine = the new mag is full, watch_ammo = the live clip again. The legacy gramien_-prefixed names
+	// (gramien.csc watch_weapon_notetracks) are still accepted, to be dropped in a future update. Read from the playing right-hand anim's XAnimParts notify list (+0xC0 16-byte entries: +0 scr
 	// name, +4 normalised time; +0xC8 count) against the leaf's time (info +0x10). A reload anim without those notes
 	// keeps the old count until the engine adds the ammo (the clip goes up: reloadAddTime, the mag-in point), then live.
 	// Never full at the start of a reload. Bullet layers and both hide paths use it.
@@ -1789,13 +1836,17 @@ namespace
 			r.mode = 1;
 		}
 		// the notes of the playing reload anim that its time has passed; the latest wins
-		static uint32_t s_hide, s_show, s_watch;
+		// the plain names are preferred; the gramien_ ones are legacy and slated for removal
+		static uint32_t s_hide, s_show, s_watch, s_hideLegacy, s_showLegacy, s_watchLegacy;
 		if (!s_hide)
 		{
 			auto slStr = &SlString;
-			s_hide = slStr("gramien_hide_full_magazine", 0);
-			s_show = slStr("gramien_show_full_magazine", 0);
-			s_watch = slStr("gramien_watch_ammo", 0);
+			s_hide = slStr("hide_full_magazine", 0);
+			s_show = slStr("show_full_magazine", 0);
+			s_watch = slStr("watch_ammo", 0);
+			s_hideLegacy = slStr("gramien_hide_full_magazine", 0);
+			s_showLegacy = slStr("gramien_show_full_magazine", 0);
+			s_watchLegacy = slStr("gramien_watch_ammo", 0);
 		}
 		bool noted = false, lifts = false;
 		int notedMode = 1;
@@ -1850,7 +1901,7 @@ namespace
 						const uint32_t action = *reinterpret_cast<const uint32_t *>(notes + 16 * i);
 						const uint32_t param = *reinterpret_cast<const uint32_t *>(notes + 16 * i + 8);
 						const float at = *reinterpret_cast<const float *>(notes + 16 * i + 4);
-						auto kind = [&](uint32_t n) { return n == s_hide ? 1 : n == s_show ? 2 : n == s_watch ? 0 : -1; };
+						auto kind = [&](uint32_t n) { return n == s_hide || n == s_hideLegacy ? 1 : n == s_show || n == s_showLegacy ? 2 : n == s_watch || n == s_watchLegacy ? 0 : -1; };
 						const int m = kind(param) >= 0 ? kind(param) : kind(action);
 						if (m < 0)
 							continue;
@@ -2446,7 +2497,7 @@ namespace
 	int kCallViewAxisCount = 2;                // retail: 1 (both view paths reach one call there)
 	uintptr_t kCallFireRecoil = 0x12AB480;     // CG_FireWeapon: call BG_WeaponFireRecoil
 	uintptr_t kFireRecoil = 0x27C4AF0;
-	constexpr size_t kCgRefdefViewAngles = 0x2D88E0, kCgViewOrg = 0x131D78, kCgPredictedPs = 0x11A8B0;
+	constexpr size_t kCgRefdefViewAngles = 0x2D88E0, kCgViewOrg = 0x131D78, kCgViewAxis = 0x131D94, kCgGunBasis = 0x2E7514, kCgPredictedPs = 0x11A8B0;
 
 	bool WopLive() { return g_wopHeld && GameNow() - g_wopHeldTime < 0.25; }
 
@@ -2521,10 +2572,10 @@ namespace
 	// IW8-style camera animation (camera_free). BO3's 0x140599B00, right after the refdef axis is built, copies the
 	// refdef into the gun basis (position) and then, when the viewmodel has tag_camera, overwrites the refdef and
 	// refdefViewAngles with the tag. The gun's ORIENTATION is read from refdefViewAngles later (CG_AddViewWeapon ->
-	// 0x14126D330), so it turns with the camera animation while its position doesn't. IW8 instead keeps the
-	// viewmodel on the pre-animation view and moves only the camera. So: remember refdefViewAngles as ViewAxisHook
-	// builds the axis (before the tag), and while the gun is placed hand it the pre-animation angles, then put the
-	// camera's back. 0x140599B00 itself must NOT be wrapped: it is control-flow obfuscated and spins forever when
+	// 0x14126D330), so it turns with the camera animation while its position (offset rotated by the pre-animation
+	// basis) doesn't, and the gun swings against the camera. IW8 keeps the viewmodel fixed on screen and moves only the
+	// world. So: remember refdefViewAngles as ViewAxisHook builds the axis (before the tag), and when the gun is
+	// placed move the gun's saved basis (axis + origin) onto the animated view. 0x140599B00 itself must NOT be wrapped: it is control-flow obfuscated and spins forever when
 	// its caller isn't CG_CalcViewValues (froze the game on the intro, 2026-10-01).
 	float *g_camAngles;              // cg+0x2D88E0, seen by ViewAxisHook this frame
 	float g_camPre[3], g_camPost[3];  // refdefViewAngles before the tag_camera override / when the gun is placed
@@ -2551,26 +2602,21 @@ namespace
 			g_calcWeaponPos(cg, placement, ang);
 			return;
 		}
-		// Axes are rows (fwd, left, up) in world space, so post = L * pre with L the tag's rotation in view space,
-		// and the gun gets pre * post^T * cur: the pre-animation view, keeping whatever changed refdefViewAngles
-		// after the tag (nothing, normally). A fraction blends the resulting angles back toward the camera's.
-		float cam[3], pre[9], post[9], cur[9], m[9], gun[9], target[3];
-		memcpy(cam, view, sizeof(cam));
-		auto anglesToAxis = reinterpret_cast<void (*)(const float *, float *)>(g_base + kAnglesToAxis);
-		anglesToAxis(g_camPre, pre);
-		anglesToAxis(g_camPost, post);
-		anglesToAxis(cam, cur);
-		for (int r = 0; r < 3; r++)  // m = pre * post^T
-			for (int c = 0; c < 3; c++)
-				m[r * 3 + c] = pre[r * 3] * post[c * 3] + pre[r * 3 + 1] * post[c * 3 + 1] + pre[r * 3 + 2] * post[c * 3 + 2];
-		for (int r = 0; r < 3; r++)  // gun = m * cur
-			for (int c = 0; c < 3; c++)
-				gun[r * 3 + c] = m[r * 3] * cur[c] + m[r * 3 + 1] * cur[3 + c] + m[r * 3 + 2] * cur[6 + c];
-		reinterpret_cast<void (*)(const float *, float *)>(g_base + kAxisToAngles)(gun, target);
+		// The gun stays put on screen, so it must ride the animated camera. CG_CalculateWeaponPosition places it as
+		// offset * basis + origin from a basis the tag_camera block saved BEFORE it overrode the refdef: axis cg+0x2E7514
+		// (9 floats), origin cg+0x2E7538. Its orientation already follows the tag (refdefViewAngles), so only the position
+		// swings against the camera. Blend the saved basis toward the live refdef axis (cg+0x131D94) / origin (cg+0x131D78).
+		float *basis = reinterpret_cast<float *>(static_cast<uint8_t *>(cg) + kCgGunBasis);
+		const float *axis = reinterpret_cast<const float *>(static_cast<uint8_t *>(cg) + kCgViewAxis);
+		const float *org = reinterpret_cast<const float *>(static_cast<uint8_t *>(cg) + kCgViewOrg);
+		float saved[12];
+		memcpy(saved, basis, sizeof(saved));
+		for (int i = 0; i < 9; i++)
+			basis[i] += f * (axis[i] - basis[i]);
 		for (int i = 0; i < 3; i++)
-			view[i] = cam[i] + f * Iw8AngleNormalize180(target[i] - cam[i]);
+			basis[9 + i] += f * (org[i] - basis[9 + i]);
 		g_calcWeaponPos(cg, placement, ang);
-		memcpy(view, cam, sizeof(cam));
+		memcpy(basis, saved, sizeof(saved));
 	}
 	void GunHookWork(void *cg, float *placement, float *ang)
 	{

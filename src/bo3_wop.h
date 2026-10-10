@@ -97,7 +97,7 @@ namespace
 		// outputs
 		float viewOrigin[3], viewAngles[3], weaponOrigin[3], weaponAngles[3];
 	};
-	constexpr int kMaxWops = 128;  // every MW19 gun in Karelia plus its PaP and variants (~60) with headroom
+	constexpr int kMaxWops = 256;  // a mod's whole arsenal plus every PaP (zm_worldatwar: 143) with headroom
 	WopWeapon g_wops[kMaxWops];
 	int g_wopCount;
 
