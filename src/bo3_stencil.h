@@ -11,7 +11,7 @@
 //
 // Camos (stencil_camo, on with stencil): a camo is drawn as its own decal pass over the gun and doesn't test the stencil,
 // so it paints the gun body the lens hides into the scope view. Camo materials over stencil-tested gun materials get the
-// gun's test (see "camos" below).
+// gun's test, and depth Equal so a dynamic entity behind the lens can't let them through (see "camos" below).
 //
 // When: technique sets are in memory once their zone has loaded. init() patches what is loaded (a map's Lua runs it after
 // the level zone is in), and a watcher thread patches again after every later zone load (a mod's init runs at launch,
@@ -44,10 +44,12 @@ namespace
 
 	using GetDepthStencilState = uintptr_t (*)(const void *desc, uint8_t mask);
 
-	bool g_stencilDebug;        // stencil_debug=1: a log line per camo material given the stencil test
-	bool g_stencilCamo = true;  // stencil_camo=0: leave the camos alone (only the forced-stencil patch)
+	bool g_stencilDebug;             // stencil_debug=1: a log line per camo material given the stencil test
+	bool g_stencilCamo = true;       // stencil_camo=0: leave the camos alone (only the forced-stencil patch)
+	bool g_stencilCamoDepth = true;  // stencil_camo_depth=0: camos keep their lessEqual depth test (see "camos" below)
 
-	// stencil=<0|1> (also [features] stencil = on|off, applied by ApplyFeatureGates), stencil_camo=<0|1>, stencil_debug=<0|1>.
+	// stencil=<0|1> (also [features] stencil = on|off, applied by ApplyFeatureGates), stencil_camo=<0|1>,
+	// stencil_camo_depth=<0|1>, stencil_debug=<0|1>.
 	bool ParseStencilLine(const char *line, bool &known)
 	{
 		bool *target = nullptr;
@@ -58,6 +60,8 @@ namespace
 			target = &g_stencilDebug, n = 14;
 		else if (strncmp(line, "stencil_camo=", 13) == 0)
 			target = &g_stencilCamo, n = 13;
+		else if (strncmp(line, "stencil_camo_depth=", 19) == 0)
+			target = &g_stencilCamoDepth, n = 19;
 		known = target != nullptr;
 		if (!known)
 			return true;
@@ -147,6 +151,24 @@ namespace
 	// gun's ref (128 in Karelia's and the stock lens materials): lens pixels. A non-stencil gun keeps its camo (checked with
 	// the ar_malima in zm_repl).
 	//
+	// The stencil alone isn't enough, because the 128 the lens wrote doesn't survive until the camo pass. The frame
+	// (Enhanced sub_141D4E220, gbuffer part sub_141D5CA10) draws the lists in this order: VIEWMODEL PREPASS (the lens mask
+	// writes 128), PREPASS, GBUFFER_DEPTH_HACK (list 0, the gun: its masked parts test 128 here), GBUFFER,
+	// PREPASS_ENT (lists LIT_ENT / FWD_SSS_ENT), GBUFFER ENT (list 3), then GBUFFER_DEPTH_HACK_DECAL (list 1: the camos).
+	// PREPASS_ENT and GBUFFER ENT draw with the forced state (list table dword_142ED1220, prepass table off_143141130),
+	// so every dynamic entity, FX model, zombie or script model behind the lens replaces the 128 with its own ref: nothing
+	// in front of it wrote depth there (the mask writes none, and the masked parts were stencil-culled). The gun was
+	// already drawn and stays cut, but the camo then passes NotEqual 128 and paints the hidden parts over the entity.
+	// No stencil test can tell those pixels apart from the gun's own unmasked parts (both hold the forced ref), so the
+	// camo copies also get depth Equal instead of lessEqual (stencil_camo_depth, on by default): a camo is drawn on its
+	// own gun surface with no polygon offset, so it only passes where that surface is the depth on screen, and where the
+	// lens cut the surface the depth is whatever is behind. Techniques that write depth or have a polygon offset keep
+	// their depth test.
+	//
+	// The state map holds three depth-stencil states (Load_CreateStateMap, Enhanced sub_141DC4F40): +0x40 the
+	// material's own, +0x48 the same with less / lessEqual turned into greater (drawn for surfaces flagged so in their
+	// drawsurf, sub_141D45D40 -> sub_141DE9BE0), +0x50 the forced one. The copy gets all three with the test in.
+	//
 	// In memory (bb-linker re/notes): weaponcamo (asset 33) = {name, sets*, u32 count}; a set = {u32 count, pad,
 	// CamoMaterial*} (-1 = allocated but empty); CamoMaterial (312 bytes) = u16 numBaseMaterials, {material*, image*}* +8,
 	// camo material* +32. Material 672 bytes, techset* +0x278. Technique 0x2D0 bytes, state map* +0x2C8.
@@ -156,6 +178,12 @@ namespace
 	constexpr size_t kStateStencilBack = 0x28, kStateStencilRef = 0x30;
 	constexpr uint32_t kStencilOps = 0x1FFu << 1;  // pass, fail, zfail
 	constexpr int kSlotPrepass = 0, kSlotGbuffer = 3, kSlotLit = 6;
+	// u8 +0x20: bit 0 depth write, bits 1-3 depth func (0 no test, 1 always, 2 less, 3 equal, 4 lessEqual, 5 greater;
+	// reverse-Z, so R_GetDepthStencilState maps them through {8, 8, 5, 3, 7, 2, 0, 0}). u8 +0x2C: bits 3-4 polygon offset.
+	constexpr size_t kStateDepth = 0x20, kStateRaster = 0x2C;
+	constexpr size_t kStateDssInverted = 0x48;
+	constexpr uint8_t kDepthFuncBits = 7u << 1, kDepthLess = 2u << 1, kDepthEqual = 3u << 1, kDepthLessEqual = 4u << 1,
+	                  kDepthGreater = 5u << 1;
 
 	std::unordered_set<const uint8_t *> *g_camoStateMaps;  // every state map copy handed out (never freed)
 
@@ -218,15 +246,16 @@ namespace
 	}
 
 	// Gives every technique of the camo material that has no stencil of its own a copy of its state map with the gun's
-	// test (ops Keep). Returns the techniques changed now; techniques already pointing at a copy are left as they are.
+	// test (ops Keep), and depth Equal where that is safe (stencil_camo_depth). Returns the techniques changed now
+	// (*depthEqual of them with depth Equal); techniques already pointing at a copy are left as they are.
 	int PatchCamoMaterial(const uint8_t *camo, uint32_t front, uint32_t back, uint8_t ref, GetDepthStencilState getState,
-	                      ReadCache &rc)
+	                      ReadCache &rc, int *depthEqual)
 	{
 		const uint8_t *techset = *reinterpret_cast<const uint8_t *const *>(camo + kMaterialTechset);
 		if (!techset || !rc.Readable(techset, kTechsetSize))
 			return 0;
 		const uint32_t testFront = front & ~kStencilOps, testBack = (back & 1) ? back & ~kStencilOps : testFront;
-		int changed = 0;
+		int changed = 0, equal = 0;
 		for (size_t i = 0; i < kTechniques; i++)
 		{
 			uint8_t *t = *reinterpret_cast<uint8_t *const *>(techset + kTechsetTechniques + 8 * i);
@@ -242,12 +271,25 @@ namespace
 			memcpy(desc + kStateStencilFront, &testFront, 4);
 			memcpy(desc + kStateStencilBack, &testBack, 4);
 			desc[kStateStencilRef] = ref;
+			// +0x48 as the engine derives it from the material's own depth test, now with the stencil test in.
+			const uint8_t depth = desc[kStateDepth];
+			alignas(16) uint8_t inverted[kStateDescSize];
+			memcpy(inverted, desc, sizeof(inverted));
+			if ((depth & kDepthFuncBits) == kDepthLess || (depth & kDepthFuncBits) == kDepthLessEqual)
+				inverted[kStateDepth] = static_cast<uint8_t>((depth & ~kDepthFuncBits) | kDepthGreater);
+			// Depth Equal: a decal pass over its own surface (no depth write, lessEqual, no polygon offset).
+			const bool toEqual = g_stencilCamoDepth && !(depth & 1) && (depth & kDepthFuncBits) == kDepthLessEqual &&
+			                     ((desc[kStateRaster] >> 3) & 3) == 0;
+			if (toEqual)
+				desc[kStateDepth] = static_cast<uint8_t>((depth & ~kDepthFuncBits) | kDepthEqual);
 			const uintptr_t state = getState(desc, 0xFF);
-			auto *sm = state ? static_cast<uint8_t *>(StencilAlloc(kStateDescSize)) : nullptr;
+			const uintptr_t invertedState = state ? getState(inverted, 0xFF) : 0;
+			auto *sm = invertedState ? static_cast<uint8_t *>(StencilAlloc(kStateDescSize)) : nullptr;
 			if (!sm)
 				continue;
 			memcpy(sm, desc, kStateDescSize);
 			memcpy(sm + kStateDss, &state, 8);
+			memcpy(sm + kStateDssInverted, &invertedState, 8);
 			memcpy(sm + kStateDssForced, &state, 8);  // test only: the forced lists get the same (it writes nothing)
 			if (!g_camoStateMaps)
 				g_camoStateMaps = new std::unordered_set<const uint8_t *>;
@@ -255,18 +297,26 @@ namespace
 			// One aligned 8-byte store: the render thread reads either the old state map or the new one.
 			*reinterpret_cast<uint8_t *volatile *>(t + kTechniqueStateMap) = sm;
 			changed++;
+			equal += toEqual;
+			if (g_stencilDebug)
+				Log("stencil:   technique %zu '%s': depth %02x -> %02x, raster %02x", i, AssetName(t, rc), depth,
+				    desc[kStateDepth], desc[kStateRaster]);
 		}
 		if (changed && g_stencilDebug)
-			Log("stencil: camo material '%s' (techset '%s'): %d technique(s) now test stencil func %u ref %u",
-			    AssetName(camo, rc), AssetName(techset, rc), changed, (front >> 10) & 7, ref);
+			Log("stencil: camo material '%s' (techset '%s'): %d technique(s) now test stencil func %u ref %u, %d with depth "
+			    "Equal",
+			    AssetName(camo, rc), AssetName(techset, rc), changed, (front >> 10) & 7, ref, equal);
+		*depthEqual += equal;
 		return changed;
 	}
 
 	// Gives the gun's stencil test to every camo material drawn over a stencil-tested gun material. Returns the
-	// techniques changed; *camoCount = the camo assets loaded, *materials = the camo materials changed now.
-	int PatchCamos(GetDepthStencilState getState, XAssetPool *pools, ReadCache &rc, int *camoCount, int *materials)
+	// techniques changed; *camoCount = the camo assets loaded, *materials = the camo materials changed now,
+	// *depthEqual = the techniques changed now that also got depth Equal.
+	int PatchCamos(GetDepthStencilState getState, XAssetPool *pools, ReadCache &rc, int *camoCount, int *materials,
+	               int *depthEqual)
 	{
-		*camoCount = *materials = 0;
+		*camoCount = *materials = *depthEqual = 0;
 		// ~40k camo entries point into a few zone blocks: the cached VirtualQuery regions answer them (rc.Readable asks the
 		// working set first, a syscall each, and the pass took 50+ ms).
 		// More regions than ReadCache's 16 (every zone's blocks), so one VirtualQuery per region for the whole pass.
@@ -361,7 +411,7 @@ namespace
 					if (!tested)
 						continue;
 					done.insert(material);
-					if (const int c = PatchCamoMaterial(material, front, back, ref, getState, rc))
+					if (const int c = PatchCamoMaterial(material, front, back, ref, getState, rc, depthEqual))
 					{
 						techniques += c;
 						(*materials)++;
@@ -432,14 +482,16 @@ namespace
 					patched++;
 			}
 		}
-		int camos = 0, camoMaterials = 0;
+		int camos = 0, camoMaterials = 0, camoDepthEqual = 0;
 		LARGE_INTEGER tc;
 		QueryPerformanceCounter(&tc);
-		const int camoTechniques = g_stencilCamo ? PatchCamos(getState, s_pools, rc, &camos, &camoMaterials) : 0;
+		const int camoTechniques =
+		    g_stencilCamo ? PatchCamos(getState, s_pools, rc, &camos, &camoMaterials, &camoDepthEqual) : 0;
 		QueryPerformanceCounter(&t1);
 		QueryPerformanceFrequency(&freq);
 		Log("stencil (%s): %d techsets, %zu state maps, %d patched; %d camos, %d camo material(s) now stencil-tested (%d "
-		    "technique(s)); %.1f ms, camos %.1f ms (getter +%zx, pools +%zx)", why, techsets, seen.size(), patched, camos, camoMaterials, camoTechniques,
+		    "technique(s), %d with depth Equal); %.1f ms, camos %.1f ms (getter +%zx, pools +%zx)",
+		    why, techsets, seen.size(), patched, camos, camoMaterials, camoTechniques, camoDepthEqual,
 		    1000.0 * static_cast<double>(t1.QuadPart - t0.QuadPart) / static_cast<double>(freq.QuadPart),
 		    1000.0 * static_cast<double>(t1.QuadPart - tc.QuadPart) / static_cast<double>(freq.QuadPart), s_getter,
 		    reinterpret_cast<uint8_t *>(s_pools) - g_base);

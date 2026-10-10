@@ -460,7 +460,7 @@ namespace
 			fprintf(f, "slide hash=%016llx\n", static_cast<unsigned long long>(h));
 		}
 		scalars("vmfov", &g_vm, sizeof(g_vm));
-		const bool stencilSw[2] = {g_stencilEnable, g_stencilCamo};
+		const bool stencilSw[3] = {g_stencilEnable, g_stencilCamo, g_stencilCamoDepth};
 		scalars("stencil", stencilSw, sizeof(stencilSw));
 		fprintf(f, "state hash=%016llx\n", static_cast<unsigned long long>(all));
 		if (total)

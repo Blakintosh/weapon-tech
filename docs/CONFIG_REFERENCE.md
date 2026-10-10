@@ -516,11 +516,18 @@ writes). Only the techniques' state maps change: no new materials or camo assets
 techsets are shared, so the test applies to those camos on every gun; that only hides camo where the stencil holds the
 ref (128 for Karelia's and the stock lenses), so guns without a stencil lens keep their camo.
 
+The stencil test alone isn't enough: the camos are drawn after the dynamic entities (zombies, script models, FX
+models, doors), and those draw with the forced stencil too, so one behind the lens overwrites the 128 there and the
+camo paints the hidden gun parts over it. So the camo techniques also get depth Equal instead of lessEqual: a camo is
+drawn on its own gun surface, so it only passes where that surface is what's on screen, and where the lens cut the
+surface away the depth is whatever is behind it. Techniques that write depth or use a polygon offset keep their test.
+
 | Key | Values | Default | Meaning |
 |---|---|---|---|
 | `stencil=` | `0\|1` | 0 | Same as `[features] stencil = on\|off`, and the same line stub_boot.cfg took. |
 | `stencil_camo=` | `0\|1` | 1 | 0 leaves camos alone (they show through stencil scopes again). |
-| `stencil_debug=` | `0\|1` | 0 | A log line per camo material given the stencil test. |
+| `stencil_camo_depth=` | `0\|1` | 1 | 0 leaves the camos' depth test alone (stencil only: camo shows through the lens where an entity is behind it). Turn it off if camos flicker or break up on guns. |
+| `stencil_debug=` | `0\|1` | 0 | A log line per camo material given the stencil test, and one per technique (depth byte before -> after). |
 
 It changes zone data only, never the exe's code, so it runs on Enhanced and retail alike, and on an exe the weapon hooks
 don't support (as long as R_GetDepthStencilState is found). `init()` patches the loaded technique sets on every call;
@@ -528,7 +535,7 @@ after the first call, a thread patches again after each zone load, once no zone 
 `init()` runs at launch, before any level). The log has one line per pass:
 
     stencil (init): 571 techsets, 231 state maps, 3 patched; 151 camos, 12 camo material(s) now stencil-tested
-    (94 technique(s)); 25.4 ms, camos 22.7 ms (getter +1dedb30, pools +f3b0c70)
+    (94 technique(s), <n> with depth Equal); 25.4 ms, camos 22.7 ms (getter +1dedb30, pools +f3b0c70)
 
 ### The scope shaders (`kit/share/raw`)
 
