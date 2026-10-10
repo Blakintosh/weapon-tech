@@ -33,6 +33,7 @@ segreload   = on
 slide       = off     # map-wide
 vmfov       = off     # off | mw | <deg>
 ik          = off     # experimental
+stencil     = off     # scope lenses can stencil-cut the gun (section 11)
 
 [inspect]
 key  = I              # short for inspect_key
@@ -97,6 +98,7 @@ wtFireTimeMs = 80
 | `slide` | on / off | `slide_enable=1` | `slide_enable=0` |
 | `vmfov` | off / mw / <deg> | the mode, as `vmfov=` | `vmfov=off` |
 | `ik` | on / off | `ik_enable=1` | no IK lines at all (no hooks) |
+| `stencil` | on / off | `stencil=1` | `stencil=0` |
 
 A feature `[features]` doesn't name keeps the old keys' behaviour, so a file without `[features]` works as it always
 did. Each `*_enable` key maps onto its feature: `cfg_migrate.py` folds them into `[features]`. The A/B switches that fade
@@ -252,8 +254,8 @@ writes them every 100 ms.
 
 ## Routing lines (ignored here)
 
-`route=`, `folder=`, `alias=`, `extend=`, `preload=`, `persist=` and `stencil=` belong to a different config. weapon_tech
-logs the first one it sees and ignores them all.
+`route=`, `folder=`, `alias=`, `extend=`, `preload=` and `persist=` belong to stub_boot.cfg. weapon_tech logs the first one it
+sees and ignores them all. stub_boot's `stencil=1` is read here (section 11), so that line can move over as it is.
 
 ## Legend
 
@@ -285,9 +287,9 @@ logs the first one it sees and ignores them all.
 | `ammohide_park=` | float > 0, units | 12 | no | Distance from the base pose beyond which a round counts as parked. |
 | `ammohide_debug=` | `0\|1` | 0 | no | Logs the parked set when it changes (`floatround:` lines). Also installs the skeleton hook even with `ammohide_guard=0`. |
 | `belt_dump=` | `0\|1` | 0 | no | Debug: logs the bullet bones' model-space matrices per clip count for bullet layers (to design `ammohide_spend=`). |
+| `belt_dump_bones=` | comma-separated bone names (up to 32) | default list | no | Debug: the bones `belt_dump=1` logs, replacing the default list (`tag_mag_attach`, `j_mag1`, `j_bullet*`, `j_ammo_*`). Empty restores the default. |
 | `empty_melee_fix=1` | exact text `=1` | off | no | Three code patches: melee `jz` to `jmp`, and the `BG_ClipEmpty` calls in the empty raise and empty drop replaced by `xor eax,eax`. `empty_melee_fix=0` is accepted (it is the default spelled out). |
 | `additive_melee_fade=` | `0\|1` | 0 | no | Fades the held gun's own empty / bullet / recoil layers (`additive=` and slot lines) to 0 during its melee states, back in after. Only matters for a gun with its own melee; IW8 keeps them on. Always on, with no key: while the viewmodel shows another weapon (a knife melee, an offhand), the held gun's additive / slot / ammohide / locomotion / slide / IK layers are not written into that weapon's tree. |
-| `belt_dump_bones=` | comma-separated bone names (up to 32) | default list | no | Debug: the bones `belt_dump=1` logs, replacing the default list (`tag_mag_attach`, `j_mag1`, `j_bullet*`, `j_ammo_*`). Empty restores the default. |
 
 ## 2. IW8 weapon offsets, kick and camera: `[kick]`, `[camera]` (bo3_wop.h, bo3_iw8kick.h)
 
@@ -479,6 +481,58 @@ live when it was off at load logs `restart the game`.
 | `vmfov_max=` | units | 3 for `mw`, 6 otherwise | Largest shift either way. MW2019 pulls up to 6, which looks too far back at BO3 FOVs around 100+. |
 | `vmfov_debug=` | `0\|1` | 0 | 1 Hz log line: world FOV (now / hip), ADS fraction, shift. |
 
+## 11. Stencil: `[features] stencil` (bo3_stencil.h)
+
+**Opt-in**, off by default. For every depth-writing technique BO3 builds a second, "forced" depth-stencil state that
+throws the material's stencil away (ALWAYS / REPLACE). The depth prepass and the gbuffer lists for dynamic entities and
+the viewmodel draw with it, to tag moving pixels for motion blur, so a gun part can't stencil-test and a scope lens can't
+cut away the gun behind it. `stencil` rebuilds that variant from the material's own stencil (a pass op of Keep becomes
+IncrSat, so a part that only tests still tags its pixels for motion blur). The materials must set up the stencil
+themselves (the lens writes a ref, the parts behind it test it); this only stops the engine overriding it.
+
+**Camos.** A camo is a separate decal pass over the gun, and stock camo techsets don't test the stencil, so without
+help a camo paints the gun body the lens hides right into the scope view. With `stencil` on, every camo material that is
+drawn over a stencil-tested gun material gets the gun's stencil test (same function and ref, ops Keep so it never
+writes). Only the techniques' state maps change: no new materials or camo assets are needed. Camo materials and
+techsets are shared, so the test applies to those camos on every gun; that only hides camo where the stencil holds the
+ref (128 for Karelia's and the stock lenses), so guns without a stencil lens keep their camo.
+
+| Key | Values | Default | Meaning |
+|---|---|---|---|
+| `stencil=` | `0\|1` | 0 | Same as `[features] stencil = on\|off`, and the same line stub_boot.cfg took. |
+| `stencil_camo=` | `0\|1` | 1 | 0 leaves camos alone (they show through stencil scopes again). |
+| `stencil_debug=` | `0\|1` | 0 | A log line per camo material given the stencil test. |
+
+It changes zone data only, never the exe's code, so it runs on Enhanced and retail alike, and on an exe the weapon hooks
+don't support (as long as R_GetDepthStencilState is found). `init()` patches the loaded technique sets on every call;
+after the first call, a thread patches again after each zone load, once no zone is loading or unloading (a mod's
+`init()` runs at launch, before any level). The log has one line per pass:
+
+    stencil (init): 571 techsets, 231 state maps, 3 patched; 151 camos, 12 camo material(s) now stencil-tested
+    (94 technique(s)); 25.4 ms, camos 22.7 ms (getter +1dedb30, pools +f3b0c70)
+
+### The scope shaders (`kit/share/raw`)
+
+The DLL only stops the engine overriding the stencil; the materials do the masking. The kit ships the material types
+(techsets) Karelia uses, laid out like the game folder: copy `kit\share\raw\techsetdefs_stable\blak\` into both
+`share\raw\techsetdefs_stable\blak\` and `share\raw\techsetdefs_stable_toolsgfx\blak\`, and
+`kit\share\raw\shaders_stable\blak\` into both `share\raw\shaders_stable\blak\` and
+`share\raw\shaders_stable_toolsgfx\blak\`. They then show up as material types in APE.
+
+| Material type | Put it on | Stencil |
+|---|---|---|
+| `blak_scope_lens` | the ADS lens: zoom, vignette, eye relief, dirt and reticle in one pass | writes 128 (as `distorted_scope`) |
+| `blak_scope_stencil_mask_ads` | a copy of the lens surface: an invisible disc drawn in the depth prepass, only once the scope is most of the way into ADS | writes 128 before the gbuffer pass |
+| `blak_scope_stencil_mask` | the same, at hip too | writes 128 before the gbuffer pass |
+| `blak_lit_weapon_stencil_masked` | gun parts behind the lens (`lit_weapon` otherwise) | skips pixels holding 128 |
+| `blak_reticle_stencil_128` / `blak_reticle_dynamic_stencil_128` | reticles (`reticle_post_blur` / `reticle_dynamic`) | draws only where it is 128 |
+
+Each techsetdef's header comment has the details. Without `stencil`, the viewmodel's gbuffer lists use the engine's
+forced stencil instead of the masked parts' test, and camos show through the lens.
+
+It replaces stub_boot's `stencil=1` and T7Overcharged's stencil override (Enhanced only). Running either alongside it is
+harmless: a patched state map rebuilds to the same state.
+
 ---
 
 ## What installs, by configuration
@@ -498,6 +552,7 @@ live when it was off at load logs `restart the game`.
 | `interrupt_empty_melee=1` | one 5-byte patch (Enhanced +0x27B3A35) |
 | `slide_enable=1` | the PM_Slide / PM_WalkMove call-site redirects listed in bo3_slide.h, plus the gesture layer inside the anim hook |
 | `vmfov=` not `off` | one call redirect on CG_CalculateWeaponPosition, chained in front of the gun hook when that is installed |
+| `stencil=1` | no code: the forced depth-stencil state in loaded technique sets and the state maps of camo techniques over stencil-tested guns (zone data), on any exe R_GetDepthStencilState is found in, plus a zone watcher thread |
 
 ## Retail exe
 

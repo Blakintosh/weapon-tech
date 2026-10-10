@@ -150,6 +150,7 @@ key is in the [config reference](docs/CONFIG_REFERENCE.md).
 | MW slide | `slide_enable=1` (map-wide) | off | ✅ | ✅ | Stable |
 | Viewmodel FOV pin | `vmfov=mw` (map-wide) | off | ⚠️ | ⚠️ | Experimental |
 | Hand IK | `ik_enable=1` + `ik=` | off | ⚠️ | ⚠️ | Experimental |
+| Stencilled scopes | `stencil=1` (map-wide) | off | ✅ | ⚠️ | New |
 | Pause clock | always | **on** | ✅ | ✅ | Stable |
 
 ### Additive layers
@@ -225,6 +226,13 @@ weapons.
 ### Hand IK *(experimental)*
 `ik_enable=1` plus `ik=<weapon>,1` keeps the hands on the gun, using IW8's IK notetracks. It has seen little
 in-game testing.
+
+### Stencilled scopes
+`stencil=1` (or `stencil = on` in `[features]`) stops BO3 overriding the stencil on the gun's depth passes, so a scope
+lens material that writes the stencil can cut away the gun behind it. Camos on those guns get the same stencil test,
+so they no longer show through the scope (no extra camo materials needed). It changes only loaded zone data, never the
+exe's code. Replaces stub_boot's `stencil=1` and T7Overcharged's stencil override. The scope lens, lens mask, masked
+gun and reticle material types are in `kit/share/raw` (where to copy them: docs/CONFIG_REFERENCE.md, section 11).
 
 ## Authoring animations
 

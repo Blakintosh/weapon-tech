@@ -14,6 +14,7 @@
 //   bo3_perf.h        variant resolution from the engine's events (registration + tree build hooks, fallback poll)
 //   bo3_arxan.h       the Arxan neutraliser, once per process (stub_boot.dll carries the same guard)
 //   bo3_assets.h      the rawfile pool, for the cfg baked into the map
+//   bo3_stencil.h     stencil (opt-in, stencil=1): materials keep their own stencil, so scope lenses can stencil-cut the gun
 //
 // Config format: flat key=value lines, or (format v2) the sectioned layout of wt_cfgv2.h: [features] master switches
 // (bo3_features.h), one [section] per feature, guns lists, [weapon:<name>] sections for a GDT compiler, fenced generator
@@ -40,6 +41,7 @@
 #include "bo3_slots.h"
 #include "bo3_retail.h"
 #include "bo3_crashlog.h"
+#include "bo3_stencil.h"
 
 namespace
 {
@@ -51,10 +53,10 @@ namespace
 	bool g_wtInitialised, g_wtActive;
 	int g_wtBadLines, g_wtRoutingLines, g_wtLines, g_wtUnknownLines;
 
-	// stub_boot.cfg's keys: they do nothing here.
+	// stub_boot.cfg's keys: they do nothing here (its stencil=1 is read here too: bo3_stencil.h).
 	bool IsRoutingLine(const char *line)
 	{
-		for (const char *key : {"route=", "folder=", "alias=", "extend=", "preload=", "persist=", "stencil="})
+		for (const char *key : {"route=", "folder=", "alias=", "extend=", "preload=", "persist="})
 			if (strncmp(line, key, strlen(key)) == 0)
 				return true;
 		return false;
@@ -149,6 +151,14 @@ namespace
 			}
 			if (known)
 				continue;
+			if (!ParseStencilLine(line, known))  // stencil= (bo3_stencil.h)
+			{
+				g_wtBadLines++;
+				Log("stencil: bad config line '%s' (stencil=0 or stencil=1)", line);
+				continue;
+			}
+			if (known)
+				continue;
 			if (!ParseWeaponLine(line, known))
 			{
 				g_wtBadLines++;
@@ -236,6 +246,8 @@ namespace
 			else
 				IkResetConfig();
 		}
+		if (g_feat[kFtStencil] >= 0)
+			g_stencilEnable = FeatOn(kFtStencil);
 	}
 
 	// Distinct weapon names among the first n items (structs that start with char weapon[64]).
@@ -305,6 +317,7 @@ namespace
 		else
 			add(" vmfov:%s", g_vm.mode == kVmMw ? "mw" : "off");
 		onoff("ik", g_ikEnable || (g_ikWeaponCount && g_ikDebug), g_ikWeaponCount);
+		onoff("stencil", g_stencilEnable, -1);
 		Log("weapon_tech: features (%s):%s", g_cfgSectioned ? "format v2, [features] applied" : "flat cfg", out);
 	}
 
@@ -446,6 +459,8 @@ namespace
 			fprintf(f, "slide hash=%016llx\n", static_cast<unsigned long long>(h));
 		}
 		scalars("vmfov", &g_vm, sizeof(g_vm));
+		const bool stencilSw[2] = {g_stencilEnable, g_stencilCamo};
+		scalars("stencil", stencilSw, sizeof(stencilSw));
 		fprintf(f, "state hash=%016llx\n", static_cast<unsigned long long>(all));
 		if (total)
 			*total = all;

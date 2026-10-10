@@ -2,7 +2,7 @@
 // [features] section into "feature=<name>,<value>"; ParseFeatureLine records it here. weapon_tech.h applies the switches
 // once the whole cfg is parsed (ApplyFeatureGates): a feature that is off has its tables cleared and its switch set to
 // off, so it installs nothing even when its lines are in the file; on sets an opt-in feature's switch (inspect_enable,
-// slide_enable, ik_enable, empty_melee_fix, wop_kickreturn). A feature [features] doesn't name keeps the old keys'
+// slide_enable, ik_enable, empty_melee_fix, wop_kickreturn, stencil). A feature [features] doesn't name keeps the old keys'
 // behaviour, so a file without [features] works exactly as before. [features] is read at start; the live reloads keep
 // an off feature off (ApplyTuningText, IkReloadText, VmFovReloadText).
 #pragma once
@@ -13,11 +13,12 @@ namespace
 	enum WtFeature
 	{
 		kFtAdditives, kFtAmmoHide, kFtKick, kFtKickReturn, kFtCamera, kFtLocomotion, kFtInspect, kFtLastShot,
-		kFtEmptyMelee, kFtInterrupts, kFtSegReload, kFtSlide, kFtVmFov, kFtIk, kFtCount
+		kFtEmptyMelee, kFtInterrupts, kFtSegReload, kFtSlide, kFtVmFov, kFtIk, kFtStencil, kFtCount
 	};
 	const char *const kFtNames[kFtCount] = {"additives", "ammo_hide", "kick", "kick_return", "camera", "locomotion", "inspect",
-	                                        "last_shot", "empty_melee", "interrupts", "segreload", "slide", "vmfov", "ik"};
-	int8_t g_feat[kFtCount] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};  // -1 not in [features], 0 off, 1 on
+	                                        "last_shot", "empty_melee", "interrupts", "segreload", "slide", "vmfov", "ik",
+	                                        "stencil"};
+	int8_t g_feat[kFtCount] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};  // -1 not in [features], 0 off, 1 on
 	char g_featValue[kFtCount][16];  // last_shot / vmfov: the value as written
 	bool g_featGated;                // ApplyFeatureGates ran (the live reloads check FeatOff from then on)
 	bool g_cfgSectioned;             // the cfg had [sections] (format v2)
@@ -59,7 +60,7 @@ namespace
 			return true;
 		}
 		Log("weapon_tech: [features] has no feature '%s' (ignored; the features are: additives ammo_hide kick kick_return "
-		    "camera locomotion inspect last_shot empty_melee interrupts segreload slide vmfov ik)", name);
+		    "camera locomotion inspect last_shot empty_melee interrupts segreload slide vmfov ik stencil)", name);
 		return true;
 	}
 

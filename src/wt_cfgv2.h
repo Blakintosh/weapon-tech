@@ -119,7 +119,7 @@ static int wtc_family(const char *key, const char *fam)
 static const char *const kWtcFamilies[] = {
     "additive", "slots", "belt_dump", "ammohide", "wop", "cam_shake", "camera_free", "locomotion", "idle_active", "sway",
     "inspect", "empty_lastshot", "empty_melee_fix", "additive_melee_fade", "interrupt", "segreload", "slide", "vmfov",
-    "ik", "perf", "cfg_dump", "feature"};
+    "ik", "perf", "cfg_dump", "feature", "stencil"};
 
 typedef struct
 {

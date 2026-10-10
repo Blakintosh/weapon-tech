@@ -44,6 +44,8 @@ extern "C" __declspec(dllexport) int init(void *)
 	}
 	else
 		Log("weapon_tech: init called again (a level load): %s", g_wtActive ? "active" : "not active");
+	// Data-only, so not tied to the weapon hooks: runs on any exe it finds R_GetDepthStencilState in (bo3_stencil.h).
+	StencilOnInit();
 	return g_wtActive ? 1 : 0;
 }
 
