@@ -1,0 +1,252 @@
+# Scope as a second view: BO3 extracam research (2026-10-10)
+
+Headless IDA on the Enhanced exe; static only, nothing run in game. [V] = verified in the disassembly or
+decompile, [I] = inferred, [?] = needs an in-game test. Addresses are Enhanced (base 0x140000000). Raw dumps and
+IDA scripts: the session scratchpad `extracam\` folder.
+
+## Verdict
+
+Extracams can be the scope's second view. Every frame has the main view plus at most one extracam view [V]. Each
+extracam renders into a fixed-size target that materials sample as `extracamTexture1..4` [V]. The extracam draws
+before the main view in the same frame, so the lens samples this frame's image [V]. It doesn't re-render the sun
+cascades: it binds the main view's sun shadow map, probably the previous frame's [I]. It's a full second deferred
+render at the target's size, so "cheap" comes from a small target and a narrow frustum.
+
+## 1. Architecture
+
+### State [V]
+cg is decrypted from `qword_149B25A20`, 0x342720 bytes per local client. 4 extracams per client, array at
+**cg+0x2D8AE0**, 0x168 bytes each, initialised by `0x14060A780` (65 deg FOV, entity 1023, size -1).
+
+| entry | cg (entry 0) | meaning |
+|---|---|---|
+| +0x00 vec3 | 0x2D8AE0 | origin, copied each frame from the camera entity's lerp origin (centity+0x40) |
+| +0x0C vec3 | 0x2D8AEC | angles (centity+0x4C) |
+| +0x18 int | 0x2D8AF8 | camera entity number; 1023 = unused |
+| +0x1C float | 0x2D8AFC | FOV in degrees (cg_fov convention) |
+| +0x20 / +0x24 | 0x2D8B00 / 0x2D8B04 | target width / height (default 1224 x 750) |
+| +0x28..+0x15F | 0x2D8B08.. | xcam playback; +0x44 = active xcam index |
+| +0x160 ptr | 0x2D8C40 | target image `cg%d:extracam%d` |
+
+- cg+0x2D9080: the extracam that renders this frame. cg+0x2D9084: byte, some extracam active.
+- cg+0x2D8820: this frame's image list (the renderer reads it as refdef+0x1A6B30).
+- playerState `extraCam[4]` at ps+0xA00 (cg+0x11B2B0, 48 bytes each), written by GSC `ExtraCamAnimScripted`.
+
+### Target size [V]
+`0x1406012F0`, on `SetExtraCam`:
+- No size: 1224 x 750; width only: h = 750w/1224; height only: w = 1224h/750.
+- An existing `cg%d:extracam%d` image is reused at its old size (`0x141D7FC00`).
+- Otherwise `0x141D7F6A0(w, h, format 24, flags 3, name)`, from a pool at `unk_150013CC0` (0x200 entries) that only
+  reuses an entry with the same size, format and flags.
+- `ClearExtraCam` frees it (`0x140602C00`). The size is fixed for the extracam's life.
+
+### Material binding [V]
+- Techsets `include/extracam_base` and `specialty/extracam` allow `mc/`, `mcs/` and `wc/` materials.
+- `CodeTexture("extracamTexture1".."4")` = code textures 0x24..0x27; `extraCamParam` = code constant 0xC4.
+- Bound by `0x141DD54D0` from the cg+0x2D8820 list; an inactive slot gets `qword_1486EFA98`.
+- `0x140613E60` builds the list: active if the entity is valid or an xcam plays, and the entry has an image.
+
+### Frame flow [V]
+Per-client frame `sub_141477550`:
+1. `CG_DrawActiveFrame 0x1411C01A0` (at 0x14147768E). Near its end:
+   - `0x140605D70` (at 0x1411C96B1): copies entity poses into the entries, picks the next extracam round-robin.
+   - `0x14060A870` (at 0x1411C96B8): decides whether an extra pass is needed.
+   - `0x140613E60` (at 0x1411C96CF): builds the image list.
+   - Main submit `0x1406E82D0`: when an extra pass is pending it builds the extra view, registers it as stream view
+     slot 1 (`0x1415D1C10`), and adds its frustum planes (`0x141D81900`) to the main view's culling.
+2. If the extra pass is needed, `0x1411C9940` (at 0x1414776EB):
+   - saves the main refdef (`0x14060F1C0`)
+   - `R_ClearScene(extra=1)` (`0x141DE2ED0`) keeps the scene entity lists, so the extracam draws the main view's
+     entities
+   - `0x141174C40(lc, 0)` (at 0x1411CB46A) builds the extra view. Mode 8 (extracam) via `0x1405D0810`, mode 9
+     (dualRenderADS) from the eye; FOV from `0x1406044A0`, size from `0x14060D940`
+   - `0x140612500` (at 0x1411CB488) fills the target descriptor
+   - `0x1406EDA30` (at 0x1411CB62C) calls `R_RenderExtraCamScene 0x141DE4020`, which calls `R_RenderScene 0x141DDF580`
+   - restores the refdef (`0x140610B60`)
+- View mode from `0x140599A80`: 6, 7, 8 = extracam, 9 = dualRenderADS.
+- Backend `0x141D46D30`: extracam view first, then main, each through `0x141D4E220`
+  (loop 0x141D46D90..0x141D46DDE). One extracam per frame; several active ones share frames round-robin.
+
+### Render-target sets [V]
+`0x141DD1890(w, h)` keeps 8 size slots, each a full copy of ~110 scalable targets (gbuffer etc.).
+- A matching size returns the slot and stamps it with the frame number; otherwise it evicts and allocates the chain.
+- Slots 1..7 unused for more than 10 frames are freed.
+- The extracam's slot follows its own w/h; the main view's follows resolution x r_sceneResolutionMultiplier.
+
+## 2. Driving extracams
+
+### CSC client-entity methods (table 0x1431178F0) [V]
+Names matched by hash against retail.exe strings.
+
+| method | function | effect |
+|---|---|---|
+| `SetExtraCam(idx[, w[, h]])` | 0x140432C40 | entry's entity = self, creates the image |
+| `SetExtraCamFocalLength(idx, mm)` | 0x140434530 | FOV from a focal length |
+| `ClearExtraCam()` | 0x140435E20 | frees the image, entity = 1023 |
+| `PlayExtraCamXCam(...)` | 0x140437690 | plays an xcam |
+| `StopExtraCamXCam()` | 0x140438F40 | stops it |
+
+No builtin sets origin, angles or size afterwards: the camera follows its entity.
+
+### GSC [V]
+`ExtraCamAnimScripted(player, idx, xcam, time, origin, angles)` 0x141B48D50, `EndExtraCamAnimScripted` 0x141B48DE0;
+`scene_shared.gsc` uses them for `extraCamSwitcher1..4`.
+
+### Stock users [V]
+- MP `mp/_multi_extracam.csc`: in-level monitors from `extracam1..4` structs, so extracams already render in game.
+- Frontend: character, outfit and weapon-icon renders.
+- ZM: `zm/gametypes/_globallogic.gsc:2247` has `//thread _multi_extracam::init();` commented out; no other user.
+- No engine-side mode gate seen.
+
+### dualRenderADS [V]
+- Weapon field at weaponDef+0xE6D. `0x140588800` returns true when it's set and ADS >= 1, giving mode 9.
+- The extra view is the unbobbed eye at `cg_fov`; the main view keeps the ADS zoom (the reverse of MW2019).
+- The descriptor has no target image and nothing seen reads the result [?]; possibly unfinished.
+- 0 in all source GDTs. Don't set it on the scope weapon: it forces the extracam FOV to cg_fov.
+- Side note: weaponDef+0xEBF is `isSniperWeapon` (bo3_additive.h treats it as the ADS-kick quartering flag).
+
+### Frontend example [V/I]
+Lua requests a job; a CSC `CodeCallback_ExtraCamRender*` callback stages models and a script_origin and calls
+`SetExtraCam`; `0x1413951E0` advances the job; the backend copies the result into the UI image (`0x141D45560`);
+script gets `render_complete_%u_%u`.
+
+## 3. What an extracam render does
+
+**CG side [V]:** no second CG frame (no entity adding or animation); it only builds and submits the view, reusing
+the main view's DObjs.
+
+**Renderer front end [V]:**
+- Own culling, light picking and draw lists (`0x141DB98E0` -> `0x141DB6E10`).
+- Main view only: spot/omni shadow lists (`0x141DEC520`), `0x141D83040`, `0x141E01EF0`.
+- Sun shadow mode (viewInfo+0x304): main 3, extracam 2 (`0x141DDD1B0`). Only 3 builds and renders cascades
+  (0x141DE0958, 0x141D898C4, gbuffer 0x141D5CB72). Any non-zero mode binds the map (near 0x141D5CE57).
+- The extracam renders first, so the map it samples is the previous frame's [I]; whether the lookup matrices
+  match it [?].
+- LOD scales with target height and view tangents: a small target and narrow FOV pick lower LODs.
+
+**Backend [V]:**
+- Full gbuffer, lighting, transparency and FX.
+- Off for the extracam (flag viewInfo+0xB24C8): TAA history and jitter (`0x141D6DD20`, `0x141D6DCC0`,
+  `0x141D6DDB0`, `0x141D66110`, `0x141DDC6C0`), `0x141D65290`, `0x141D4DAB0`, `0x141D4DCA0`, the group
+  0x141D4C090..0x141D4D3C0, and cached sun lists 81..83.
+- Ends with `0x141D69720(view, 4)`, then a blit into the target (`0x141DEF480` + `0x141D517A0`).
+- DOF and motion blur on the extracam [?].
+
+**Dvars:** none are extracam-specific for resolution, LOD or shadows.
+
+| dvar (hash) | global | default | role |
+|---|---|---|---|
+| r_zfar (0xD58C7539) | qword_1486BF748 | ? | far plane, both views |
+| cg_fov (0x64197457) | qword_143823F08 | ? | mode-9 extra view FOV |
+| unnamed float (0x00D31D5F) | qword_1486BF830 | ~1.0 (1..5?) [I] | extra-view aspect; 1.0 = square frustum |
+| unnamed (0x427F1538) | qword_143B06B40 | ? | FOV for extra views other than modes 8/9 |
+| unnamed bool (0xC641BDDE) | qword_1486BF210 | ? | kill switch for the extracam pass |
+| unnamed bool (0xBAE3C620) | qword_1486BF618 | ? | debug cull-view freeze |
+| r_sceneResolutionMultiplier (0xBB27457F) | qword_1486BF608 | 100 (50..200) | main view only |
+
+## 4. Gotcha: CG functions that check their caller
+
+Most CG functions decrypt `qword_149B25A20` (or `xmmword_149B25B30[lc]`) along paths that depend on the PEB and on
+the caller's return address: above 0x160000000, below 0x140000000, or whether the byte at retaddr-5 is `0xE8`. Seen
+in 0x140432C40, 0x140605D70, 0x140612500, 0x14060A870, 0x141174C40, CG_CalcFov 0x1405AFA30, 0x140599B00,
+0x1406E63C0, 0x1406E82D0 and others.
+
+Calling one from DLL code (return address 0x7FF...) takes the wrong path: a garbage pointer or an endless loop
+(matches weapon_tech's 0x140599B00 spin [I]).
+
+Safe pattern: point an existing `E8` call site at a stub, do the work there without calling these functions, then
+restore registers and tail-jump to the original, so it sees the game's call site as its return address. Renderer
+functions (`0x141DD1890`, `0x141D7F6A0`, `0x141DE3510`, R_RenderScene) don't check and can be called directly.
+
+## 5. Hook points
+
+- **(a) Scope camera every frame: easy to moderate.** Redirect `E8 @0x1411C96B8` (call to `0x14060A870`); write
+  entry 0's origin (cg+0x2D8AE0), angles (+0x2D8AEC) and FOV (+0x2D8AFC), then tail-jump. This runs after the pose
+  copy and before the stream registration, the cull union and the extracam pass. The main refdef is final there
+  (origin cg+0x131D78, axis cg+0x131D94).
+  - Pose: the eye with the main axis (exact at full ADS), or gun placement x the scope tag offset (a live tag read
+    lags a frame, as the viewmodel skeleton is built later [I]).
+  - Anchor: a CSC script_origin with `SetExtraCam(0, N, N)` (stock path), or the DLL writes the local clientNum as
+    the entity and creates the image itself with `0x141D7F6A0(N, N, 24, 3, "cg0:extracam0")` [I, test].
+  - Exact tangents or aspect: a late redirect of `E8 @0x1411CB488` sees the extra view in the refdef (origin +0x88,
+    axis +0xA4, tangents +0x78/+0x7C, FOV +0x84). Too late for the stream and cull copies.
+- **(b) Main view FOV unzoomed while ADS: easy.** Set adsZoomFov1..3 to the world FOV, or overwrite refdef
+  +0x78/+0x7C/+0x84 in the existing CalculateWeaponPosition hook. CG_CalcFov is caller-checked (section 4).
+- **(c) Culling cost: mostly free.** The extracam frustum comes from its FOV, so a 5-15 deg scope culls hard and LOD
+  drops with it. The cull union adds nothing while the scope frustum is inside the main one. A per-view far plane
+  needs a patch between `0x1411CB488` and R_SetupViewParms `0x141DE3510`; field offset [?].
+- **(d) Main view's sun shadow: already happens.** Checking the stale map lines up is moderate (test 2).
+- **(e) Viewmodel inside the scope view: moderate.** The shared scene lists mean the gun's depth-hack lists may
+  draw in it [?]. Cheapest: camera at the objective lens; otherwise skip the depth-hack lists when viewInfo+0xB24C8
+  is set.
+
+## 6. r_sceneResolutionMultiplier [V]
+
+- Int at 0x141D97A5A: default 100, range 50..200, `qword_1486BF608`, settings name "ResolutionPercent". Also set by
+  graphics presets (0x141DA9620) and safe mode (50, 0x141DAA490).
+- Each frame `0x14116FCD0` picks the main RT-set slot from `0x141DD1890(w*m/100, h*m/100)`, rounded to 8.
+- Changing it claims a new slot and allocates a full RT chain (the hitch); the old slot goes after 10 unused frames.
+- No path renders a smaller scene inside a fixed target; the refdef viewport is only for splitscreen.
+- The extracam ignores it.
+
+## 7. Other gotchas
+
+- **RT-set eviction:** an extracam rendered only while ADS loses its slot after 10 hip frames, and the next ADS
+  reallocates it (hitch). Keep it rendering, or call `0x141DD1890(N, N)` each frame.
+- **One extracam per frame:** MP monitors or UI render jobs would share frames with the scope.
+- The pass borrows the main refdef and restores origin, angles, axis, tangents and FOV, but not width, height or the
+  RT slot (the next frame resets those).
+- `dword_14A333F50` is forced to 0 during the pass; meaning [?].
+- A lens visible in its own extracam view reads its own target and shows black [I].
+- Mode 7 (`0x140583F70`) also forces an extra pass, probably a killstreak or remote camera [?].
+- Retail RVAs (graph match, not checked by hand): `0x141174C40` -> 0x10AE3C0, `0x1406044A0` -> 0x4DAE30,
+  `0x140588800` -> 0x4F4260, `0x141DD1890` -> 0x1CD0EF0, `0x14060A870` -> 0x4F5AF0, `0x140599A80` -> 0x4FEEB0.
+
+## 8. Implementation path
+
+1. **Prototype, no DLL.** In CSC, spawn a script_origin, `SetExtraCam(0, 512, 512)`, `SetExtraCamFocalLength`, and
+   each frame set origin/angles from `GetCamPos(lc)` / `GetCamAngles(lc)` (one frame of lag). Put an `mc/` lens
+   material on `specialty/extracam` (extracamSelect = 1) and set adsZoomFov near hip. Proves the image, the binding
+   and the cost.
+2. **DLL driver.** Redirect 0x1411C96B8 to a stub that writes the scope pose and FOV, then tail-jumps; keep the RT
+   set alive at hip.
+3. **Main FOV:** in the asset or the existing hook.
+4. **Polish:** aspect/tangents (late redirect at 0x1411CB488, or the aspect dvar), keep the viewmodel out, custom
+   lens shader (reticle, vignette, parallax) sampling extracamTexture1.
+
+## 9. In-game tests
+
+1. **Cost:** frame and GPU time at 256^2 / 512^2 / 1024^2 x 5 / 15 / 30 deg, hip vs ADS; backend view renders per
+   frame (expect 2); RT-set slot of both views (refdef+0x24).
+2. **Sun shadow in the scope:** present, lags a frame while strafing, offset? Log viewInfo+0x304 for both views.
+3. **Viewmodel** in the scope view, camera at the eye vs at the objective.
+4. **Aspect:** refdef +0x78/+0x7C at 0x1411CB488 and the 0x00D31D5F dvar; stretch with a non-square target?
+5. **Hitch:** first ADS after more than 10 hip frames, with and without the RT-set refresh.
+6. **Anchor:** with the local clientNum as the entity, cg+0x2D9084 = 1 and cg+0x2D9080 = 0?
+7. **Format 24:** washed out or dark vs the main view (sRGB)?
+8. **Streaming:** distant textures sharp in the scope (stream slot 1)?
+9. **dualRenderADS = 1** on a test sniper: what appears?
+10. **ZM:** does `SetExtraCam` work from a ZM CSC script, with no other extracam active?
+
+## 10. In-game prototype results (2026-10-11)
+
+zm_repl prototype (bo3-harness `a96a6ff`, `43fd817`): a CSC script_origin with `SetExtraCam(0, N, N)` follows the
+player camera; a 2D LUI panel (techset `blak_uie_extracam_plain`) shows extracamTexture1.
+
+- It works: right view, right magnification, renders every frame. Stock `uie_extracam` samples by screen position
+  (tiles on a plain panel), hence the custom techset.
+- Cost on zm_repl (uncapped, ~±0.1 ms noise): 256^2 and 512^2 within noise at 30/100/300 mm; 1024^2 +0.7 / +0.2 /
+  +0.05 ms. A narrow scope culls hard. Karelia still to measure.
+- **"Black" shaded surfaces were a display artefact, not missing lighting.** The extracam target is linear HDR and a
+  2D draw comes after the tonemap. RenderDoc PickPixel on the lit buffers: shaded pillar faces 0.05 (main) vs
+  0.014..0.07 (extracam), the same per unit albedo. With exposure + Reinhard + gamma in the panel shader they look
+  right with no engine patches. A real lens (3D material in the main view) gets the main view's tonemap for free.
+  The patches tried on the way (scene-struct fill 0x141DE4134, sun mode 3 0x141DDD51A, probe accept 0x141DB878B /
+  0x141DB87E4, cull flags 0x141DDFF21, shadow-light list 0x141DE15ED) are not needed for this; they do change
+  constants (e.g. numRefProbes 0 -> 1) and may matter for exact parity later.
+- The extracam's sun-shadow constants (splitPinTransform FLT_MAX, sun shadow tree unset) are still empty in mode 2;
+  copying the main view's viewInfo+0x1440..0x1F10 block after 0x141E069A0 (only call at 0x141DDF7F4) would give the
+  scope correct sun shadows if they turn out to be visibly wrong.
+- RenderDoc works on Enhanced: `bo3h boot --preload <renderdoc>\renderdoc.dll`, then scripts/rd_trigger.py,
+  rd_cbdiff.py, rd_savetex.py, rd_pick.py in bo3-harness. The game build has no D3DPERF markers; the tiled deferred
+  lighting is the DispatchIndirect run (most tiles in CS 5b010863...), extracam passes before the main view's.
