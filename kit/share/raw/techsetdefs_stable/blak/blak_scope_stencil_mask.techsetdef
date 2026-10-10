@@ -1,0 +1,68 @@
+#include "state"
+#include "renderFlags"
+
+// Invisible scope lens mask: writes stencil 128 during the depth prepass, before the gbuffer pass,
+// so blak_lit_weapon_stencil_masked gun parts skip the lens area. Put it on a copy of the lens surface.
+// The prepass writes stencil only (no depth, no colour); the engine only forces the viewmodel stencil
+// on prepass states that write depth, so this one is kept. No shadow techniques.
+// Every technique uses Code/set_stencil_128's shader and defines so the stock compiled shader is found.
+
+Globals()
+{
+	category = "Geometry"
+	renderFlags = "lit forward opaque"
+	availablePrefixes = "mc/ mcs/ wc/"
+}
+
+Texture( "colorMap" )
+{
+	ref = true
+	image = Image( "$white" )
+}
+
+Sampler( "colorSampler" )
+{
+}
+
+Technique( "depth prepass", "depth prepass motion vector" )
+{
+	state = State() : "depthPrepass"
+	{
+		blendState = "nocolor"
+		depthWrite = false
+		depthTest  = lessEqual
+		stencilFront = StencilState()
+		{
+			enable	= true
+			func	= Always
+			opFail	= Keep
+			opPass	= Replace
+			opZFail	= Keep
+		}
+		stencilRef = 128
+	}
+
+	source = "techsetdef_unlit_simple.hlsl"
+	vs = VertexShader() { }
+	ps = PixelShader() { }
+}
+
+Technique( "unlit", "lit" )
+{
+	state = State() : "nocolor + depthTestOnly"
+	{
+		stencilFront = StencilState()
+		{
+			enable	= true
+			func	= Always
+			opFail	= Keep
+			opPass	= Replace
+			opZFail	= Keep
+		}
+		stencilRef = 128
+	}
+
+	source = "techsetdef_unlit_simple.hlsl"
+	vs = VertexShader() { }
+	ps = PixelShader() { }
+}

@@ -5,7 +5,7 @@ Builds weapon_tech.dll and packs a release zip: dist\weapon_tech-<version>.zip
   .\tools\package.ps1 -NoBuild   zip the existing build\weapon_tech.dll
 
 The version comes from src\wt_version.h (WT_VERSION_STRING). The zip holds one folder, weapon_tech-<version>\:
-weapon_tech.dll, kit\ (installer, cfg template, loader Lua), README.md, LICENSE, docs\, examples\, INSTALL.txt.
+weapon_tech.dll, kit\ (installer, cfg template, loader Lua, stencil-scope techsets/shaders), README.md, LICENSE, docs\, examples\, INSTALL.txt.
 #>
 param([switch]$NoBuild)
 $ErrorActionPreference = 'Stop'

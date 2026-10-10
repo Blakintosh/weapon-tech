@@ -1,0 +1,76 @@
+#include "state.techsetdef"
+#include "renderFlags.techsetdef"
+
+// reticle_post_blur, clipped to pixels with stencil 128.
+// The lens writes 128 in its lit technique (lit_weapon_stencil, thermal_scope,
+// distorted_scope), so this only shows where the lens is visible.
+// No depth prepass, so the engine's forced stencil in the prepass never applies.
+
+Globals()
+{
+	category = "Weapons"
+	renderFlags = RenderFlags() : "emissive transparent"
+	{
+		postBlur = true
+	}
+	gameOnly = true
+	availablePrefixes = "mc/ mcs/"
+}
+
+Sampler( "Color_Map_Sampler" )
+{
+	tile   = <texTile00>
+	filter = <filterColor00>
+	tweak = Tweak()
+	{
+		category  = "Color Map"
+		sortindex = "10"
+	}
+}
+Texture( "Color_Map" )
+{
+	image    = Image( <colorMap00> )
+	semantic = "diffuseMap"
+	tweak    = Tweak()
+	{
+		category  = "Color Map"
+		sortindex = "0"
+		default   = "model_export\t6_weapon\attachments\optic\acog\mtl_t6_attach_optic_acog_reticle.tif"
+	}
+}
+
+Technique( "lit" )
+{
+	state = State() : "add"
+	{
+		stencilFront = StencilState()
+		{
+			enable	= true
+			func	= Equal
+			opFail	= Keep
+			opPass	= Keep
+			opZFail	= Keep
+		}
+		stencilRef = 128
+	}
+
+	// Same source and defines as reticle_post_blur so the stock compiled shader is found
+	source  = "Weapons\reticle.hlsl"
+	defines = "CONFIG_UNLIT" , "MTL_BLEND_MODE_CUSTOM", "POST_BLUR", "NEW_COLOR_SCALE"
+	vs      = VertexShader()
+	{
+		vertexDecl = "generic"
+	}
+	ps = PixelShader()
+	{
+	}
+}
+
+Technique( "wireframe" )
+{
+	state = "wireframe + nocull + decal"
+	source = "wireframe.hlsl"
+
+	vs = VertexShader() { }
+	ps = PixelShader() { }
+}

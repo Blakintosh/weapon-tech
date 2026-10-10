@@ -1,0 +1,85 @@
+#include "state"
+#include "renderFlags"
+
+// ADS-only version of blak_scope_stencil_mask: blak/blak_scope_stencil_mask_ads.hlsl discards the disc until the
+// scope is most of the way into ADS, so hip has no stencil (the lit hip lens and gun parts draw normally).
+//
+// Invisible scope lens mask: writes stencil 128 during the depth prepass, before the gbuffer pass,
+// so blak_lit_weapon_stencil_masked gun parts skip the lens area. Put it on a copy of the lens surface.
+// The prepass writes stencil only (no depth, no colour); the engine only forces the viewmodel stencil
+// on prepass states that write depth, so this one is kept. No shadow techniques.
+// Both techniques use the stock thermal_scope vertex shader with the ADS-only pixel shader.
+
+Globals()
+{
+	category = "Geometry"
+	renderFlags = "lit forward opaque"
+	availablePrefixes = "mc/ mcs/ wc/"
+}
+
+Texture( "colorMap" )
+{
+	ref = true
+	image = Image( "$white" )
+}
+
+Sampler( "colorSampler" )
+{
+}
+
+Technique( "depth prepass", "depth prepass motion vector" )
+{
+	state = State() : "depthPrepass"
+	{
+		blendState = "nocolor"
+		depthWrite = false
+		depthTest  = lessEqual
+		stencilFront = StencilState()
+		{
+			enable	= true
+			func	= Always
+			opFail	= Keep
+			opPass	= Replace
+			opZFail	= Keep
+		}
+		stencilRef = 128
+	}
+
+	// Same vertex shader and defines as distorted_scope so the stock compiled thermal_scope VS is found
+	defines = "USE_VERTCOL 0"
+	vs = VertexShader()
+	{
+		source = "specialty/thermal_scope.hlsl"
+	}
+	ps = PixelShader()
+	{
+		source = "blak/blak_scope_stencil_mask_ads.hlsl"
+	}
+}
+
+Technique( "unlit", "lit" )
+{
+	state = State() : "nocolor + depthTestOnly"
+	{
+		stencilFront = StencilState()
+		{
+			enable	= true
+			func	= Always
+			opFail	= Keep
+			opPass	= Replace
+			opZFail	= Keep
+		}
+		stencilRef = 128
+	}
+
+	// Same vertex shader and defines as distorted_scope so the stock compiled thermal_scope VS is found
+	defines = "USE_VERTCOL 0"
+	vs = VertexShader()
+	{
+		source = "specialty/thermal_scope.hlsl"
+	}
+	ps = PixelShader()
+	{
+		source = "blak/blak_scope_stencil_mask_ads.hlsl"
+	}
+}

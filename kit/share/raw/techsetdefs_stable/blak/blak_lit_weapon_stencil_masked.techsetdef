@@ -1,0 +1,95 @@
+// lit_weapon that skips pixels with stencil 128, so gun parts are cut away where the scope lens mask is.
+// lit_weapon has no depth prepass, so the engine never forces this stencil state.
+// Needs something to write 128 before the gbuffer pass (the lens mask); until then it draws like lit_weapon.
+
+#include "lit_base_multi_detail_basic"
+#include "ao_base"
+#include "gloss_base"
+
+Globals()
+{
+	category = "Geometry"
+	renderFlags = "lit deferred opaque"
+	availablePrefixes = "mc/ mcs/ wc/"
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+Texture( "specColorMap" )
+{
+	image = Image( <specColorMap, $specular> )
+	semantic = "specularMap"
+	tweak = Tweak()
+	{
+		category  = "Specular and Gloss"
+		title     = "Specular Map"
+		sortindex = "20"
+	}
+}
+
+Texture( "camoMaskMap" )
+{
+	image = Image( <camoMaskMap, $white_reveal> )
+	semantic = "revealMap"
+	tweak = Tweak( "Camo", "Camo Mask Map", "40" )
+	usage = "camo mask map"
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+Technique( "build shadowmap depth" ) :  "build shadowmap depth base"
+{}
+
+#if TETRAHEDRON_OMNI_SHADOWS=="1"
+Technique( "build shadowmap depth planes" ) : "build shadowmap depth planes base"
+{}
+#endif
+
+Technique( "build shadowmap depth layered" ) :  "build shadowmap depth layered base"
+{}
+
+Technique( "unlit" )
+{
+	state = "replace + depth"
+	defines = "USE_COLOR_TINT"
+	source = "techsetdef_unlit_simple.hlsl"
+	vs = "vs_generic"
+	ps = "ps_generic"
+}
+
+Technique( "gbuffer" )
+{
+	defines = "USE_COLOR_SPEC", "USE_MULTI_DETAIL", "USE_COLOR_TINT"
+	state = State() : "gbuffer opaque"
+	{
+		stencilFront = StencilState()
+		{
+			enable	= true
+			func	= NotEqual
+			opFail	= Keep
+			opPass	= Keep
+			opZFail	= Keep
+		}
+		stencilRef = 128
+	}
+	source = "gbuffer_lit.hlsl"
+	vs = "vs_generic"
+	ps = "ps_generic"
+}
+
+Technique( "gbuffer motion vector" ) : "gbuffer"
+{
+	defines += "GENERATE_MOTION_VECTOR"
+}
+
+Technique( "debug color texel" )
+{
+	state = "replace + depth"
+	source = "ToolsGfx/debug_texeldensity.hlsl"
+	vs = "vs_generic"
+	ps = PixelShader() : "ps_generic"
+	{
+		defines = "DEBUG_COLOR_TEXELS"
+	}
+}
+

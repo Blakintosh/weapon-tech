@@ -1,0 +1,221 @@
+#include "state.techsetdef"
+#include "renderFlags.techsetdef"
+
+// reticle_dynamic_post_blur, clipped to pixels with stencil 128.
+// See blak_reticle_stencil_128 for how the lens and draw order fit together.
+
+Globals()
+{
+	category = "Weapons"
+	renderFlags = RenderFlags() : "emissive transparent"
+	{
+		postBlur = true
+	}
+	gameOnly = true
+	availablePrefixes = "mc/ mcs/"
+}
+
+Sampler( "Detail_Map_Sampler" )
+{
+	tile   = <texTile01>
+	filter = <filterColor01>
+	tweak  = Tweak()
+	{
+		category  = "Detail Map"
+		sortindex = "30"
+	}
+}
+Texture( "Detail_Map" )
+{
+	image    = Image( <colorMap01> )
+	semantic = "diffuseMap"
+	tweak    = Tweak()
+	{
+		category  = "Detail Map"
+		sortindex = "20"
+		default   = "model_export\\modern_weapons\\attachment\\weapon_red_cross_background.tif"
+	}
+}
+Sampler( "Color_Map_Sampler" )
+{
+	tile   = <texTile00>
+	filter = <filterColor00>
+	tweak = Tweak()
+	{
+		category  = "Color Map"
+		sortindex = "10"
+	}
+}
+Texture( "Color_Map" )
+{
+	image    = Image( <colorMap00> )
+	semantic = "diffuseMap"
+	tweak    = Tweak()
+	{
+		category  = "Color Map"
+		sortindex = "0"
+		default   = "model_export\\t6_weapon\\attachments\\optic\\acog\\mtl_t6_attach_optic_acog_reticle.tif"
+	}
+}
+float1( "Background" )
+{
+	x     = <cg09_x>
+	tweak = Tweak()
+	{
+		title     = "Background"
+		sortindex = "90"
+		default   = "1.000000"
+		range     = "-1e+009", "1e+009", "0.01"
+		color     = false
+	}
+}
+float1( "Glow_Falloff" )
+{
+	x     = <cg04_x>
+	tweak = Tweak()
+	{
+		title     = "Glow_Falloff"
+		sortindex = "40"
+		default   = "0.975290"
+		range     = "0.1", "10", "0.01"
+		color     = false
+	}
+}
+//float3( "Glow_Color_old" )
+//{
+//	x     = <cg02_x>
+//	y     = <cg02_y>
+//	z     = <cg02_z>
+//	tweak = Tweak()
+//	{
+//		title     = "Glow Color (old)"
+//		sortindex = "20"
+//	}
+//}
+Color( "Glow_Color" )
+{
+	value = <colorTint2>
+	tweak = Tweak()
+	{
+		title     = "Glow Color"
+		sortindex = "21"
+		color     = true
+	}
+}
+float1( "Glow_Color_Multiplier" )
+{
+	x     = <cg02_w>
+	tweak = Tweak()
+	{
+		title     = "Glow Color Multiplier"
+		sortindex = "22"
+		default   = "1.000000"
+		range     = "0.01", "100.0", "0.01"
+	}
+}
+float1( "Color_Map_Noise" )
+{
+	x     = <cg08_x>
+	tweak = Tweak()
+	{
+		title     = "Color_Map_Noise"
+		sortindex = "80"
+		default   = "1.000000"
+		range     = "-1e+009", "1e+009", "0.01"
+		color     = false
+	}
+}
+float1( "Noise_Scale" )
+{
+	x     = <cg06_x>
+	tweak = Tweak()
+	{
+		title     = "Noise_Scale"
+		sortindex = "60"
+		default   = "5.000000"
+		range     = "-1e+009", "1e+009", "0.01"
+		color     = false
+	}
+}
+float1( "Color_Map_Scale" )
+{
+	x     = <cg00_x>
+	tweak = Tweak()
+	{
+		title     = "Color_Map_Scale"
+		sortindex = "0"
+		default   = "1.000000"
+		range     = "-1e+009", "1e+009", "0.01"
+		color     = false
+	}
+}
+//float3( "Reticle_Color_old" )
+//{
+//	x     = <cg01_x>
+//	y     = <cg01_y>
+//	z     = <cg01_z>
+//	tweak = Tweak()
+//	{
+//		title     = "Reticle Color (old)"
+//		sortindex = "10"
+//		default   = "0.428571", "1.000000", "0.839286"
+//		range     = "-1e+009", "1e+009", "0.01"
+//		color     = true
+//	}
+//}
+Color( "Reticle_Color" )
+{
+	value = <colorTint1>
+	tweak = Tweak()
+	{
+		title     = "Reticle Color"
+		sortindex = "11"
+		color     = true
+	}
+}
+float1( "Reticle_Color_Multiplier" )
+{
+	x     = <cg00_w>
+	tweak = Tweak()
+	{
+		title     = "Reticle Color Multiplier"
+		sortindex = "12"
+		default   = "1.000000"
+		range     = "0.01", "100.0", "0.01"
+	}
+}
+
+
+Technique( "lit" )
+{
+	state = State() : "premul"
+	{
+		stencilFront = StencilState()
+		{
+			enable	= true
+			func	= Equal
+			opFail	= Keep
+			opPass	= Keep
+			opZFail	= Keep
+		}
+		stencilRef = 128
+	}
+	source  = "Weapons\reticle_dynamic.hlsl"
+	defines = "CONFIG_UNLIT" , "MTL_BLEND_MODE_CUSTOM", "POST_BLUR", "NEW_COLOR_SCALE"
+	vs      = VertexShader()
+	{
+		vertexDecl = "generic"
+	}
+	ps = PixelShader()
+	{
+	}
+}
+
+Technique( "wireframe" )
+{
+	state = "wireframe + nocull + decal"
+	source = "wireframe.hlsl"
+
+	vs = VertexShader() { }
+	ps = PixelShader() { }
+}
