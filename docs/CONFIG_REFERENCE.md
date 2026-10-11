@@ -572,7 +572,7 @@ addresses: `docs/research/EXTRACAM_SCOPE.md`.
 
 | Key | Values | Default | Effect |
 |---|---|---|---|
-| `scopeview=` | `<weapon>[,<size>[,<zoom>]]` | size 0, zoom 1.8 | The weapon's scope renders as a second view into a `<size>` x `<size>` target that the lens maps one texel per screen pixel around the screen centre. 0 = `scopeview_cover` x the screen height (re-sized with the resolution). `<zoom>` must equal its lens material's Zoom (`cg01_z`): the lens shows the weapon's own ADS view divided by it. |
+| `scopeview=` | `<weapon>[,<size>[,<zoom>]][,back=<u>][,cover=<f>][,adszoom=<x>][,forward=<u>]` | size 0, zoom 1.8 | The weapon's scope renders as a second view into a `<size>` x `<size>` target that the lens maps one texel per screen pixel around the screen centre. 0 = cover x the screen height (re-sized with the resolution). `<zoom>` must equal its lens material's Zoom (`cg01_z`): the lens shows the weapon's own ADS view divided by it. The named options set `scopeview_back` / `_cover` / `_adszoom` / `_forward` for this weapon only. |
 | `scopeview_cover=` | fraction of the screen height | 0.6 | The automatic target size. The lens is black past the target's edge, so it must cover the lens at full ADS (with some room for sway). Larger costs more. |
 | `scopeview_hipfov=` | 0 / 1 | 1 | 1: the main view doesn't zoom while aimed. The weapon variant's ADS focal lengths are set to the hip focal length, so the engine itself keeps the hip FOV (world and gun); the originals give the lens its magnification. 0 leaves the weapon alone. |
 | `scopeview_adszoom=` | factor, 1 or more | 1 | With hipfov: the main view still zooms this much while aimed (1.2 = 20%). |
@@ -589,11 +589,24 @@ All keys but `scopeview_viewmodel` are live (re-read when the cfg changes); a we
 scopeview was installed at load.
 
 The lens needs the material type `blak_scope_lens_extracam` (kit/share/raw): `blak_scope_lens` with the view taken
-from `extracamTexture1`, and the same fields. Without the zoom the gun stays at its hip size on screen, so the lens is
-much smaller at full ADS than a stock scope: set the material's full-ADS lens size (`cg03_w`, fraction of screen
-height) to it, or the exit pupil stays a peephole (the india: 0.14). Debug views `cg03_x` 6 (ADS amount bands) and
-7 (lens size bands: red past 0.1, green past 0.15, blue past 0.2) help set it. The blur around the scope is the
-weapon's ADS depth of field (`adsZoom*_fStop`, focus distance) plus `adsScopeBlurAmount` / `adsScopeBlurStart`.
+from `extracamTexture1`, and the same fields. weapon_tech passes the lens the engine's ADS fraction and the scope
+view's size through the main view's `extraCamParam` code constant, so the material's full-ADS lens size (`cg03_w`)
+and scope view size (`cg04_z`) aren't used with scopeview, wherever the gun sits. Debug view `cg03_x` 9 shows red
+where the lens samples past the scope view's edge (raise that weapon's `cover=`), 8 the values passed in.
+
+The scope's size on screen is set by `back=`. Negative values pull the gun toward the eye, and the eyepiece grows
+roughly as 1 / its distance. The limit is the near plane: the india's lens sits ~2.5 units ahead of the eye, so from
+about -2.5 it starts to vanish. The cover has to grow with it. Measured on the india with debug view 9 (lens radius
+as a fraction of the screen height):
+
+| `back=` | lens radius | cover needed |
+|---|---|---|
+| 0 | ~0.15 | 0.6 |
+| -1.5 | ~0.25 | 0.65 |
+| -2 | ~0.3 | 0.75 |
+| -2.5 | ~0.45 | 1.0 |
+
+The scope view's cost goes with cover squared. The india uses `back=-2,cover=0.75`.
 
 **Lower-resolution world while aimed (`scopeview_adsres`).** The lens is drawn in the main scene, so a smaller
 scene upscales it too. weapon_tech puts it back in D3D:
@@ -602,8 +615,8 @@ scene upscales it too. weapon_tech puts it back in D3D:
 - right after the engine's upscale, it multiplies in the detail the scene size lost. The HUD draws after that.
 
 Requirements and costs:
-- **Material:** set the lens material's scope view size, `cg04_z`, to `scopeview_cover` (the india: 0.6). The lens
-  then maps the target by the screen height at any scene size.
+- **Material:** nothing extra: the lens maps the target by the screen height from `extraCamParam` at any scene
+  size.
 - **Memory:** both resolutions' render-target sets are kept allocated, so switching doesn't hitch (one frame of
   ~16 ms against ~9 ms at the switch, measured).
 - **Measured at 720p in zm_repl, full ADS at 50%:** frame GPU time 2.89 ms -> 2.42 ms; the main gbuffer draw

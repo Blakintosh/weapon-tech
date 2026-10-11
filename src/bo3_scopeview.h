@@ -53,7 +53,10 @@ namespace
 		char weapon[64];
 		int size;
 		float zoom;
+		// per weapon (back=, cover=, adszoom=, forward= on the line); NaN = the scopeview_* default
+		float back, cover, adsZoom, forward;
 	};
+	float SvOr(float v, float def) { return v == v ? v : def; }
 	ScopeViewWeapon g_svWeapons[64];
 	int g_svCount;
 	bool g_svEnable = true, g_svHipFov = true, g_svDebug, g_svViewmodel;
@@ -72,11 +75,49 @@ namespace
 		v++;
 		if (strncmp(line, "scopeview=", 10) == 0)
 		{
+			// <weapon>[,<size>[,<zoom>]] then any of back=, cover=, adszoom=, forward=
 			ScopeViewWeapon w = {};
 			w.size = 0;
 			w.zoom = 1.8f;
-			int n = sscanf_s(v, "%63[^,],%d,%f", w.weapon, static_cast<unsigned>(sizeof(w.weapon)), &w.size, &w.zoom);
-			if (n < 1 || (w.size != 0 && (w.size < 64 || w.size > 4096)) || w.zoom <= 0.0f)
+			w.back = w.cover = w.adsZoom = w.forward = NAN;
+			char buf[256];
+			strncpy_s(buf, v, _TRUNCATE);
+			char *ctx = nullptr;
+			int field = 0;
+			for (char *t = strtok_s(buf, ",", &ctx); t; t = strtok_s(nullptr, ",", &ctx), field++)
+			{
+				while (*t == ' ')
+					t++;
+				if (field == 0)
+				{
+					strncpy_s(w.weapon, t, _TRUNCATE);
+					w.weapon[strcspn(w.weapon, " ")] = 0;
+					continue;
+				}
+				float f;
+				const char *eq = strchr(t, '=');
+				if (!eq)
+				{
+					if (field == 1 && sscanf_s(t, "%d", &w.size) == 1)
+						continue;
+					if (field == 2 && sscanf_s(t, "%f", &w.zoom) == 1)
+						continue;
+					return false;
+				}
+				if (sscanf_s(eq + 1, "%f", &f) != 1)
+					return false;
+				if (!strncmp(t, "back=", 5))
+					w.back = f;
+				else if (!strncmp(t, "cover=", 6) && f > 0.05f && f <= 2.0f)
+					w.cover = f;
+				else if (!strncmp(t, "adszoom=", 8) && f >= 1.0f)
+					w.adsZoom = f;
+				else if (!strncmp(t, "forward=", 8))
+					w.forward = f;
+				else
+					return false;
+			}
+			if (!w.weapon[0] || (w.size != 0 && (w.size < 64 || w.size > 4096)) || w.zoom <= 0.0f)
 				return false;
 			for (int i = 0; i < g_svCount; i++)
 				if (strcmp(g_svWeapons[i].weapon, w.weapon) == 0)
@@ -257,6 +298,7 @@ namespace
 		if (!w)
 		{
 			ScopeViewResFrame(rd, false, 0, g_svDebug);
+			SvSetShaderParams(0.0f, 0.0f);
 			if (s_owned)
 			{
 				entity = kSvNoEntity;  // released: the engine stops rendering it (the image stays in the pool)
@@ -269,7 +311,8 @@ namespace
 		int sceneH = *reinterpret_cast<const int32_t *>(rd + kSvRdHeight);
 		if (sceneH < 120 || sceneH > 8640)
 			sceneH = 1080;
-		int size = w->size ? w->size : static_cast<int>(g_svCover * sceneH + 0.5f);  // = the lens's cg04_z x the height
+		const float cover = SvOr(w->cover, g_svCover);
+		int size = w->size ? w->size : static_cast<int>(cover * sceneH + 0.5f);
 		if (size < 64)
 			size = 64;
 		void *&image = *reinterpret_cast<void **>(cam + kSvXcImage);
@@ -310,7 +353,7 @@ namespace
 		memcpy(cam, rd + kSvRdOrigin, 12);
 		const float *axis = reinterpret_cast<const float *>(rd + kSvRdAxis);  // forward first
 		for (int i = 0; i < 3; i++)
-			reinterpret_cast<float *>(cam)[i] += axis[i] * g_svForward;
+			reinterpret_cast<float *>(cam)[i] += axis[i] * SvOr(w->forward, g_svForward);
 		memcpy(cam + 12, cg + kSvCgViewAngles, 12);
 		float &camFov = *reinterpret_cast<float *>(cam + kSvXcFov);
 		// The main view: the weapon's ADS focal lengths at the hip one (times scopeview_adszoom), so the engine zooms
@@ -324,7 +367,7 @@ namespace
 				if (o->fstop[i] == *reinterpret_cast<const float *>(rd + kSvRdFStop))
 					origFocal = o->focal[i];
 			if (g_svHipFov && s_haveHip && s_hipFocal > 0.0f)
-				SvPatchOptics(*o, s_hipFocal * g_svAdsZoom);
+				SvPatchOptics(*o, s_hipFocal * SvOr(w->adsZoom, g_svAdsZoom));
 		}
 		if (ads > 0.0f && s_haveHip)
 		{
@@ -338,6 +381,7 @@ namespace
 		else
 			camFov = g_svIdleFov;
 		ScopeViewResFrame(rd, ads >= 1.0f, size, g_svDebug);
+		SvSetShaderParams(ads, static_cast<float>(size) / sceneH);
 		if (g_svDebug)
 		{
 			const double now = GameNow();
@@ -358,14 +402,16 @@ namespace
 	SvCalcWeaponPosFn g_svNextCalc;
 	void ScopeViewCalcHook(void *cg, float *placement, float *ang)
 	{
-		if (g_svEnable && g_svHipFov && cg && g_svBack != 0.0f)
+		if (g_svEnable && g_svHipFov && cg)
 		{
 			const uint8_t *ps = static_cast<const uint8_t *>(cg) + kCgPredictedPs;
-			if (ScopeViewFor(ps))
+			const ScopeViewWeapon *w = ScopeViewFor(ps);
+			const float back = w ? SvOr(w->back, g_svBack) : 0.0f;
+			if (back != 0.0f)
 			{
 				float ads = *reinterpret_cast<const float *>(ps + kPsAdsFraction);
 				ads = ads < 0.0f ? 0.0f : ads > 1.0f ? 1.0f : ads;
-				placement[4] += g_svBack * ads;  // +0x10: view-space forward (positive = away from the eye)
+				placement[4] += back * ads;  // +0x10: view-space forward (positive = away from the eye)
 			}
 		}
 		g_svNextCalc(cg, placement, ang);
@@ -399,7 +445,7 @@ namespace
 		memcpy(site + 1, &newRel, 4);
 		VirtualProtect(site + 1, 4, old, &old);
 		FlushInstructionCache(GetCurrentProcess(), site, 5);
-		Log("scopeview: the gun is pulled back %.1f units at full ADS", g_svBack);
+		Log("scopeview: gun placement hooked (scopeview_back %.1f, per weapon back= overrides)", g_svBack);
 	}
 
 	// push rax..r11 (volatile GPRs) and xmm0-3, call ScopeViewFrame(r15 = cg, ecx = local client), restore, then
@@ -487,6 +533,7 @@ namespace
 		g_svInstalled = true;
 		InstallScopeViewPullBack();
 		InstallScopeViewRes();
+		InstallScopeViewParams();
 		if (!g_svViewmodel)
 		{
 			uint8_t *vm = At<uint8_t>(kSvCallVmShadow);

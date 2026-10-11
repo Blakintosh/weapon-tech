@@ -121,6 +121,58 @@ namespace
 		Log("scopeview: %d draw call(s) redirected for the native scope view", n);
 	}
 
+	// The main view's extraCamParam code constant (0xC4; (1,1,1,1) in an extracam view, zeros in the main view): the
+	// two stores that zero it in 0x141DDDC20 (+0x1DDDE8A, 14 bytes) become a call to a stub writing ours instead,
+	// (0, 0, ADS fraction, scope view size as a fraction of the screen height), so the lens shader needs neither its
+	// full-ADS lens size (cg03_w) nor its scope view size (cg04_z). .x and .y stay 0 for stock shaders that test them.
+	constexpr uintptr_t kSvXcParamStores = 0x1DDDE8A;
+	float *g_svXcParam;
+	void InstallScopeViewParams()
+	{
+		static const uint8_t kExpect[] = {0x4C, 0x89, 0xA0, 0x40, 0x0C, 0x00, 0x00, 0x4C, 0x89, 0xA0, 0x48, 0x0C, 0x00, 0x00};
+		uint8_t *at = At<uint8_t>(kSvXcParamStores);
+		if (memcmp(at, kExpect, sizeof(kExpect)) != 0)
+		{
+			Log("scopeview: extraCamParam stores at +%zx aren't as expected; the lens uses its material's sizes", kSvXcParamStores);
+			return;
+		}
+		auto *stub = static_cast<uint8_t *>(AllocNear(reinterpret_cast<uintptr_t>(at), 0x100));
+		if (!stub)
+			return;
+		g_svXcParam = reinterpret_cast<float *>(stub + 0x40);
+		memset(g_svXcParam, 0, 16);
+		uint8_t code[] = {0x51,                                       // push rcx
+		                  0x48, 0x8B, 0x0D, 0, 0, 0, 0,               // mov rcx, [rip+param]
+		                  0x48, 0x89, 0x88, 0x40, 0x0C, 0x00, 0x00,   // mov [rax+0C40h], rcx
+		                  0x48, 0x8B, 0x0D, 0, 0, 0, 0,               // mov rcx, [rip+param+8]
+		                  0x48, 0x89, 0x88, 0x48, 0x0C, 0x00, 0x00,   // mov [rax+0C48h], rcx
+		                  0x59, 0xC3};                                // pop rcx; ret
+		int32_t r0 = static_cast<int32_t>((stub + 0x40) - (stub + 8)), r1 = static_cast<int32_t>((stub + 0x48) - (stub + 22));
+		memcpy(code + 4, &r0, 4);
+		memcpy(code + 18, &r1, 4);
+		memcpy(stub, code, sizeof(code));
+		FlushInstructionCache(GetCurrentProcess(), stub, 0x40);
+		uint8_t patch[14];
+		memset(patch, 0x90, sizeof(patch));
+		patch[0] = 0xE8;
+		const int32_t rel = static_cast<int32_t>(stub - (at + 5));
+		memcpy(patch + 1, &rel, 4);
+		DWORD old;
+		VirtualProtect(at, 14, PAGE_EXECUTE_READWRITE, &old);
+		memcpy(at, patch, 14);
+		VirtualProtect(at, 14, old, &old);
+		FlushInstructionCache(GetCurrentProcess(), at, 14);
+		Log("scopeview: the lens gets the ADS fraction and scope view size from extraCamParam");
+	}
+
+	void SvSetShaderParams(float ads, float cover)
+	{
+		if (!g_svXcParam)
+			return;
+		g_svXcParam[2] = ads < 0.0f ? 0.0f : ads > 1.0f ? 1.0f : ads;
+		g_svXcParam[3] = cover;
+	}
+
 	// ---- render thread --------------------------------------------------------------------------------------------
 	using SvDrawIdxInstFn = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, UINT, UINT, UINT, INT, UINT);
 	SvDrawIdxInstFn SvOrig(ID3D11DeviceContext *c) { return reinterpret_cast<SvDrawIdxInstFn>((*reinterpret_cast<void ***>(c))[20]); }

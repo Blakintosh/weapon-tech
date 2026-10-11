@@ -75,6 +75,11 @@ float4 lensParams3;		// scope view size (fraction of the screen height; = weapon
 cbuffer PerSceneConsts : register(b1)
 {
 	float4 adsZScale : packoffset(c25);
+#ifdef USE_EXTRACAM
+	// Bound by name to the extraCamParam code constant. weapon_tech scopeview writes the main view's as
+	// (0, 0, ADS fraction, scope view size as a fraction of the screen height); w = 0 without it
+	float4 extraCamParam : packoffset(c46);
+#endif
 }
 
 // The engine's own ADS state. CG_CalcViewValues sets adsZScale = min(1, cg_adsZScaleMax - fWeaponPosFrac^2), with
@@ -184,15 +189,23 @@ float4 ps_main(const PixelInput input, out float depth : SV_Depth) : SV_TARGET0
 	// On inverse size (which tracks the eye's distance to the eyepiece): the lens's size grows like 1/distance, so a
 	// linear size range left almost all of it to the last moment of the raise
 	float adsAmount = saturate((1.0 / hipSize - 1.0 / lensSize) / max(1.0 / hipSize - 1.0 / adsSize, 1e-3));
+#ifdef USE_EXTRACAM
+	// From weapon_tech: the engine's ADS fraction itself, whatever the lens's size on screen
+	if (extraCamParam.w > 0.0)
+		adsAmount = saturate(extraCamParam.z);
+	// Debug 8: extraCamParam, red = ADS fraction, green = scope view size
+	if (debugView > 7.5 && debugView < 8.5)
+		return float4(saturate(extraCamParam.z), saturate(extraCamParam.w), 0.0, 1.0);
+#endif
 #ifdef ADS_DEBUG
 	// Bands: red past 0.15 (the hand-over), green past 0.5, blue past 0.9
 	return float4(step(0.15, adsAmount), step(0.5, adsAmount), step(0.9, adsAmount), 1.0);
 #endif
 	// Debug 6: the same bands from the material (no recompile); 7: lens size bands, red past 0.1, green past 0.15,
 	// blue past 0.2 of screen height (to set the full-ADS lens size, cg03_w)
-	if (debugView > 6.5)
+	if (debugView > 6.5 && debugView < 7.5)
 		return float4(step(0.1, lensSize), step(0.15, lensSize), step(0.2, lensSize), 1.0);
-	if (debugView > 5.5)
+	if (debugView > 5.5 && debugView < 6.5)
 		return float4(step(0.15, adsAmount), step(0.5, adsAmount), step(0.9, adsAmount), 1.0);
 #ifdef LENS_SIZE_DEBUG
 	// Bands (fraction of screen height): red past 0.08, green past 0.11, blue past 0.14
@@ -217,9 +230,12 @@ float4 ps_main(const PixelInput input, out float depth : SV_Depth) : SV_TARGET0
 	extracamTexture1.GetDimensions(xcSize.x, xcSize.y);
 	// With its size set (cg04_z = scopeview_cover) the target spans that much of the screen's height at any scene
 	// resolution (scopeview_adsres renders the scene smaller while aimed and puts the detail back at the display's)
-	float2 span = lensParams3.x > 0.0 ? lensParams3.x * screenSize.y : xcSize;
+	float2 span = extraCamParam.w > 0.0 ? extraCamParam.w * screenSize.y : lensParams3.x > 0.0 ? lensParams3.x * screenSize.y : xcSize;
 	float2 uv = ((position.xy - screenSize * 0.5) * distortion) / span + 0.5;
 	float edge = InsideUnit(uv) ? 1.0 : 0.0;
+	// Debug 9: where the lens samples past the scope view's edge (red; raise the weapon's cover=), green inside
+	if (debugView > 8.5)
+		return float4(1.0 - edge, edge, 0.0, 1.0);
 	uv = saturate(uv);
 	view.r = extracamTexture1.SampleLevel(extracamSampler, float2(uv.x + amount, uv.y), 0).r;
 	view.g = extracamTexture1.SampleLevel(extracamSampler, uv, 0).g;
