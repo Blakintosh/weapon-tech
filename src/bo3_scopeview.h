@@ -171,7 +171,7 @@ namespace
 		g_svEntity = 0;
 		const int adsRes = g_svAdsRes;
 		g_svAdsRes = 0;
-		g_svAdsDetail = 0.7f;
+		g_svAdsDetail = 1.0f;
 		char line[256];
 		for (const char *p = text; (p = NextCfgLine(p, line, sizeof(line))) != nullptr;)
 		{

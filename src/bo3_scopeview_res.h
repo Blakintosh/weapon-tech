@@ -26,7 +26,7 @@
 namespace
 {
 	int g_svAdsRes = 0;  // scopeview_adsres: percent, 0 (or 100) = off
-	float g_svAdsDetail = 0.7f;  // scopeview_adsdetail: how much of the native detail is put back (0 = none: the lens stays upscaled)
+	float g_svAdsDetail = 1.0f;  // scopeview_adsdetail: how much of the native lens replaces the upscaled one (0 = none)
 
 	constexpr uintptr_t kSvCallResMult = 0x11715D4;  // CG view setup: call the dvar int getter for the multiplier
 	constexpr uintptr_t kSvDvarGetInt = 0x23A2AA0;
@@ -186,8 +186,8 @@ namespace
 		ID3D11ShaderResourceView *srv;
 		UINT w, h;
 	};
-	SvTarget g_svLo, g_svHi, g_svDummy;
-	ID3D11BlendState *g_svOpaque, *g_svMul;
+	SvTarget g_svLo, g_svHi, g_svDummy, g_svBase;
+	ID3D11BlendState *g_svOpaque, *g_svMul, *g_svRgb;
 	ID3D11DepthStencilState *g_svNoDepth;
 	ID3D11RasterizerState *g_svNoCull;
 	ID3D11SamplerState *g_svLinear;
@@ -226,43 +226,44 @@ namespace
 #ifndef DETAIL
 #define DETAIL 1.0
 #endif
-Texture2D<float4> hi : register(t0);
-Texture2D<float4> lo : register(t1);
-SamplerState linearClamp : register(s0);
+Texture2D<float4> hi : register(t0);    // the lens replayed at the display's size: linear colour, alpha = lens
+Texture2D<float4> base : register(t1);  // a copy of the engine's upscaled frame (display-encoded)
+Texture2D<float4> lo : register(t2);    // only its size: the scene's
 float4 vs_main(uint id : SV_VertexID) : SV_Position
 {
 	float2 p = float2((id << 1) & 2, id & 2);
 	return float4(p * float2(2, -2) + float2(-1, 1), 0, 1);
 }
-// Blended as 2 * src * dst: 0.5 leaves the pixel alone.
-// The detail is the native lens over its own blur at the scene's scale (a Gaussian of ~0.75 scene pixels, about what
-// the engine's bilinear upscale and TAA leave). Dividing by a scene-size replay instead carried that replay's
-// untreated 2x2 bilinear blocks into the result (diamond patterns on smooth gradients).
+// The lens pixels are replaced by the native replay, brought to the engine's own look by a smooth gain: the engine's
+// upscaled lens and the native replay, both blurred over ~1.25 scene pixels (so the upscale's 2x2 blocks and the
+// scene-size aliasing of the pupil edge don't survive), give per-channel display-linear / scene-linear.
+// out = native x blur(engine) / blur(native). DETAIL mixes it with the engine's own pixel (1 = all native).
 float4 ps_main(float4 pos : SV_Position) : SV_Target
 {
 	int2 p = int2(pos.xy);
 	float4 h = hi.Load(int3(p, 0));
 	if (h.a < 0.999)
-		return 0.5;
+		discard;
 	float2 size, scene;
 	hi.GetDimensions(size.x, size.y);
-	lo.GetDimensions(scene.x, scene.y);  // only its size: the scene's
-	float sigma = 0.75 * size.y / max(scene.y, 1.0);
+	lo.GetDimensions(scene.x, scene.y);
+	float sigma = 1.25 * size.y / max(scene.y, 1.0);
+	int spacing = max(1, (int)(sigma * 0.5 + 0.5));
 	float k = -0.5 / (sigma * sigma);
-	float3 sum = 0;
-	float wsum = 0;
+	float3 sb = 0, sh = 0;
 	[loop] for (int y = -4; y <= 4; y++)
 		[loop] for (int x = -4; x <= 4; x++)
 		{
-			float4 t = hi.Load(int3(clamp(p + int2(x, y), 0, int2(size) - 1), 0));
-			float w = exp(k * (x * x + y * y)) * step(0.999, t.a);  // lens pixels only
-			sum += t.rgb * w;
-			wsum += w;
+			int2 o = int2(x, y) * spacing;
+			int2 q = clamp(p + o, 0, int2(size) - 1);
+			float4 t = hi.Load(int3(q, 0));
+			float w = exp(k * dot(float2(o), float2(o))) * step(0.999, t.a);  // lens pixels only
+			sb += pow(base.Load(int3(q, 0)).rgb, 2.2) * w;
+			sh += t.rgb * w;
 		}
-	float3 l = sum / max(wsum, 1e-6);
-	float3 r = clamp((h.rgb + 1e-3) / (l + 1e-3), 0.05, 4.0);
-	// 1/2.2 for the display encoding
-	return float4(min(pow(r, DETAIL / 2.2), 2.0) * 0.5, 0.5);
+	float3 g = (sb + 1e-5) / (sh + 1e-5);
+	float3 native = pow(saturate(h.rgb * g), 1.0 / 2.2);
+	return float4(lerp(base.Load(int3(p, 0)).rgb, native, DETAIL), 1.0);
 }
 )";
 
@@ -319,6 +320,8 @@ float4 ps_main(float4 pos : SV_Position) : SV_Target
 		b.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
 		b.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
 		ok = ok && SUCCEEDED(dev->CreateBlendState(&b, &g_svMul));
+		b.RenderTarget[0].BlendEnable = FALSE;
+		ok = ok && SUCCEEDED(dev->CreateBlendState(&b, &g_svRgb));  // plain write, colour only
 		D3D11_DEPTH_STENCIL_DESC ds = {};
 		ok = ok && SUCCEEDED(dev->CreateDepthStencilState(&ds, &g_svNoDepth));
 		D3D11_RASTERIZER_DESC rs = {};
@@ -428,12 +431,33 @@ float4 ps_main(float4 pos : SV_Position) : SV_Target
 			if (dev)
 				SvCompilePs(dev), dev->Release();
 		}
+		// the engine's upscaled frame, to read while writing over it
+		{
+			ID3D11RenderTargetView *rtv = nullptr;
+			c->OMGetRenderTargets(1, &rtv, nullptr);
+			if (!rtv)
+				return;
+			D3D11_RENDER_TARGET_VIEW_DESC vd;
+			rtv->GetDesc(&vd);
+			ID3D11Resource *res = nullptr;
+			rtv->GetResource(&res);
+			rtv->Release();
+			ID3D11Device *dev = nullptr;
+			c->GetDevice(&dev);
+			const bool ok = res && dev && SvEnsure(dev, g_svBase, g_svHi.w, g_svHi.h, vd.Format, false);
+			if (ok)
+				c->CopyResource(g_svBase.tex, res);
+			if (dev) dev->Release();
+			if (res) res->Release();
+			if (!ok)
+				return;
+		}
 		ID3D11VertexShader *vs = nullptr;
 		ID3D11PixelShader *ps = nullptr;
 		c->VSGetShader(&vs, nullptr, nullptr);
 		c->PSGetShader(&ps, nullptr, nullptr);
-		ID3D11ShaderResourceView *srv[2] = {};
-		c->PSGetShaderResources(0, 2, srv);
+		ID3D11ShaderResourceView *srv[3] = {};
+		c->PSGetShaderResources(0, 3, srv);
 		ID3D11SamplerState *smp = nullptr;
 		c->PSGetSamplers(0, 1, &smp);
 		ID3D11BlendState *bs = nullptr;
@@ -450,14 +474,14 @@ float4 ps_main(float4 pos : SV_Position) : SV_Target
 		D3D11_PRIMITIVE_TOPOLOGY topo;
 		c->IAGetPrimitiveTopology(&topo);
 
-		ID3D11ShaderResourceView *ours[2] = {g_svHi.srv, g_svLo.srv};
+		ID3D11ShaderResourceView *ours[3] = {g_svHi.srv, g_svBase.srv, g_svLo.srv};
 		c->IASetInputLayout(nullptr);
 		c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 		c->VSSetShader(g_svVs, nullptr, 0);
 		c->PSSetShader(g_svPs, nullptr, 0);
-		c->PSSetShaderResources(0, 2, ours);
+		c->PSSetShaderResources(0, 3, ours);
 		c->PSSetSamplers(0, 1, &g_svLinear);
-		c->OMSetBlendState(g_svMul, bf, 0xFFFFFFFF);
+		c->OMSetBlendState(g_svRgb, bf, 0xFFFFFFFF);
 		c->OMSetDepthStencilState(g_svNoDepth, 0);
 		c->RSSetState(g_svNoCull);
 		c->Draw(3, 0);
@@ -466,7 +490,7 @@ float4 ps_main(float4 pos : SV_Position) : SV_Target
 		c->IASetPrimitiveTopology(topo);
 		c->VSSetShader(vs, nullptr, 0);
 		c->PSSetShader(ps, nullptr, 0);
-		c->PSSetShaderResources(0, 2, srv);
+		c->PSSetShaderResources(0, 3, srv);
 		c->PSSetSamplers(0, 1, &smp);
 		c->OMSetBlendState(bs, bf, mask);
 		c->OMSetDepthStencilState(dss, ref);
@@ -476,7 +500,7 @@ float4 ps_main(float4 pos : SV_Position) : SV_Target
 		c->ClearRenderTargetView(g_svLo.rtv, zero);
 		c->ClearRenderTargetView(g_svHi.rtv, zero);
 		for (IUnknown *u : {static_cast<IUnknown *>(vs), static_cast<IUnknown *>(ps), static_cast<IUnknown *>(srv[0]),
-		                    static_cast<IUnknown *>(srv[1]), static_cast<IUnknown *>(smp), static_cast<IUnknown *>(bs),
+		                    static_cast<IUnknown *>(srv[1]), static_cast<IUnknown *>(srv[2]), static_cast<IUnknown *>(smp), static_cast<IUnknown *>(bs),
 		                    static_cast<IUnknown *>(dss), static_cast<IUnknown *>(rs), static_cast<IUnknown *>(il)})
 			if (u) u->Release();
 	}

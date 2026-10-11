@@ -96,6 +96,44 @@ bool InsideUnit(float2 uv)
 	return all(uv >= 0.0) && all(uv <= 1.0);
 }
 
+// Cubic B-spline sample from four bilinear taps. The distortion map is small: bilinear made the zoom's warp piecewise
+// linear, which showed as diamond facets on smooth gradients (sky) in the scope view; the B-spline is smooth.
+float SampleSmooth(Texture2D<float> map, float2 uv)
+{
+	float2 size;
+	map.GetDimensions(size.x, size.y);
+	float2 st = uv * size - 0.5;
+	float2 i = floor(st);
+	float2 f = st - i;
+	float2 f2 = f * f, f3 = f2 * f;
+	float2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0;
+	float2 w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+	float2 w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0;
+	float2 w3 = f3 / 6.0;
+	float2 g0 = w0 + w1, g1 = w2 + w3;
+	float2 h0 = (i - 0.5 + w1 / g0) / size, h1 = (i + 1.5 + w3 / g1) / size;
+	return g0.y * (g0.x * map.SampleLevel(normalSampler, float2(h0.x, h0.y), 0) + g1.x * map.SampleLevel(normalSampler, float2(h1.x, h0.y), 0)) +
+	       g1.y * (g0.x * map.SampleLevel(normalSampler, float2(h0.x, h1.y), 0) + g1.x * map.SampleLevel(normalSampler, float2(h1.x, h1.y), 0));
+}
+
+// A soft sample: SampleSmooth over a disc of 3 texels. The eye relief masks are block compressed, and their smooth radial
+// gradients came out as diamond facets in the scope's edge falloff (worst on a bright sky); averaging over a little
+// more than a 4x4 block hides them.
+float SampleSoft(Texture2D<float> map, float2 uv)
+{
+	float2 size;
+	map.GetDimensions(size.x, size.y);
+	float2 r = 3.0 / size;
+	float v = SampleSmooth(map, uv) * 2.0;
+	[unroll] for (int i = 0; i < 8; i++)
+	{
+		float a = i * 0.785398 + 0.3927;
+		float2 d = float2(cos(a), sin(a));
+		v += SampleSmooth(map, uv + d * r) + SampleSmooth(map, uv + d * r * 0.5);
+	}
+	return v / 18.0;
+}
+
 // A 1D lookup across the texture's width (the tile-both sampler would wrap at the ends, so stay a texel inside)
 float3 Lookup(Texture2D<float4> map, float u)
 {
@@ -215,7 +253,7 @@ float4 ps_main(const PixelInput input, out float depth : SV_Depth) : SV_TARGET0
 	float lens = 1.0 - saturate(clearView);
 
 	// Zoom and distort, as distorted_scope
-	float distortion = lerp(1.0, distortionMap.Sample(normalSampler, texCoord), lens);
+	float distortion = lerp(1.0, SampleSmooth(distortionMap, texCoord), lens);
 	float zoom = lerp(1.0, zoomAmount, lens);
 #ifdef NO_ZOOM
 	distortion = 1.0;
@@ -271,7 +309,7 @@ float4 ps_main(const PixelInput input, out float depth : SV_Depth) : SV_TARGET0
 
 	// Exit pupil: vignette times the eye relief mask, slid by the eye offset. The tunnel: far from the eyepiece
 	// (small lens on screen) the pupil is small, and it opens to the full relief scale at full ADS.
-	float vignette = vignetteMap.Sample(normalSampler, texCoord);
+	float vignette = SampleSmooth(vignetteMap, texCoord);
 	// Eye relief scale grows the mask so its clear area can match a larger reticle opening (0 means 1)
 	// Squared so the view stays a peephole for most of the raise and opens up at the end
 	float reliefScale = (eyeReliefScale > 0.0 ? eyeReliefScale : 1.0) * lerp(0.3, 1.0, adsAmount * adsAmount);
@@ -291,12 +329,21 @@ float4 ps_main(const PixelInput input, out float depth : SV_Depth) : SV_TARGET0
 	float3 tubeEnd = toLensCentre * (TUBE_LENGTH * length(T) / max(abs(dot(toLensCentre, N)), 0.05));
 	// Negated: the far opening shows on the side the tube points towards
 	float2 tubeOffset = -float2(dot(tubeEnd, T) / dot(T, T), dot(tubeEnd, B) / dot(B, B));
+#ifdef USE_EXTRACAM
+	// The frame above comes from derivatives, constant over each triangle; the lens meshes aren't flat, so the offset
+	// jumped from triangle to triangle and the relief mask's falloff showed the triangulation (diamond facets, worst
+	// over a bright sky). At full ADS the eye is centred and the offset should be ~0 anyway, so with the engine's ADS
+	// fraction from weapon_tech it fades out over the end of the raise (the crescent still comes in while raising).
+	// The stock thermal_scope vertex shader's normal / tangent outputs don't line up with the lens (no smooth frame).
+	if (extraCamParam.w > 0.0)
+		tubeOffset *= 1.0 - smoothstep(0.75, 1.0, saturate(extraCamParam.z));
+#endif
 #ifdef SCREEN_OFFSET
 	// The old way: the screen centre (aim point) on the lens, which ignores the scope's own angle
 	tubeOffset = eyeOffset;
 #endif
 	float2 reliefUv = (texCoord - 0.5 - tubeOffset * eyeReliefStrength) / reliefScale + 0.5;
-	float relief = InsideUnit(reliefUv) ? eyeReliefMap.Sample(normalSampler, reliefUv) : eyeReliefMap.Sample(normalSampler, float2(0.0, 0.0));
+	float relief = InsideUnit(reliefUv) ? SampleSoft(eyeReliefMap, reliefUv) : eyeReliefMap.Sample(normalSampler, float2(0.0, 0.0));
 #ifdef NO_RELIEF
 	relief = 1.0;
 #endif

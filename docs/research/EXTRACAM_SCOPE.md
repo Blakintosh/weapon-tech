@@ -347,3 +347,21 @@ body fill much of the scope view, with the camera 24 units ahead.
   - the cull context's main-view flag (0x141DB9A81, rbp-0x44 -> +0x5C): it gates Umbra light occlusion, not models.
 - Default forward is now 40. The trade-off: nothing nearer than that shows in the scope.
 - A per-view near plane, or finding where the main view routes depth-hack DObjs, would avoid it.
+
+**The remaining facets were the lens shader's eye relief, not the composite** (present at 100% too, fixed to the lens
+UV, not the scene). Bisected with defines:
+- With the reticle off: still there. With the vignette off: still there. With the relief off: gone.
+- With the relief on but its tube offset forced to 0: gone. So it's the offset, not the texture.
+- The offset's frame comes from screen-space derivatives, constant per triangle, and the india's lens mesh isn't
+  flat. So the offset jumped per triangle, amplified by the 3-diameter virtual tube.
+- The stock thermal_scope vertex shader's tangent and normal outputs don't line up with the lens (dot ~0), so there
+  is no smooth frame to use instead.
+- Fix: with weapon_tech's ADS fraction, the offset fades out over the last quarter of the raise; at full ADS the eye
+  is centred.
+- The texture itself (model_export/tbd/iw8/common/images/i_weapon_ads_scope_lens_r.png, 1024^2, BC4 "compressed")
+  has faint block steps baked into its near-black tail from the IW8 rip; they didn't show here.
+
+**The composite now replaces the lens** instead of multiplying in detail:
+out = native x blur(engine) / blur(native), with both blurs over ~1.25 scene pixels, in display-linear. That's read
+from a copy of the upscale target. The engine's upscale blocks and the scene-size aliasing of the pupil edge don't
+survive, and the engine's tonemap still sets the look.
