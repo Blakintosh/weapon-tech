@@ -611,7 +611,10 @@ namespace
 		const bool fresh = variant != f.variant || dobj != f.dobj || tree != f.tree || xa != f.xa || f.gen != g_perfGen;
 		if (fresh)
 		{
-			const bool newGun = variant != f.variant || dobj != f.dobj;
+			// Not the DObj: BO3 swaps the viewmodel DObj (vm+0x0) at ADS-in completion and ADS-out start while the tree and
+			// its XAnim_s stay, and zeroing the fades there would dip every faded layer (empty, bullets) at each transition.
+			// The rebind checks below still run on any change.
+			const bool newGun = variant != f.variant || tree != f.tree;
 			if (g_slotsDebug)
 				Log("slots: re-check: variant %d->%d dobj %p->%p tree %p->%p xa %p->%p gen %u->%u", f.variant, variant, f.dobj, dobj, f.tree,
 				    tree, f.xa, xa, f.gen, g_perfGen);
