@@ -29,8 +29,10 @@
 //                                          (a script's SetExtraCam already anchored it)
 //   scopeview_viewmodel=0|1                1: the scope view draws the gun too (default 0: it doesn't, which at
 //                                          high zoom put magnified gun parts in the lens)
-//   scopeview_forward=<units>              the scope view starts this far ahead of the eye, at the objective lens
-//                                          (default 24), so the gun's own scope and barrel are behind it
+//   scopeview_forward=<units>              the scope view starts this far ahead of the eye (on the view axis, so the
+//                                          aim point is unchanged), so the gun is behind it: in the scope view the
+//                                          gun is drawn as world geometry. Default 40: at 24 the india's bolt cycle
+//                                          swung the gun into view. Anything nearer than this is not in the scope
 //   scopeview_debug=0|1                    log the extracam state once a second while the weapon is held
 //
 // How: CG_DrawActiveFrame copies each extracam's entity pose into its entry (0x140605D70), then decides whether an
@@ -60,7 +62,7 @@ namespace
 	ScopeViewWeapon g_svWeapons[64];
 	int g_svCount;
 	bool g_svEnable = true, g_svHipFov = true, g_svDebug, g_svViewmodel;
-	float g_svAdsZoom = 1.0f, g_svIdleFov = 0.5f, g_svForward = 24.0f, g_svBack = 0.0f, g_svCover = 0.6f;
+	float g_svAdsZoom = 1.0f, g_svIdleFov = 0.5f, g_svForward = 40.0f, g_svBack = 0.0f, g_svCover = 0.6f;
 	int g_svEntity = 0;
 	bool g_svInstalled;
 
@@ -140,7 +142,7 @@ namespace
 		if (strncmp(line, "scopeview_back=", 15) == 0)
 			return sscanf_s(v, "%f", &g_svBack) == 1;
 		if (strncmp(line, "scopeview_adsdetail=", 20) == 0)
-			return g_svAdsDetail = atoi(v) != 0, true;
+			return sscanf_s(v, "%f", &g_svAdsDetail) == 1 && g_svAdsDetail >= 0.0f && g_svAdsDetail <= 2.0f;
 		if (strncmp(line, "scopeview_adsres=", 17) == 0)
 			return sscanf_s(v, "%d", &g_svAdsRes) == 1 && g_svAdsRes >= 0 && g_svAdsRes <= 100;
 		if (strncmp(line, "scopeview_cover=", 16) == 0)
@@ -165,11 +167,11 @@ namespace
 		SvRestoreOptics();  // re-patched from the new lines on the next frame
 		g_svCount = 0;
 		g_svHipFov = true, g_svDebug = false;
-		g_svAdsZoom = 1.0f, g_svIdleFov = 0.5f, g_svForward = 24.0f, g_svBack = 0.0f, g_svCover = 0.6f;
+		g_svAdsZoom = 1.0f, g_svIdleFov = 0.5f, g_svForward = 40.0f, g_svBack = 0.0f, g_svCover = 0.6f;
 		g_svEntity = 0;
 		const int adsRes = g_svAdsRes;
 		g_svAdsRes = 0;
-		g_svAdsDetail = true;
+		g_svAdsDetail = 0.7f;
 		char line[256];
 		for (const char *p = text; (p = NextCfgLine(p, line, sizeof(line))) != nullptr;)
 		{
@@ -485,6 +487,9 @@ namespace
 	// 0 GBUFFER_DEPTH_HACK, 1 GBUFFER_DEPTH_HACK_DECAL, 14 DEPTH_HACK, 15 DEPTH_HACK_SSS, 21 VIEWMODEL_FX,
 	// 22 VIEWMODEL_TRANS, 23 VIEWMODEL_POST_BLUR. Every consumer skips an empty list, and the shadow merge gets
 	// nothing. The main view's flag is 0, so it goes straight on.
+	// This doesn't keep the gun out of the scope view: there the viewmodel isn't depth-hacked, it is drawn with the
+	// world (seen during the india's bolt cycle), and hiding its bones would hide it in both views (they are applied
+	// at skinning, once a frame). scopeview_forward (the camera ahead of the gun) is what keeps it out.
 	constexpr uintptr_t kSvCallVmShadow = 0x1DE18EB, kSvVmShadowMerge = 0x1DDBC30;
 	void BuildNoViewmodelStub(uint8_t *t, void *target)
 	{

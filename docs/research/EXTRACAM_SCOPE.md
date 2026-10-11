@@ -326,3 +326,24 @@ picture. Section 5 (b)'s "overwrite refdef +0x78/+0x7C/+0x84" is wrong for the s
 
 **Asset loop note:** `bo3h relink` only links. GDT edits need `gdtdb.exe /update` first (from Git Bash:
 `MSYS_NO_PATHCONV=1`, or `/update` becomes a path). Shader edits are picked up by the link alone.
+
+## 12. Artifacts and the gun in the scope view (2026-10-11)
+
+**Diamond and block artifacts with scopeview_adsres.** The composite divided the native lens replay by a
+scene-size replay, bilinearly upscaled. That replay has no TAA, so its 2x2 blocks came through, inverted, onto smooth
+gradients.
+- The composite now divides by the native replay's own Gaussian blur, at ~0.75 scene pixels (9x9 taps, lens pixels
+  only), and the scene-size replay is gone.
+- Strength is `scopeview_adsdetail` (default 0.7; recompiled live). Lens sharpness at 50% (mean absolute Laplacian):
+  native 9.3, 0.8 -> 11.2, 1.0 -> 12.9. Smooth walls show no pattern.
+
+**The gun flickering into the scope.** Reproduced in an ADS burst: during the india's bolt cycle the gun and scope
+body fill much of the scope view, with the camera 24 units ahead.
+- In the extracam the viewmodel is drawn with the world, not in the depth-hack lists, so the list-emptying stub at
+  0x141DE18EB does nothing for it.
+- The camera 60 or 40 units ahead: clean through two fire and bolt cycles.
+- Other routes, not taken:
+  - hiding the DObj's bones: applied at skinning, once a frame, so it would hide the gun in both views;
+  - the cull context's main-view flag (0x141DB9A81, rbp-0x44 -> +0x5C): it gates Umbra light occlusion, not models.
+- Default forward is now 40. The trade-off: nothing nearer than that shows in the scope.
+- A per-view near plane, or finding where the main view routes depth-hack DObjs, would avoid it.

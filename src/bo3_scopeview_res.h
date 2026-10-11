@@ -26,7 +26,7 @@
 namespace
 {
 	int g_svAdsRes = 0;  // scopeview_adsres: percent, 0 (or 100) = off
-	bool g_svAdsDetail = true;  // scopeview_adsdetail: the native scope view put back (0 = the lens stays upscaled, for A/B)
+	float g_svAdsDetail = 0.7f;  // scopeview_adsdetail: how much of the native detail is put back (0 = none: the lens stays upscaled)
 
 	constexpr uintptr_t kSvCallResMult = 0x11715D4;  // CG view setup: call the dvar int getter for the multiplier
 	constexpr uintptr_t kSvDvarGetInt = 0x23A2AA0;
@@ -223,6 +223,9 @@ namespace
 	}
 
 	const char kSvShader[] = R"(
+#ifndef DETAIL
+#define DETAIL 1.0
+#endif
 Texture2D<float4> hi : register(t0);
 Texture2D<float4> lo : register(t1);
 SamplerState linearClamp : register(s0);
@@ -231,43 +234,81 @@ float4 vs_main(uint id : SV_VertexID) : SV_Position
 	float2 p = float2((id << 1) & 2, id & 2);
 	return float4(p * float2(2, -2) + float2(-1, 1), 0, 1);
 }
-// Blended as 2 * src * dst: 0.5 leaves the pixel alone
+// Blended as 2 * src * dst: 0.5 leaves the pixel alone.
+// The detail is the native lens over its own blur at the scene's scale (a Gaussian of ~0.75 scene pixels, about what
+// the engine's bilinear upscale and TAA leave). Dividing by a scene-size replay instead carried that replay's
+// untreated 2x2 bilinear blocks into the result (diamond patterns on smooth gradients).
 float4 ps_main(float4 pos : SV_Position) : SV_Target
 {
-	float4 h = hi.Load(int3(pos.xy, 0));
-	float2 size;
-	hi.GetDimensions(size.x, size.y);
-	float4 l = lo.SampleLevel(linearClamp, pos.xy / size, 0);
-	if (h.a < 0.999 || l.a < 0.999)
+	int2 p = int2(pos.xy);
+	float4 h = hi.Load(int3(p, 0));
+	if (h.a < 0.999)
 		return 0.5;
-	float3 r = clamp((h.rgb + 1e-3) / (l.rgb + 1e-3), 0.05, 4.0);
-	// 1/2.2 for the display encoding, x0.75: the engine's TAA leaves its upscaled lens a little softer than our
-	// scene-size replay, so the full ratio over-sharpened (Laplacian 10.3 vs 7.5 native)
-	return float4(min(pow(r, 0.75 / 2.2), 2.0) * 0.5, 0.5);
+	float2 size, scene;
+	hi.GetDimensions(size.x, size.y);
+	lo.GetDimensions(scene.x, scene.y);  // only its size: the scene's
+	float sigma = 0.75 * size.y / max(scene.y, 1.0);
+	float k = -0.5 / (sigma * sigma);
+	float3 sum = 0;
+	float wsum = 0;
+	[loop] for (int y = -4; y <= 4; y++)
+		[loop] for (int x = -4; x <= 4; x++)
+		{
+			float4 t = hi.Load(int3(clamp(p + int2(x, y), 0, int2(size) - 1), 0));
+			float w = exp(k * (x * x + y * y)) * step(0.999, t.a);  // lens pixels only
+			sum += t.rgb * w;
+			wsum += w;
+		}
+	float3 l = sum / max(wsum, 1e-6);
+	float3 r = clamp((h.rgb + 1e-3) / (l + 1e-3), 0.05, 4.0);
+	// 1/2.2 for the display encoding
+	return float4(min(pow(r, DETAIL / 2.2), 2.0) * 0.5, 0.5);
 }
 )";
 
+	using D3DCompileFn = HRESULT(WINAPI *)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT,
+	                                       ID3DBlob **, ID3DBlob **);
+	D3DCompileFn g_svCompile = [] {
+		HMODULE dc = LoadLibraryA("d3dcompiler_47.dll");
+		return dc ? reinterpret_cast<D3DCompileFn>(GetProcAddress(dc, "D3DCompile")) : nullptr;
+	}();
+	float g_svPsDetail = -1.0f;  // the strength g_svPs was compiled with (scopeview_adsdetail is live)
+
+	bool SvCompilePs(ID3D11Device *dev)
+	{
+		char v[32];
+		sprintf_s(v, "%.3f", g_svAdsDetail);
+		const D3D_SHADER_MACRO defs[] = {{"DETAIL", v}, {nullptr, nullptr}};
+		ID3DBlob *ps = nullptr, *err = nullptr;
+		g_svPsDetail = g_svAdsDetail;  // tried once per value, even if it fails
+		if (!g_svCompile || FAILED(g_svCompile(kSvShader, sizeof(kSvShader) - 1, "scopeview", defs, nullptr, "ps_main", "ps_5_0", 0, 0, &ps, &err)))
+		{
+			Log("scopeview: composite shader: %s", err ? static_cast<const char *>(err->GetBufferPointer()) : "no d3dcompiler_47.dll");
+			return false;
+		}
+		ID3D11PixelShader *n = nullptr;
+		const bool ok = SUCCEEDED(dev->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, &n));
+		ps->Release();
+		if (ok)
+		{
+			if (g_svPs)
+				g_svPs->Release();
+			g_svPs = n;
+			g_svPsDetail = g_svAdsDetail;
+		}
+		return ok;
+	}
+
 	bool SvCreateShared(ID3D11Device *dev)
 	{
-		using D3DCompileFn = HRESULT(WINAPI *)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT,
-		                                       UINT, ID3DBlob **, ID3DBlob **);
-		HMODULE dc = LoadLibraryA("d3dcompiler_47.dll");
-		auto compile = dc ? reinterpret_cast<D3DCompileFn>(GetProcAddress(dc, "D3DCompile")) : nullptr;
-		if (!compile)
+		ID3DBlob *vs = nullptr, *err = nullptr;
+		if (!g_svCompile || FAILED(g_svCompile(kSvShader, sizeof(kSvShader) - 1, "scopeview", nullptr, nullptr, "vs_main", "vs_5_0", 0, 0, &vs, &err)))
 		{
-			Log("scopeview: no d3dcompiler_47.dll; the scope view stays at the scene's resolution");
+			Log("scopeview: composite shader: %s", err ? static_cast<const char *>(err->GetBufferPointer()) : "no d3dcompiler_47.dll");
 			return false;
 		}
-		ID3DBlob *vs = nullptr, *ps = nullptr, *err = nullptr;
-		if (FAILED(compile(kSvShader, sizeof(kSvShader) - 1, "scopeview", nullptr, nullptr, "vs_main", "vs_5_0", 0, 0, &vs, &err)) ||
-		    FAILED(compile(kSvShader, sizeof(kSvShader) - 1, "scopeview", nullptr, nullptr, "ps_main", "ps_5_0", 0, 0, &ps, &err)))
-		{
-			Log("scopeview: composite shader: %s", err ? static_cast<const char *>(err->GetBufferPointer()) : "compile failed");
-			return false;
-		}
-		bool ok = SUCCEEDED(dev->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &g_svVs)) &&
-		          SUCCEEDED(dev->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, &g_svPs));
-		vs->Release(), ps->Release();
+		bool ok = SUCCEEDED(dev->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &g_svVs)) && SvCompilePs(dev);
+		vs->Release();
 		D3D11_BLEND_DESC b = {};
 		b.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
 		ok = ok && SUCCEEDED(dev->CreateBlendState(&b, &g_svOpaque));
@@ -349,8 +390,6 @@ float4 ps_main(float4 pos : SV_Position) : SV_Target
 		c->PSGetShaderResources(0, 1, &t0);
 
 		c->OMSetBlendState(g_svOpaque, bf, 0xFFFFFFFF);
-		c->OMSetRenderTargets(1, &g_svLo.rtv, nullptr);
-		SvOrig(c)(c, idx, inst, start, base, startInst);
 
 		D3D11_VIEWPORT hv = vp[0];
 		const float sx = dw / vp[0].Width, sy = dh / vp[0].Height;
@@ -382,6 +421,13 @@ float4 ps_main(float4 pos : SV_Position) : SV_Target
 	// After the engine's upscale: multiply in the lost detail
 	void SvComposite(ID3D11DeviceContext *c)
 	{
+		if (g_svPsDetail != g_svAdsDetail)
+		{
+			ID3D11Device *dev = nullptr;
+			c->GetDevice(&dev);
+			if (dev)
+				SvCompilePs(dev), dev->Release();
+		}
 		ID3D11VertexShader *vs = nullptr;
 		ID3D11PixelShader *ps = nullptr;
 		c->VSGetShader(&vs, nullptr, nullptr);
@@ -440,7 +486,7 @@ float4 ps_main(float4 pos : SV_Position) : SV_Target
 	{
 		SvOrig(c)(c, idx, inst, start, base, startInst);
 		g_svDbgDraws++;
-		if (g_svD3DFailed || !g_svResOverride || !g_svAdsDetail)
+		if (g_svD3DFailed || !g_svResOverride || g_svAdsDetail <= 0.0f)
 			return;
 		// The lens: the extracam's view at t12
 		ID3D11ShaderResourceView *t12 = nullptr;

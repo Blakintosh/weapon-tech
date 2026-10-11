@@ -578,11 +578,11 @@ addresses: `docs/research/EXTRACAM_SCOPE.md`.
 | `scopeview_adszoom=` | factor, 1 or more | 1 | With hipfov: the main view still zooms this much while aimed (1.2 = 20%). |
 | `scopeview_back=` | units | 0 | With hipfov: at full ADS the gun sits this much farther from the eye (negative = nearer), which sets the scope's size on screen. |
 | `scopeview_adsres=` | percent | 0 (off) | At full ADS the world renders at this scene resolution (the engine's own resolution percent, upscaled as usual), and the scope view is put back at native resolution after the upscale (see below). Load time to install; the value is live. |
-| `scopeview_adsdetail=` | 0 / 1 | 1 | With adsres: 0 leaves the lens upscaled too (for comparing). |
+| `scopeview_adsdetail=` | 0..2 | 0.7 | With adsres: how much of the native detail is put back (0 = none, the lens stays upscaled). The detail is the native lens over its own blur at the scene's scale; 1 over-sharpens a little next to native. |
 | `scopeview_idlefov=` | degrees | 0.5 | The extracam's FOV out of ADS. It keeps rendering, so its render targets stay allocated (no hitch on the next ADS), but culls almost everything. |
 | `scopeview_entity=` | entity number, or -1 | 0 | The entity the extracam is anchored to. The engine only runs an extracam whose entity is valid; -1 leaves it to a script's `SetExtraCam`. |
-| `scopeview_forward=` | units | 24 | The scope view starts this far ahead of the eye, at the objective lens, so the gun's own scope and barrel are behind it. |
-| `scopeview_viewmodel=` | 0 / 1 | 0 | 0: the scope view's viewmodel draw lists are emptied. The india's scope still showed until the camera moved forward, so `scopeview_forward` is what keeps the gun out. Load time only. |
+| `scopeview_forward=` | units | 40 | The scope view starts this far ahead of the eye, on the view axis (the aim point is unchanged), so the gun is behind it: in the scope view the gun is drawn with the world. At 24 the india's bolt cycle swung the gun into the scope. Anything nearer than this doesn't show in the scope (e.g. a wall you're pressed against). |
+| `scopeview_viewmodel=` | 0 / 1 | 0 | 0: the scope view's depth-hack viewmodel lists are emptied. That doesn't keep the gun out (in the scope view it is drawn with the world); `scopeview_forward` does. Load time only. |
 | `scopeview_debug=` | 0 / 1 | 0 | Log the extracam's state once a second while the weapon is held. |
 
 All keys but `scopeview_viewmodel` are live (re-read when the cfg changes); a weapon only gets the scope view if
