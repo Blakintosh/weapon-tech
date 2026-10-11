@@ -13,12 +13,12 @@ namespace
 	enum WtFeature
 	{
 		kFtAdditives, kFtAmmoHide, kFtKick, kFtKickReturn, kFtCamera, kFtLocomotion, kFtInspect, kFtLastShot,
-		kFtEmptyMelee, kFtInterrupts, kFtSegReload, kFtSlide, kFtVmFov, kFtIk, kFtStencil, kFtCount
+		kFtEmptyMelee, kFtInterrupts, kFtSegReload, kFtSlide, kFtVmFov, kFtIk, kFtStencil, kFtScopeView, kFtCount
 	};
 	const char *const kFtNames[kFtCount] = {"additives", "ammo_hide", "kick", "kick_return", "camera", "locomotion", "inspect",
 	                                        "last_shot", "empty_melee", "interrupts", "segreload", "slide", "vmfov", "ik",
-	                                        "stencil"};
-	int8_t g_feat[kFtCount] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};  // -1 not in [features], 0 off, 1 on
+	                                        "stencil", "scopeview"};
+	int8_t g_feat[kFtCount] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};  // -1 not in [features], 0 off, 1 on
 	char g_featValue[kFtCount][16];  // last_shot / vmfov: the value as written
 	bool g_featGated;                // ApplyFeatureGates ran (the live reloads check FeatOff from then on)
 	bool g_cfgSectioned;             // the cfg had [sections] (format v2)
@@ -60,7 +60,7 @@ namespace
 			return true;
 		}
 		Log("weapon_tech: [features] has no feature '%s' (ignored; the features are: additives ammo_hide kick kick_return "
-		    "camera locomotion inspect last_shot empty_melee interrupts segreload slide vmfov ik stencil)", name);
+		    "camera locomotion inspect last_shot empty_melee interrupts segreload slide vmfov ik stencil scopeview)", name);
 		return true;
 	}
 

@@ -42,6 +42,7 @@
 #include "bo3_retail.h"
 #include "bo3_crashlog.h"
 #include "bo3_stencil.h"
+#include "bo3_scopeview.h"
 
 namespace
 {
@@ -151,6 +152,14 @@ namespace
 			}
 			if (known)
 				continue;
+			if (!ParseScopeViewLine(line, known))  // scopeview* (bo3_scopeview.h)
+			{
+				g_wtBadLines++;
+				Log("scopeview: bad config line '%s'", line);
+				continue;
+			}
+			if (known)
+				continue;
 			if (!ParseStencilLine(line, known))  // stencil= (bo3_stencil.h)
 			{
 				g_wtBadLines++;
@@ -248,6 +257,8 @@ namespace
 		}
 		if (g_feat[kFtStencil] >= 0)
 			g_stencilEnable = FeatOn(kFtStencil);
+		if (FeatOff(kFtScopeView))
+			g_svEnable = false;
 	}
 
 	// Distinct weapon names among the first n items (structs that start with char weapon[64]).
@@ -318,6 +329,7 @@ namespace
 			add(" vmfov:%s", g_vm.mode == kVmMw ? "mw" : "off");
 		onoff("ik", g_ikEnable || (g_ikWeaponCount && g_ikDebug), g_ikWeaponCount);
 		onoff("stencil", g_stencilEnable, -1);
+		onoff("scopeview", g_svEnable && g_svCount, g_svCount);
 		Log("weapon_tech: features (%s):%s", g_cfgSectioned ? "format v2, [features] applied" : "flat cfg", out);
 	}
 
@@ -585,6 +597,8 @@ namespace
 		InstallInterrupt();  // IW-style raise / reload / rechamber interrupts (bo3_interrupt.h)
 		InstallSlide();      // MW2019 slide, only with slide_enable=1 (bo3_slide.h)
 		InstallVmFov();      // viewmodel FOV pin, only with vmfov= on (bo3_vmfov.h); after InstallAdditives: chains its gun hook
+		if (g_svEnable)
+			InstallScopeView();  // scope as a second view, only with scopeview= lines (bo3_scopeview.h)
 		g_wtActive = g_additiveHooked;
 		if (g_wtSource == CfgSource::File && !g_additiveHooked)
 			Log("weapon_tech: live tuning OFF after all: the anim hook isn't in (no anim-hook feature configured, or it "

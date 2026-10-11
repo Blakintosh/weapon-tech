@@ -34,6 +34,7 @@ slide       = off     # map-wide
 vmfov       = off     # off | mw | <deg>
 ik          = off     # experimental
 stencil     = off     # scope lenses can stencil-cut the gun (section 11)
+scopeview   = off     # experimental: the scope renders as a second view (section 12)
 
 [inspect]
 key  = I              # short for inspect_key
@@ -99,6 +100,7 @@ wtFireTimeMs = 80
 | `vmfov` | off / mw / <deg> | the mode, as `vmfov=` | `vmfov=off` |
 | `ik` | on / off | `ik_enable=1` | no IK lines at all (no hooks) |
 | `stencil` | on / off | `stencil=1` | `stencil=0` |
+| `scopeview` | on / off | the `scopeview=` lines | no scope view |
 
 A feature `[features]` doesn't name keeps the old keys' behaviour, so a file without `[features]` works as it always
 did. Each `*_enable` key maps onto its feature: `cfg_migrate.py` folds them into `[features]`. The A/B switches that fade
@@ -558,6 +560,29 @@ forced stencil instead of the masked parts' test, and camos show through the len
 
 It replaces stub_boot's `stencil=1` and T7Overcharged's stencil override (Enhanced only). Running either alongside it is
 harmless: a patched state map rebuilds to the same state.
+
+---
+
+## 12. Scope view (experimental): `[scopeview]` (bo3_scopeview.h)
+
+Enhanced only, proof of concept. A scoped weapon's magnified view renders through BO3's extracam: a second scene
+view in the same frame, into a fixed-size target. The main view keeps the hip FOV while aimed, and the lens shows the
+second view. Research and engine addresses: `docs/research/EXTRACAM_SCOPE.md`.
+
+| Key | Values | Default | Effect |
+|---|---|---|---|
+| `scopeview=` | `<weapon>[,<size>[,<zoom>]]` | size 512, zoom 1.8 | The weapon's scope renders as a second view into a `<size>` x `<size>` target. `<zoom>` must equal its lens material's Zoom (`cg01_z`). |
+| `scopeview_hipfov=` | 0 / 1 | 1 | 1: the main view stays at the hip FOV while aimed. |
+| `scopeview_idlefov=` | degrees | 0.5 | The extracam's FOV out of ADS. It keeps rendering, so its render targets stay allocated (no hitch on the next ADS), but culls almost everything. |
+| `scopeview_entity=` | entity number, or -1 | 0 | The entity the extracam is anchored to. The engine only runs an extracam whose entity is valid; -1 leaves it to a script's `SetExtraCam`. |
+| `scopeview_forward=` | units | 24 | The scope view starts this far ahead of the eye, at the objective lens, so the gun's own scope and barrel are behind it. |
+| `scopeview_viewmodel=` | 0 / 1 | 0 | 0: the scope view's viewmodel draw lists are emptied. The india's scope still showed until the camera moved forward, so `scopeview_forward` is what keeps the gun out. |
+| `scopeview_debug=` | 0 / 1 | 0 | Log the extracam's state once a second while the weapon is held. |
+
+The lens needs the material type `blak_scope_lens_extracam` (kit/share/raw): `blak_scope_lens` with the view taken
+from `extracamTexture1`, and the same fields. The weapon's own ADS zoom (`adsZoom*_focalLength`) still sets the
+magnification: the extracam's frustum is the ADS view divided by Zoom. For a blur around the scope, set the weapon's
+`adsScopeBlurAmount` and `adsScopeBlurStart`.
 
 ---
 

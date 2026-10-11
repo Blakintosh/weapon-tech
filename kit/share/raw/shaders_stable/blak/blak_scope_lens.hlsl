@@ -23,6 +23,10 @@
     the rest the scene lookup (colorMap07) by luminance.
 
     Hip: the techset blends, and outside the exit pupil the lens is see-through so the lit hip lens mesh shows.
+
+    USE_EXTRACAM (blak_scope_lens_extracam): the scope view comes from extracam 0 instead of the zoomed main view.
+    weapon_tech's scopeview renders it as a second scene view with a square frustum of the ADS view / Zoom, covering
+    the screen height, and keeps the main view at the hip FOV, so the zoom is in the extracam's FOV, not here.
 */
 
 SamplerState normalSampler : register(s3);
@@ -39,6 +43,12 @@ Texture2D<float4> sceneLookup : register(t8);
 Texture2D<float4> sonarTexture : register(t9);
 Texture2D<float4> sonarDepthTexture : register(t10);
 Texture2D<float4> sceneDepthTexture : register(t11);
+#ifdef USE_EXTRACAM
+// The extracam's frustum covers this many screen heights (weapon_tech kSvCover in bo3_scopeview.h)
+#define SCOPEVIEW_COVER 1.6
+Texture2D<float4> extracamTexture1 : register(t12);
+SamplerState extracamSampler : register(s4);
+#endif
 
 // Packed into float4s, declared first and in the same order as the techset
 float4 lensParams;		// zoom amount, clear view, eye relief slide, dirt strength
@@ -191,12 +201,20 @@ float4 ps_main(const PixelInput input, out float depth : SV_Depth) : SV_TARGET0
 	zoom = 1.0;
 #endif
 	float amount = pow(1 - distortion, 3.0) * 0.1;
-	float2 uv = saturate(((screenUv * 2 - 1) * zoom * distortion) * 0.5 + 0.5);
-
 	float3 view;
+#ifdef USE_EXTRACAM
+	// The extracam spans SCOPEVIEW_COVER screen heights; x is scaled by the screen aspect (its frustum is square)
+	float2 ndc = float2((screenUv.x * 2 - 1) * screenSize.x / screenSize.y, screenUv.y * 2 - 1) / SCOPEVIEW_COVER;
+	float2 uv = saturate((ndc * distortion) * 0.5 + 0.5);
+	view.r = extracamTexture1.Sample(extracamSampler, float2(uv.x + amount, uv.y)).r;
+	view.g = extracamTexture1.Sample(extracamSampler, uv).g;
+	view.b = extracamTexture1.Sample(extracamSampler, float2(uv.x - amount, uv.y)).b;
+#else
+	float2 uv = saturate(((screenUv * 2 - 1) * zoom * distortion) * 0.5 + 0.5);
 	view.r = sceneTexture.Sample(normalSampler, float2(uv.x + amount, uv.y)).r;
 	view.g = sceneTexture.Sample(normalSampler, uv).g;
 	view.b = sceneTexture.Sample(normalSampler, float2(uv.x - amount, uv.y)).b;
+#endif
 	view *= (1.0 - amount * 0.5);
 	if (thermalMode > 0.5)
 		view = lerp(view, ThermalView(view, uv, screenSize), lens);
