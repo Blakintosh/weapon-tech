@@ -19,6 +19,9 @@
 //                                          not at all; 1.2 = 20%)
 //   scopeview_back=<units>                 with hipfov: at full ADS the gun is this much farther from the eye
 //                                          (default 0; negative = nearer), for the scope's size on screen
+//   scopeview_adsres=<percent>             the world renders at this scene resolution at full ADS (default 0 = off),
+//                                          the scope view still native (bo3_scopeview_res.h); the lens material's
+//                                          scope view size (cg04_z) must equal scopeview_cover
 //   scopeview_idlefov=<deg>                extracam FOV out of ADS (default 0.5): it keeps rendering, so its render
 //                                          targets stay allocated (no hitch on the next ADS), but culls everything
 //   scopeview_entity=<n>                   the entity the extracam is anchored to (default 0, the local player); the
@@ -41,6 +44,7 @@
 //   - gives the extracam the weapon's own ADS view (tangent ~ 1 / focal length) / zoom over size / scene height half
 //     screen heights (square target, square frustum at the default aspect dvar 0x00D31D5F = 1)
 #include <cmath>
+#include "bo3_scopeview_res.h"
 
 namespace
 {
@@ -94,6 +98,10 @@ namespace
 			return sscanf_s(v, "%f", &g_svAdsZoom) == 1 && g_svAdsZoom >= 1.0f;
 		if (strncmp(line, "scopeview_back=", 15) == 0)
 			return sscanf_s(v, "%f", &g_svBack) == 1;
+		if (strncmp(line, "scopeview_adsdetail=", 20) == 0)
+			return g_svAdsDetail = atoi(v) != 0, true;
+		if (strncmp(line, "scopeview_adsres=", 17) == 0)
+			return sscanf_s(v, "%d", &g_svAdsRes) == 1 && g_svAdsRes >= 0 && g_svAdsRes <= 100;
 		if (strncmp(line, "scopeview_cover=", 16) == 0)
 			return sscanf_s(v, "%f", &g_svCover) == 1 && g_svCover > 0.05f && g_svCover <= 2.0f;
 		if (strncmp(line, "scopeview_viewmodel=", 20) == 0)
@@ -118,6 +126,9 @@ namespace
 		g_svHipFov = true, g_svDebug = false;
 		g_svAdsZoom = 1.0f, g_svIdleFov = 0.5f, g_svForward = 24.0f, g_svBack = 0.0f, g_svCover = 0.6f;
 		g_svEntity = 0;
+		const int adsRes = g_svAdsRes;
+		g_svAdsRes = 0;
+		g_svAdsDetail = true;
 		char line[256];
 		for (const char *p = text; (p = NextCfgLine(p, line, sizeof(line))) != nullptr;)
 		{
@@ -127,6 +138,8 @@ namespace
 				Log("scopeview: live reload: bad line '%s'", line);
 		}
 		g_svViewmodel = viewmodel;
+		if (g_svAdsRes != adsRes && !g_svResInstalled && g_svAdsRes > 0 && g_svAdsRes < 100)
+			Log("scopeview: live: scopeview_adsres needs a restart (it wasn't on at load)");
 		Log("scopeview: live: %d weapon(s), cover %.2f, back %.1f, forward %.1f, hip FOV %d", g_svCount, g_svCover, g_svBack,
 		    g_svForward, g_svHipFov);
 	}
@@ -145,8 +158,6 @@ namespace
 	// The extracam maps one texel to one scene pixel, centred on the screen (blak_scope_lens.hlsl USE_EXTRACAM reads the
 	// target's size), so its frustum spans size / scene height screen heights of the lens's view.
 	constexpr size_t kSvRdHeight = 0x10;  // refdef +0x0C width, +0x10 height (scene pixels)
-
-	int SvRound8(float v) { return (static_cast<int>(v + 4.0f) / 8) * 8; }
 
 	const ScopeViewWeapon *ScopeViewFor(const uint8_t *ps)
 	{
@@ -169,6 +180,7 @@ namespace
 	struct SvOptics
 	{
 		uint8_t *variant;
+		const char *name;
 		float focal[3], fstop[3];
 	};
 	SvOptics g_svOptics[64];
@@ -187,6 +199,7 @@ namespace
 			return nullptr;
 		SvOptics &o = g_svOptics[g_svOpticsCount++];
 		o.variant = variant;
+		o.name = *reinterpret_cast<const char *const *>(variant);
 		const float *f = reinterpret_cast<const float *>(variant + kSvVariantOptics);
 		for (int i = 0; i < 3; i++)
 			o.focal[i] = f[i * 2], o.fstop[i] = f[i * 2 + 1];
@@ -207,7 +220,11 @@ namespace
 	{
 		for (int i = 0; i < g_svOpticsCount; i++)
 		{
-			float *f = reinterpret_cast<float *>(g_svOptics[i].variant + kSvVariantOptics);
+			// a map change frees the variants: only one still holding its name gets its values back
+			uint8_t *v = g_svOptics[i].variant;
+			if (!FastReadable(v, kSvVariantOptics + 24) || *reinterpret_cast<const char *const *>(v) != g_svOptics[i].name)
+				continue;
+			float *f = reinterpret_cast<float *>(v + kSvVariantOptics);
 			for (int k = 0; k < 3; k++)
 				f[k * 2] = g_svOptics[i].focal[k];
 		}
@@ -239,6 +256,7 @@ namespace
 		int32_t &entity = *reinterpret_cast<int32_t *>(cam + kSvXcEntity);
 		if (!w)
 		{
+			ScopeViewResFrame(rd, false, 0, g_svDebug);
 			if (s_owned)
 			{
 				entity = kSvNoEntity;  // released: the engine stops rendering it (the image stays in the pool)
@@ -251,7 +269,7 @@ namespace
 		int sceneH = *reinterpret_cast<const int32_t *>(rd + kSvRdHeight);
 		if (sceneH < 120 || sceneH > 8640)
 			sceneH = 1080;
-		int size = w->size ? w->size : SvRound8(g_svCover * sceneH);
+		int size = w->size ? w->size : static_cast<int>(g_svCover * sceneH + 0.5f);  // = the lens's cg04_z x the height
 		if (size < 64)
 			size = 64;
 		void *&image = *reinterpret_cast<void **>(cam + kSvXcImage);
@@ -319,6 +337,7 @@ namespace
 		}
 		else
 			camFov = g_svIdleFov;
+		ScopeViewResFrame(rd, ads >= 1.0f, size, g_svDebug);
 		if (g_svDebug)
 		{
 			const double now = GameNow();
@@ -467,6 +486,7 @@ namespace
 			return;
 		g_svInstalled = true;
 		InstallScopeViewPullBack();
+		InstallScopeViewRes();
 		if (!g_svViewmodel)
 		{
 			uint8_t *vm = At<uint8_t>(kSvCallVmShadow);

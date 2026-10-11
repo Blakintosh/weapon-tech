@@ -577,6 +577,8 @@ addresses: `docs/research/EXTRACAM_SCOPE.md`.
 | `scopeview_hipfov=` | 0 / 1 | 1 | 1: the main view doesn't zoom while aimed. The weapon variant's ADS focal lengths are set to the hip focal length, so the engine itself keeps the hip FOV (world and gun); the originals give the lens its magnification. 0 leaves the weapon alone. |
 | `scopeview_adszoom=` | factor, 1 or more | 1 | With hipfov: the main view still zooms this much while aimed (1.2 = 20%). |
 | `scopeview_back=` | units | 0 | With hipfov: at full ADS the gun sits this much farther from the eye (negative = nearer), which sets the scope's size on screen. |
+| `scopeview_adsres=` | percent | 0 (off) | At full ADS the world renders at this scene resolution (the engine's own resolution percent, upscaled as usual), and the scope view is put back at native resolution after the upscale (see below). Load time to install; the value is live. |
+| `scopeview_adsdetail=` | 0 / 1 | 1 | With adsres: 0 leaves the lens upscaled too (for comparing). |
 | `scopeview_idlefov=` | degrees | 0.5 | The extracam's FOV out of ADS. It keeps rendering, so its render targets stay allocated (no hitch on the next ADS), but culls almost everything. |
 | `scopeview_entity=` | entity number, or -1 | 0 | The entity the extracam is anchored to. The engine only runs an extracam whose entity is valid; -1 leaves it to a script's `SetExtraCam`. |
 | `scopeview_forward=` | units | 24 | The scope view starts this far ahead of the eye, at the objective lens, so the gun's own scope and barrel are behind it. |
@@ -592,6 +594,21 @@ much smaller at full ADS than a stock scope: set the material's full-ADS lens si
 height) to it, or the exit pupil stays a peephole (the india: 0.14). Debug views `cg03_x` 6 (ADS amount bands) and
 7 (lens size bands: red past 0.1, green past 0.15, blue past 0.2) help set it. The blur around the scope is the
 weapon's ADS depth of field (`adsZoom*_fStop`, focus distance) plus `adsScopeBlurAmount` / `adsScopeBlurStart`.
+
+**Lower-resolution world while aimed (`scopeview_adsres`).** The lens is drawn in the main scene, so a smaller
+scene upscales it too. weapon_tech puts it back in D3D:
+- it redirects the renderer's five DrawIndexedInstanced call sites;
+- it replays the lens draw at the scene's size and at the display's;
+- right after the engine's upscale, it multiplies in the detail the scene size lost. The HUD draws after that.
+
+Requirements and costs:
+- **Material:** set the lens material's scope view size, `cg04_z`, to `scopeview_cover` (the india: 0.6). The lens
+  then maps the target by the screen height at any scene size.
+- **Memory:** both resolutions' render-target sets are kept allocated, so switching doesn't hitch (one frame of
+  ~16 ms against ~9 ms at the switch, measured).
+- **Measured at 720p in zm_repl, full ADS at 50%:** frame GPU time 2.89 ms -> 2.42 ms; the main gbuffer draw
+  0.21 -> 0.07 ms.
+- **Sharpness inside the lens** (mean absolute Laplacian): native 7.5, upscaled 4.0, put back 8.4.
 
 ---
 
@@ -613,6 +630,7 @@ weapon's ADS depth of field (`adsZoom*_fStop`, focus distance) plus `adsScopeBlu
 | `slide_enable=1` | the PM_Slide / PM_WalkMove call-site redirects listed in bo3_slide.h, plus the gesture layer inside the anim hook |
 | `vmfov=` not `off` | one call redirect on CG_CalculateWeaponPosition, chained in front of the gun hook when that is installed |
 | `scopeview=` lines (Enhanced) | call redirects on the extracam decision (+0x11C96B8), the viewmodel shadow merge (+0x1DE18EB, unless `scopeview_viewmodel=1`) and CG_CalculateWeaponPosition (chained); at run time the held scopeview weapon's ADS focal lengths (variant+0x22C) are rewritten, and put back on a cfg reload |
+| `scopeview_adsres=` 1..99 | also the resolution multiplier read (+0x11715D4) and the renderer's five DrawIndexedInstanced call sites (+0x1DC6A35, +0x1DC6F7B, +0x1DEDA6E, +0x1D45CFD, +0x1D6B9EA) |
 | `stencil=1` | no code: the forced depth-stencil state in loaded technique sets and the state maps of camo techniques over stencil-tested guns (zone data), on any exe R_GetDepthStencilState is found in, plus a zone watcher thread |
 
 ## Retail exe

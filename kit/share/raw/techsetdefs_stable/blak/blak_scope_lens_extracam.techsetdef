@@ -179,6 +179,16 @@ float4( "lensParams2" )
 	w = <cg04_y>
 }
 
+// Scope view size: cg04_z = weapon_tech's scopeview_cover (fraction of the screen height). Needed with
+// scopeview_adsres; 0 maps one texel per scene pixel (right at full scene resolution only)
+float4( "lensParams3" )
+{
+	x = <cg04_z>
+	y = 0
+	z = 0
+	w = 0
+}
+
 //----------------------------------------------------------------
 
 Technique( "lit" )

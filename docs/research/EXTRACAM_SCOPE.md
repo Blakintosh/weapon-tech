@@ -285,17 +285,44 @@ picture. Section 5 (b)'s "overwrite refdef +0x78/+0x7C/+0x84" is wrong for the s
 - No TAA in the extracam, so edges alias.
 - One pool image per size, cached (the pool has no free).
 
-**Exterior at lower resolution: not possible while the interior stays native.**
-- `r_sceneResolutionMultiplier` (0xBB27457F) can be set live from the console. At 50 the exterior is half resolution,
-  but so is the lens: it's drawn in the main scene, which is upscaled as a whole after post.
-- Any route that keeps the lens native needs the interior composited after that upscale, at display resolution. Two
-  candidates:
-  - a LUI element: post-tonemap, so it needs the engine's tonemap matched
-  - a D3D-level pass at present, with a lens mask
-- Switching the multiplier also claims a render-target set per size (section 6). Both sizes would need keeping alive,
-  or every ADS hitches.
-- Not done. Cheaper alternatives that keep the lens native: lower LODs or effects in the main view while aimed,
-  since the depth of field blurs it anyway.
+**Exterior at lower resolution, interior native: done (`scopeview_adsres`, bo3_scopeview_res.h).**
+- **The frame** (RenderDoc at 70%, 1280x720):
+  - everything up to the post composite (event 4024) runs at scene size;
+  - one full-screen draw (pixel shader "3325") upscales the R11G11B10 post output into the display-size RGBA8
+    target;
+  - the HUD draws after it, at display size.
+- **Multiplier:** at full ADS the `r_sceneResolutionMultiplier` read at +0x11715D4 (call 0x1423A2AA0, the dvar int
+  getter) is redirected to a stub that returns the ADS percent. The next call, 0x141DD1890(w*m/100, h*m/100),
+  picks the render-target set (refdef +0x0C/+0x10 hold the display size). The client thread also calls
+  0x141DD1890 each frame for the size not in use, so neither set is freed (switching costs one ~16 ms frame
+  against ~9 ms).
+- **D3D:**
+  - The device is at 0x1486F0DB0 and the immediate context at 0x1486F0DB8. The renderer records on contexts with
+    per-object vtables (heap), so hooking a vtable caught nothing.
+  - Its DrawIndexedInstanced calls are five `call [reg+0A0h]` sites (+0x1DC6A35, +0x1DC6F7B, +0x1DEDA6E,
+    +0x1D45CFD, +0x1D6B9EA, reached from the gfx state +0x40B8). Each becomes `call stub` + nops, and the stub
+    jumps to the hook with the same arguments.
+  - The lens draw is the one with the extracam's view at t12. It is replayed with opaque blending and no depth
+    into an RGBA16F target at scene size, and again at display size (viewport and scissor scaled, t0 swapped for a
+    display-size texture so the shader's screen size is the display's).
+  - After the upscale draw (learned by its render target and input sizes and formats), a full-screen pass blends
+    2 x src x dst with src = (native / scene-size bilinear)^(0.75/2.2) / 2 where both replays have alpha 1, else
+    0.5. Then both targets are cleared.
+  - Full ratio over-sharpened (Laplacian 10.3 vs native 7.5), since TAA softens the engine's own upscaled lens;
+    0.75 gives 8.4.
+- **Lens mapping:** the lens maps the target by the screen height (`cg04_z` = cover), so it is right at any scene
+  size.
+- **Measured** (720p zm_repl, full ADS, RenderDoc EventGPUDuration summed):
+
+  | | 100% | 50% |
+  |---|---|---|
+  | Frame GPU time | 2.89 ms | 2.42 ms |
+  | Main gbuffer draw | 0.21 ms | 0.07 ms |
+  | Tiled lighting dispatch | 0.08 ms | 0.03 ms |
+
+  Lens sharpness: native 7.5, 50% upscaled 4.0, 50% put back 8.4. The world around it: 11.1 -> 3.4.
+- **The extracam is now the most expensive single draw** (event 199, 0.27 ms at 432^2): the next thing to look at
+  for cost.
 
 **Asset loop note:** `bo3h relink` only links. GDT edits need `gdtdb.exe /update` first (from Git Bash:
 `MSYS_NO_PATHCONV=1`, or `/update` becomes a path). Shader edits are picked up by the link alone.

@@ -55,6 +55,9 @@ float4 reticleParams;	// glow, scale, follows aim, debug view
 float4 scopeTint;
 float4 reticleTint;
 float4 lensParams2;		// eye relief scale, hip lens size, ADS lens size, thermal
+#ifdef USE_EXTRACAM
+float4 lensParams3;		// scope view size (fraction of the screen height; = weapon_tech scopeview_cover; 0 = one texel per pixel)
+#endif
 
 #define zoomAmount			lensParams.x
 #define clearView			lensParams.y
@@ -208,11 +211,14 @@ float4 ps_main(const PixelInput input, out float depth : SV_Depth) : SV_TARGET0
 	float amount = pow(1 - distortion, 3.0) * 0.1;
 	float3 view;
 #ifdef USE_EXTRACAM
-	// One texel per scene pixel, centred on the screen: native resolution, whatever the target's size (weapon_tech
-	// sizes the target and its FOV to match). Past its edge is the black of the tube.
+	// One texel per screen pixel, centred on the screen: native resolution (weapon_tech sizes the target and its FOV
+	// to match). Past its edge is the black of the tube.
 	float2 xcSize;
 	extracamTexture1.GetDimensions(xcSize.x, xcSize.y);
-	float2 uv = ((position.xy - screenSize * 0.5) * distortion) / xcSize + 0.5;
+	// With its size set (cg04_z = scopeview_cover) the target spans that much of the screen's height at any scene
+	// resolution (scopeview_adsres renders the scene smaller while aimed and puts the detail back at the display's)
+	float2 span = lensParams3.x > 0.0 ? lensParams3.x * screenSize.y : xcSize;
+	float2 uv = ((position.xy - screenSize * 0.5) * distortion) / span + 0.5;
 	float edge = InsideUnit(uv) ? 1.0 : 0.0;
 	uv = saturate(uv);
 	view.r = extracamTexture1.SampleLevel(extracamSampler, float2(uv.x + amount, uv.y), 0).r;
