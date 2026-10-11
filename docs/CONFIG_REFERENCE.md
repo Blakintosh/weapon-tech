@@ -566,23 +566,32 @@ harmless: a patched state map rebuilds to the same state.
 ## 12. Scope view (experimental): `[scopeview]` (bo3_scopeview.h)
 
 Enhanced only, proof of concept. A scoped weapon's magnified view renders through BO3's extracam: a second scene
-view in the same frame, into a fixed-size target. The main view keeps the hip FOV while aimed, and the lens shows the
-second view. Research and engine addresses: `docs/research/EXTRACAM_SCOPE.md`.
+view in the same frame, into its own target. The main view doesn't zoom while aimed, the lens shows the second view
+at native resolution (one texel per screen pixel), and the world stays visible around the scope. Research and engine
+addresses: `docs/research/EXTRACAM_SCOPE.md`.
 
 | Key | Values | Default | Effect |
 |---|---|---|---|
-| `scopeview=` | `<weapon>[,<size>[,<zoom>]]` | size 512, zoom 1.8 | The weapon's scope renders as a second view into a `<size>` x `<size>` target. `<zoom>` must equal its lens material's Zoom (`cg01_z`). |
-| `scopeview_hipfov=` | 0 / 1 | 1 | 1: the main view stays at the hip FOV while aimed. |
+| `scopeview=` | `<weapon>[,<size>[,<zoom>]]` | size 0, zoom 1.8 | The weapon's scope renders as a second view into a `<size>` x `<size>` target that the lens maps one texel per screen pixel around the screen centre. 0 = `scopeview_cover` x the screen height (re-sized with the resolution). `<zoom>` must equal its lens material's Zoom (`cg01_z`): the lens shows the weapon's own ADS view divided by it. |
+| `scopeview_cover=` | fraction of the screen height | 0.6 | The automatic target size. The lens is black past the target's edge, so it must cover the lens at full ADS (with some room for sway). Larger costs more. |
+| `scopeview_hipfov=` | 0 / 1 | 1 | 1: the main view doesn't zoom while aimed. The weapon variant's ADS focal lengths are set to the hip focal length, so the engine itself keeps the hip FOV (world and gun); the originals give the lens its magnification. 0 leaves the weapon alone. |
+| `scopeview_adszoom=` | factor, 1 or more | 1 | With hipfov: the main view still zooms this much while aimed (1.2 = 20%). |
+| `scopeview_back=` | units | 0 | With hipfov: at full ADS the gun sits this much farther from the eye (negative = nearer), which sets the scope's size on screen. |
 | `scopeview_idlefov=` | degrees | 0.5 | The extracam's FOV out of ADS. It keeps rendering, so its render targets stay allocated (no hitch on the next ADS), but culls almost everything. |
 | `scopeview_entity=` | entity number, or -1 | 0 | The entity the extracam is anchored to. The engine only runs an extracam whose entity is valid; -1 leaves it to a script's `SetExtraCam`. |
 | `scopeview_forward=` | units | 24 | The scope view starts this far ahead of the eye, at the objective lens, so the gun's own scope and barrel are behind it. |
-| `scopeview_viewmodel=` | 0 / 1 | 0 | 0: the scope view's viewmodel draw lists are emptied. The india's scope still showed until the camera moved forward, so `scopeview_forward` is what keeps the gun out. |
+| `scopeview_viewmodel=` | 0 / 1 | 0 | 0: the scope view's viewmodel draw lists are emptied. The india's scope still showed until the camera moved forward, so `scopeview_forward` is what keeps the gun out. Load time only. |
 | `scopeview_debug=` | 0 / 1 | 0 | Log the extracam's state once a second while the weapon is held. |
 
+All keys but `scopeview_viewmodel` are live (re-read when the cfg changes); a weapon only gets the scope view if
+scopeview was installed at load.
+
 The lens needs the material type `blak_scope_lens_extracam` (kit/share/raw): `blak_scope_lens` with the view taken
-from `extracamTexture1`, and the same fields. The weapon's own ADS zoom (`adsZoom*_focalLength`) still sets the
-magnification: the extracam's frustum is the ADS view divided by Zoom. For a blur around the scope, set the weapon's
-`adsScopeBlurAmount` and `adsScopeBlurStart`.
+from `extracamTexture1`, and the same fields. Without the zoom the gun stays at its hip size on screen, so the lens is
+much smaller at full ADS than a stock scope: set the material's full-ADS lens size (`cg03_w`, fraction of screen
+height) to it, or the exit pupil stays a peephole (the india: 0.14). Debug views `cg03_x` 6 (ADS amount bands) and
+7 (lens size bands: red past 0.1, green past 0.15, blue past 0.2) help set it. The blur around the scope is the
+weapon's ADS depth of field (`adsZoom*_fStop`, focus distance) plus `adsScopeBlurAmount` / `adsScopeBlurStart`.
 
 ---
 
@@ -603,6 +612,7 @@ magnification: the extracam's frustum is the ADS view divided by Zoom. For a blu
 | `interrupt_empty_melee=1` | one 5-byte patch (Enhanced +0x27B3A35) |
 | `slide_enable=1` | the PM_Slide / PM_WalkMove call-site redirects listed in bo3_slide.h, plus the gesture layer inside the anim hook |
 | `vmfov=` not `off` | one call redirect on CG_CalculateWeaponPosition, chained in front of the gun hook when that is installed |
+| `scopeview=` lines (Enhanced) | call redirects on the extracam decision (+0x11C96B8), the viewmodel shadow merge (+0x1DE18EB, unless `scopeview_viewmodel=1`) and CG_CalculateWeaponPosition (chained); at run time the held scopeview weapon's ADS focal lengths (variant+0x22C) are rewritten, and put back on a cfg reload |
 | `stencil=1` | no code: the forced depth-stencil state in loaded technique sets and the state maps of camo techniques over stencil-tested guns (zone data), on any exe R_GetDepthStencilState is found in, plus a zone watcher thread |
 
 ## Retail exe

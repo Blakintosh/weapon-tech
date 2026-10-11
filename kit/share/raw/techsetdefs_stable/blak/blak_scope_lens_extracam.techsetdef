@@ -1,9 +1,11 @@
 #include "state"
 #include "renderFlags"
 
-// blak_scope_lens with the scope view from extracam 0 (weapon_tech scopeview: the scope renders as a second view and
-// the main view keeps the hip FOV while aimed). Same fields as blak_scope_lens; Zoom (cg01_z) must match the
-// scopeview= line's zoom. Needs weapon_tech with scopeview for the weapon, else the lens shows the default image.
+// blak_scope_lens with the scope view from extracam 0 (weapon_tech scopeview: the scope renders as a second view at
+// native resolution and the main view doesn't zoom while aimed). Same fields as blak_scope_lens; Zoom (cg01_z) must
+// match the scopeview= line's zoom. Without the zoom the lens is much smaller on screen at full ADS: set the full-ADS
+// lens size (cg03_w) to it (debug cg03_x 7 bands the size, 6 the ADS amount). Needs weapon_tech with scopeview for
+// the weapon, else the lens shows the default image.
 // Whole ADS lens in one pass: zoom, vignette, eye relief, dirt and reticle. See blak/blak_scope_lens.hlsl.
 // Writes stencil 128 like distorted_scope. Keep blak_scope_stencil_mask on a copy of the lens for the prepass.
 // Mini reflexes: tick Clear View so only the reticle draws.
@@ -125,7 +127,7 @@ Texture( "reticleMap" )
 // Lens:    cg01_z zoom (as distorted_scope), cg01_w clear view (1 = reticle only, for mini reflexes),
 //          cg02_z eye relief slide, cg02_w dirt strength, colorTint3 scope tint
 // Reticle: cg00_w glow, cg02_x scale, cg02_y follows aim, colorTint1 colour
-// Debug:   cg03_x 1 = eye offset as colour, 2 = screen UV as colour
+// Debug:   cg03_x 1 = eye offset as colour, 2 = screen UV as colour, 6 = ADS amount bands, 7 = lens size bands
 // Lens 2:  cg03_y eye relief scale (0 = 1), cg03_z hip lens size, cg03_w full-ADS lens size (fractions of screen
 //          height, 0 = the shader defaults 0.095 / 0.5)
 // Reticle: colorMap01 darkening mask, colorMap05 glow mask (in colorTint1, cg00_w glow)

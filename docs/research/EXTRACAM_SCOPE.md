@@ -250,3 +250,52 @@ player camera; a 2D LUI panel (techset `blak_uie_extracam_plain`) shows extracam
 - RenderDoc works on Enhanced: `bo3h boot --preload <renderdoc>\renderdoc.dll`, then scripts/rd_trigger.py,
   rd_cbdiff.py, rd_savetex.py, rd_pick.py in bo3-harness. The game build has no D3DPERF markers; the tiled deferred
   lighting is the DispatchIndirect run (most tiles in CS 5b010863...), extracam passes before the main view's.
+
+## 11. Native resolution, no main-view zoom, exterior resolution (2026-10-11)
+
+In zm_repl with the india (720p harness window).
+
+**The hip-FOV restore never worked.** Writing the refdef tangents (+0x78/+0x7C/+0x80/+0x84) at the decision call
+(0x1411C96B8) only changes the crosshair spread. Test: scaling them by 0.5 in hip doubled the crosshair gap, and the
+world and the gun stayed the same. The frame's projection is already built by then: the main submit's viewparms copy
+(0x141DE37A0) doesn't even read +0x78. The earlier "hip FOV kept" result (section 10) came from the log, not the
+picture. Section 5 (b)'s "overwrite refdef +0x78/+0x7C/+0x84" is wrong for the same reason.
+
+**What zooms the view: the weapon variant's focal length [V, in game].**
+- ADS optics live on the weapon variant at +0x22C: {focal length mm, f-stop} for zoom levels 1..3
+  (`adsZoom1..3_focalLength` / `_fStop`; the india: 34/24, 34/24, 34/9).
+- CG_CalcFov turns the focal length into the FOV.
+- Refdef +0x3C: focal length (hip 9.55 at the 720p default FOV, ADS 34). +0x44: f-stop (9 at ADS). +0x4C: focus
+  distance (100). +0x1CC..+0x1D8: DOF ranges. +0x0C / +0x10: the scene width / height.
+- scopeview sets the three focal lengths to the hip one (times `scopeview_adszoom`) while the weapon is held, and keeps
+  the originals for the lens. The engine then gives the hip FOV at full ADS (refdef tan 0.719, focal 9.55) for the
+  world and the gun.
+- The DOF keeps the weapon's f-stop and focus distance, so the blurred world around the scope remains.
+- The gun stays at its hip size on screen, so the eyepiece is small at full ADS (lens radius ~0.14 of the screen
+  height, from 0.5). The lens material's full-ADS size (`cg03_w`) must match it, or the exit pupil stays a peephole
+  (debug views 6 and 7 added to the shader to set it).
+
+**Native resolution.** The lens shader maps the extracam one texel per scene pixel around the screen centre: uv =
+(position - screen / 2) x distortion / target size + 0.5, and black past the target's edge.
+- The DLL sizes the square target from the scene height (`scopeview_cover`, default 0.6, rounded to 8). Its FOV is
+  then the weapon's ADS view / zoom over size / height half screen heights, with tan ~ 1 / focal length from the hip
+  view.
+- A 3x crop shows 1-pixel stair-steps on edges, with no upscale blur; the earlier 512^2 target over 1.6 screen
+  heights was ~3.4x magnified at 1080p.
+- No TAA in the extracam, so edges alias.
+- One pool image per size, cached (the pool has no free).
+
+**Exterior at lower resolution: not possible while the interior stays native.**
+- `r_sceneResolutionMultiplier` (0xBB27457F) can be set live from the console. At 50 the exterior is half resolution,
+  but so is the lens: it's drawn in the main scene, which is upscaled as a whole after post.
+- Any route that keeps the lens native needs the interior composited after that upscale, at display resolution. Two
+  candidates:
+  - a LUI element: post-tonemap, so it needs the engine's tonemap matched
+  - a D3D-level pass at present, with a lens mask
+- Switching the multiplier also claims a render-target set per size (section 6). Both sizes would need keeping alive,
+  or every ADS hitches.
+- Not done. Cheaper alternatives that keep the lens native: lower LODs or effects in the main view while aimed,
+  since the depth of field blurs it anyway.
+
+**Asset loop note:** `bo3h relink` only links. GDT edits need `gdtdb.exe /update` first (from Git Bash:
+`MSYS_NO_PATHCONV=1`, or `/update` becomes a path). Shader edits are picked up by the link alone.

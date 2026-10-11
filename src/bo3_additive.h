@@ -333,6 +333,7 @@ namespace
 	bool RgWantsSkelHook();
 	// bo3_vmfov.h (included by weapon_tech.h after this file)
 	void VmFovReloadText(const char *text);
+	void ScopeViewReloadText(const char *text);  // bo3_scopeview.h
 	char g_cfgPath[MAX_PATH];  // set by the host DLL: re-read when it changes (live tuning)
 	FILETIME g_cfgTime;
 
@@ -594,6 +595,7 @@ namespace
 	{
 		IkReloadText(text);  // every ik line is live (bo3_ik.h)
 		VmFovReloadText(text);  // every vmfov line is live (bo3_vmfov.h)
+		ScopeViewReloadText(text);  // every scopeview line is live (bo3_scopeview.h)
 		char line[256];
 		memset(g_wopDebug, 0, sizeof(g_wopDebug));  // wop_debug= lines are live too
 		ResetCameraTuning();  // cam_shake= / camera_free= are live too

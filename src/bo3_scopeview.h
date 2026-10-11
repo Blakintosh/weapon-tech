@@ -4,10 +4,21 @@
 // extracamTexture1), and the lens material (blak_scope_lens_extracam) shows it. The main view keeps the hip FOV
 // while aimed. Research and addresses: docs/research/EXTRACAM_SCOPE.md.
 //
-//   scopeview=<weapon>[,<size>[,<zoom>]]   the weapon's scope renders as a second view: <size> x <size> target
-//                                          (default 512), <zoom> = its lens material's Zoom (cg01_z, default 1.8),
-//                                          so the extracam's frustum covers exactly what the lens shows
-//   scopeview_hipfov=0|1                   1 (default): the main view stays at the hip FOV while aimed
+//   scopeview=<weapon>[,<size>[,<zoom>]]   the weapon's scope renders as a second view into a <size> x <size> target
+//                                          that the lens shows one texel per scene pixel around the screen centre
+//                                          (native resolution); 0 (default) = scopeview_cover x the scene height.
+//                                          <zoom> = its lens material's Zoom (cg01_z, default 1.8): the lens shows the
+//                                          engine's ADS view / zoom
+//   scopeview_cover=<f>                    the target's size as a fraction of the scene height (default 0.6); past
+//                                          its edge the lens is black, so it must cover the lens at full ADS (set the
+//                                          lens material's full-ADS lens size, cg03_w, to its size on screen)
+//   scopeview_hipfov=0|1                   1 (default): the main view doesn't zoom while aimed: the weapon variant's
+//                                          ADS focal lengths are set to the hip one, and the lens gets the weapon's
+//                                          own magnification (x zoom) instead
+//   scopeview_adszoom=<x>                  with hipfov: the main view still zooms this much while aimed (default 1 =
+//                                          not at all; 1.2 = 20%)
+//   scopeview_back=<units>                 with hipfov: at full ADS the gun is this much farther from the eye
+//                                          (default 0; negative = nearer), for the scope's size on screen
 //   scopeview_idlefov=<deg>                extracam FOV out of ADS (default 0.5): it keeps rendering, so its render
 //                                          targets stay allocated (no hitch on the next ADS), but culls everything
 //   scopeview_entity=<n>                   the entity the extracam is anchored to (default 0, the local player); the
@@ -24,9 +35,11 @@
 // redirected to a thunk that runs ScopeViewFrame and tail-jumps on, so the game's caller check (it decrypts cg
 // differently depending on its return address) still sees the game's own call site. ScopeViewFrame then:
 //   - points extracam 0 at the main view (origin cg+0x131D78, angles cg+0x2D88E0), creates its image if none
-//   - reads the main refdef's ADS tangents (refdef cg+0x131CF0: tanX +0x78, tanY +0x7C, FOV +0x84), gives the
-//     extracam tanY / zoom (square target, square frustum at the default aspect dvar 0x00D31D5F = 1), and puts the
-//     hip tangents back into the main refdef before it is submitted
+//   - keeps the main view unzoomed: the weapon variant's ADS focal lengths (variant+0x22C) at the hip focal length
+//     (refdef cg+0x131CF0 +0x3C), so CG_CalcFov itself gives the hip FOV. Writing the refdef's tangents this late
+//     doesn't work: the frame's projection is already built (only the crosshair spread followed them)
+//   - gives the extracam the weapon's own ADS view (tangent ~ 1 / focal length) / zoom over size / scene height half
+//     screen heights (square target, square frustum at the default aspect dvar 0x00D31D5F = 1)
 #include <cmath>
 
 namespace
@@ -40,7 +53,7 @@ namespace
 	ScopeViewWeapon g_svWeapons[64];
 	int g_svCount;
 	bool g_svEnable = true, g_svHipFov = true, g_svDebug, g_svViewmodel;
-	float g_svIdleFov = 0.5f, g_svForward = 24.0f;
+	float g_svAdsZoom = 1.0f, g_svIdleFov = 0.5f, g_svForward = 24.0f, g_svBack = 0.0f, g_svCover = 0.6f;
 	int g_svEntity = 0;
 	bool g_svInstalled;
 
@@ -56,10 +69,10 @@ namespace
 		if (strncmp(line, "scopeview=", 10) == 0)
 		{
 			ScopeViewWeapon w = {};
-			w.size = 512;
+			w.size = 0;
 			w.zoom = 1.8f;
 			int n = sscanf_s(v, "%63[^,],%d,%f", w.weapon, static_cast<unsigned>(sizeof(w.weapon)), &w.size, &w.zoom);
-			if (n < 1 || w.size < 64 || w.size > 4096 || w.zoom <= 0.0f)
+			if (n < 1 || (w.size != 0 && (w.size < 64 || w.size > 4096)) || w.zoom <= 0.0f)
 				return false;
 			for (int i = 0; i < g_svCount; i++)
 				if (strcmp(g_svWeapons[i].weapon, w.weapon) == 0)
@@ -77,12 +90,45 @@ namespace
 			return sscanf_s(v, "%d", &g_svEntity) == 1;
 		if (strncmp(line, "scopeview_forward=", 18) == 0)
 			return sscanf_s(v, "%f", &g_svForward) == 1;
+		if (strncmp(line, "scopeview_adszoom=", 18) == 0)
+			return sscanf_s(v, "%f", &g_svAdsZoom) == 1 && g_svAdsZoom >= 1.0f;
+		if (strncmp(line, "scopeview_back=", 15) == 0)
+			return sscanf_s(v, "%f", &g_svBack) == 1;
+		if (strncmp(line, "scopeview_cover=", 16) == 0)
+			return sscanf_s(v, "%f", &g_svCover) == 1 && g_svCover > 0.05f && g_svCover <= 2.0f;
 		if (strncmp(line, "scopeview_viewmodel=", 20) == 0)
 			return g_svViewmodel = atoi(v) != 0, true;
 		if (strncmp(line, "scopeview_debug=", 16) == 0)
 			return g_svDebug = atoi(v) != 0, true;
 		known = false;
 		return true;
+	}
+
+	void SvRestoreOptics();
+
+	// Live reload (bo3_additive.h ApplyTuningText): every scopeview line again from the whole text, from the defaults
+	// (scopeview_viewmodel only applies at load). A weapon only gets the scope view if the hooks went in at load.
+	void ScopeViewReloadText(const char *text)
+	{
+		if (FeatOff(kFtScopeView))
+			return;
+		const bool viewmodel = g_svViewmodel;
+		SvRestoreOptics();  // re-patched from the new lines on the next frame
+		g_svCount = 0;
+		g_svHipFov = true, g_svDebug = false;
+		g_svAdsZoom = 1.0f, g_svIdleFov = 0.5f, g_svForward = 24.0f, g_svBack = 0.0f, g_svCover = 0.6f;
+		g_svEntity = 0;
+		char line[256];
+		for (const char *p = text; (p = NextCfgLine(p, line, sizeof(line))) != nullptr;)
+		{
+			line[strcspn(line, "\r\n")] = 0;
+			bool known;
+			if (!ParseScopeViewLine(line, known))
+				Log("scopeview: live reload: bad line '%s'", line);
+		}
+		g_svViewmodel = viewmodel;
+		Log("scopeview: live: %d weapon(s), cover %.2f, back %.1f, forward %.1f, hip FOV %d", g_svCount, g_svCover, g_svBack,
+		    g_svForward, g_svHipFov);
 	}
 
 	// Enhanced addresses (EXTRACAM_SCOPE.md)
@@ -92,14 +138,15 @@ namespace
 	constexpr size_t kSvCgExtraCams = 0x2D8AE0, kSvXcEntity = 0x18, kSvXcFov = 0x1C, kSvXcWidth = 0x20, kSvXcHeight = 0x24,
 	                 kSvXcImage = 0x160;
 	constexpr size_t kSvCgActive = 0x2D9084;  // byte: an extracam renders this frame (set by 0x140605D70)
-	constexpr size_t kSvCgRefdef = 0x131CF0, kSvRdTanX = 0x78, kSvRdTanY = 0x7C, kSvRdFov = 0x84, kSvRdOrigin = 0x88,
+	constexpr size_t kSvCgRefdef = 0x131CF0, kSvRdFocal = 0x3C, kSvRdFStop = 0x44, kSvRdTanY = 0x7C, kSvRdOrigin = 0x88,
 	                 kSvRdAxis = 0xA4;
 	constexpr size_t kSvCgViewAngles = 0x2D88E0;
 	constexpr int kSvNoEntity = 1023;
-	// The extracam covers this many screen heights of the lens's view (its frustum is the ADS view / zoom times this):
-	// the lens is wider than the screen is tall, so 1.0 clamped its sides. Must match SCOPEVIEW_COVER in
-	// blak_scope_lens.hlsl.
-	constexpr float kSvCover = 1.6f;
+	// The extracam maps one texel to one scene pixel, centred on the screen (blak_scope_lens.hlsl USE_EXTRACAM reads the
+	// target's size), so its frustum spans size / scene height screen heights of the lens's view.
+	constexpr size_t kSvRdHeight = 0x10;  // refdef +0x0C width, +0x10 height (scene pixels)
+
+	int SvRound8(float v) { return (static_cast<int>(v + 4.0f) / 8) * 8; }
 
 	const ScopeViewWeapon *ScopeViewFor(const uint8_t *ps)
 	{
@@ -116,6 +163,57 @@ namespace
 		return nullptr;
 	}
 
+	// The weapon variant's ADS optics, {focal length mm, f-stop} for zoom levels 1..3 (adsZoom1_focalLength ..):
+	// CG_CalcFov turns the focal length into the ADS FOV. The originals are kept for the lens and put back on reload.
+	constexpr size_t kSvVariantOptics = 0x22C;
+	struct SvOptics
+	{
+		uint8_t *variant;
+		float focal[3], fstop[3];
+	};
+	SvOptics g_svOptics[64];
+	int g_svOpticsCount;
+
+	SvOptics *SvOpticsFor(const uint8_t *ps)
+	{
+		const uint64_t weapon = *reinterpret_cast<const uint64_t *>(ps + kPsWeapon);
+		uint8_t *variant = At<uint8_t *>(kWeaponVariants)[weapon & 0x1FF];
+		if (!variant)
+			return nullptr;
+		for (int i = 0; i < g_svOpticsCount; i++)
+			if (g_svOptics[i].variant == variant)
+				return &g_svOptics[i];
+		if (g_svOpticsCount >= 64 || !FastReadable(variant + kSvVariantOptics, 24))
+			return nullptr;
+		SvOptics &o = g_svOptics[g_svOpticsCount++];
+		o.variant = variant;
+		const float *f = reinterpret_cast<const float *>(variant + kSvVariantOptics);
+		for (int i = 0; i < 3; i++)
+			o.focal[i] = f[i * 2], o.fstop[i] = f[i * 2 + 1];
+		Log("scopeview: %s: ADS focal lengths %.1f %.1f %.1f mm, f-stops %.1f %.1f %.1f", *reinterpret_cast<const char *const *>(variant),
+		    o.focal[0], o.focal[1], o.focal[2], o.fstop[0], o.fstop[1], o.fstop[2]);
+		return &o;
+	}
+
+	void SvPatchOptics(const SvOptics &o, float focal)
+	{
+		float *f = reinterpret_cast<float *>(o.variant + kSvVariantOptics);
+		for (int i = 0; i < 3; i++)
+			if (o.focal[i] > 0.0f)
+				f[i * 2] = focal < o.focal[i] ? focal : o.focal[i];  // never zooms in more than the weapon does
+	}
+
+	void SvRestoreOptics()
+	{
+		for (int i = 0; i < g_svOpticsCount; i++)
+		{
+			float *f = reinterpret_cast<float *>(g_svOptics[i].variant + kSvVariantOptics);
+			for (int k = 0; k < 3; k++)
+				f[k * 2] = g_svOptics[i].focal[k];
+		}
+		g_svOpticsCount = 0;
+	}
+
 	using SvCreateImageFn = void *(*)(int w, int h, int format, int flags, const char *name);
 
 	// The client thread, once per frame, right before the engine decides whether the extracam pass runs.
@@ -125,18 +223,16 @@ namespace
 			return;
 		const uint8_t *ps = cg + kCgPredictedPs;
 		uint8_t *cam = cg + kSvCgExtraCams;
-		float *rd = reinterpret_cast<float *>(cg + kSvCgRefdef);
-		float &tanX = *reinterpret_cast<float *>(cg + kSvCgRefdef + kSvRdTanX);
-		float &tanY = *reinterpret_cast<float *>(cg + kSvCgRefdef + kSvRdTanY);
-		float &fov = *reinterpret_cast<float *>(cg + kSvCgRefdef + kSvRdFov);
-		(void)rd;
-		static float s_hipTanX, s_hipTanY, s_hipFov;
+		uint8_t *rd = cg + kSvCgRefdef;
+		const float tanY = *reinterpret_cast<const float *>(rd + kSvRdTanY);
+		const float focal = *reinterpret_cast<const float *>(rd + kSvRdFocal);
+		static float s_hipTanY, s_hipFocal;
 		static bool s_haveHip, s_owned;
 		static double s_lastLog;
 		const float ads = *reinterpret_cast<const float *>(ps + kPsAdsFraction);
 		if (ads <= 0.0f)
 		{
-			s_hipTanX = tanX, s_hipTanY = tanY, s_hipFov = fov;
+			s_hipTanY = tanY, s_hipFocal = focal;
 			s_haveHip = true;
 		}
 		const ScopeViewWeapon *w = ScopeViewFor(ps);
@@ -150,32 +246,76 @@ namespace
 			}
 			return;
 		}
+		// One texel per scene pixel: the target is the scope view's size on screen (size= in pixels, or 0 = cover
+		// times the scene height)
+		int sceneH = *reinterpret_cast<const int32_t *>(rd + kSvRdHeight);
+		if (sceneH < 120 || sceneH > 8640)
+			sceneH = 1080;
+		int size = w->size ? w->size : SvRound8(g_svCover * sceneH);
+		if (size < 64)
+			size = 64;
 		void *&image = *reinterpret_cast<void **>(cam + kSvXcImage);
-		if (!image)
+		int32_t &camW = *reinterpret_cast<int32_t *>(cam + kSvXcWidth);
+		int32_t &camH = *reinterpret_cast<int32_t *>(cam + kSvXcHeight);
+		if (!image || camW != size || camH != size)
 		{
-			char name[32];
-			sprintf_s(name, "cg%d:extracam0", localClient);
-			image = reinterpret_cast<SvCreateImageFn>(At<uint8_t>(kSvCreateImage))(w->size, w->size, 24, 3, name);
-			*reinterpret_cast<int32_t *>(cam + kSvXcWidth) = w->size;
-			*reinterpret_cast<int32_t *>(cam + kSvXcHeight) = w->size;
-			Log("scopeview: %s: extracam 0 image %p (%dx%d)", w->weapon, image, w->size, w->size);
+			// A size change (resolution or cover) needs another target: one per size, kept (the pool has no free), so
+			// going back to a size reuses its image
+			static struct { int size; void *image; } s_images[8];
+			static int s_imageCount;
+			void *found = nullptr;
+			for (int i = 0; i < s_imageCount; i++)
+				if (s_images[i].size == size)
+					found = s_images[i].image;
+			if (!found && s_imageCount < 8)
+			{
+				char name[32];
+				sprintf_s(name, "cg%d:extracam0", localClient);
+				found = reinterpret_cast<SvCreateImageFn>(At<uint8_t>(kSvCreateImage))(size, size, 24, 3, name);
+				if (found)
+					s_images[s_imageCount++] = {size, found};
+				Log("scopeview: %s: extracam 0 image %p (%dx%d, scene height %d)", w->weapon, found, size, size, sceneH);
+			}
+			if (found)
+			{
+				image = found;
+				camW = camH = size;
+			}
+			else if (image)
+				size = camW;  // eight sizes already: keep the current one (the FOV follows its size)
+			else
+				return;
 		}
 		if (g_svEntity >= 0 && entity == kSvNoEntity)
 			entity = g_svEntity;
 		s_owned = true;
-		memcpy(cam, cg + kSvCgRefdef + kSvRdOrigin, 12);
-		const float *axis = reinterpret_cast<const float *>(cg + kSvCgRefdef + kSvRdAxis);  // forward first
+		memcpy(cam, rd + kSvRdOrigin, 12);
+		const float *axis = reinterpret_cast<const float *>(rd + kSvRdAxis);  // forward first
 		for (int i = 0; i < 3; i++)
 			reinterpret_cast<float *>(cam)[i] += axis[i] * g_svForward;
 		memcpy(cam + 12, cg + kSvCgViewAngles, 12);
 		float &camFov = *reinterpret_cast<float *>(cam + kSvXcFov);
-		const bool aimed = ads > 0.0f;
-		if (aimed)
+		// The main view: the weapon's ADS focal lengths at the hip one (times scopeview_adszoom), so the engine zooms
+		// the world (and the gun) by that much only
+		SvOptics *o = SvOpticsFor(ps);
+		float origFocal = 0.0f;
+		if (o)
 		{
-			// The lens's view is the ADS view / zoom; the extracam covers kSvCover screen heights of it
-			camFov = 2.0f * atanf(tanY / w->zoom * kSvCover) * 57.29578f;
-			if (g_svHipFov && s_haveHip)
-				tanX = s_hipTanX, tanY = s_hipTanY, fov = s_hipFov;
+			origFocal = o->focal[0];
+			for (int i = 0; i < 3; i++)  // the zoom level in use: the one whose f-stop the refdef has
+				if (o->fstop[i] == *reinterpret_cast<const float *>(rd + kSvRdFStop))
+					origFocal = o->focal[i];
+			if (g_svHipFov && s_haveHip && s_hipFocal > 0.0f)
+				SvPatchOptics(*o, s_hipFocal * g_svAdsZoom);
+		}
+		if (ads > 0.0f && s_haveHip)
+		{
+			// The lens: the weapon's own ADS view (tangent ~ 1 / focal length, from the hip view) / zoom; the target
+			// spans size / sceneH half screen heights of it
+			const float adsTan = origFocal > 0.0f && s_hipFocal > 0.0f ? s_hipTanY * s_hipFocal / origFocal : tanY;
+			const float a = ads > 1.0f ? 1.0f : ads;
+			const float t = s_hipTanY + (adsTan - s_hipTanY) * a;
+			camFov = 2.0f * atanf(t / w->zoom * size / sceneH) * 57.29578f;
 		}
 		else
 			camFov = g_svIdleFov;
@@ -185,10 +325,62 @@ namespace
 			if (now - s_lastLog > 1.0)
 			{
 				s_lastLog = now;
-				Log("scopeview: %s ads %.2f entity %d active %d fov %.2f image %p main tan %.3f %.3f (hip %.3f %.3f)",
-				    w->weapon, ads, entity, cg[kSvCgActive], camFov, image, tanX, tanY, s_hipTanX, s_hipTanY);
+				Log("scopeview: %s ads %.2f entity %d active %d fov %.2f size %d/%d image %p main tan %.3f focal %.2f (hip %.3f %.2f, weapon %.2f)",
+				    w->weapon, ads, entity, cg[kSvCgActive], camFov, size, sceneH, image, tanY, focal, s_hipTanY, s_hipFocal,
+				    origFocal);
 			}
 		}
+	}
+
+	// The gun is drawn with the main view's projection, so with the main view kept at the hip FOV the eyepiece filled
+	// the screen at full ADS. CG_CalculateWeaponPosition's view-space offset moves it back along the view axis by
+	// scopeview_back x the ADS fraction (the sights stay on the crosshair), so the world shows around the scope.
+	using SvCalcWeaponPosFn = void (*)(void *cg, float *placement, float *ang);
+	SvCalcWeaponPosFn g_svNextCalc;
+	void ScopeViewCalcHook(void *cg, float *placement, float *ang)
+	{
+		if (g_svEnable && g_svHipFov && cg && g_svBack != 0.0f)
+		{
+			const uint8_t *ps = static_cast<const uint8_t *>(cg) + kCgPredictedPs;
+			if (ScopeViewFor(ps))
+			{
+				float ads = *reinterpret_cast<const float *>(ps + kPsAdsFraction);
+				ads = ads < 0.0f ? 0.0f : ads > 1.0f ? 1.0f : ads;
+				placement[4] += g_svBack * ads;  // +0x10: view-space forward (positive = away from the eye)
+			}
+		}
+		g_svNextCalc(cg, placement, ang);
+	}
+
+	// Chains in front of whatever the CG_CalculateWeaponPosition call goes to now (the function itself, the gun hook's
+	// stub or vmfov's): they all only add view-space offsets and none of them checks its caller.
+	void InstallScopeViewPullBack()
+	{
+		uint8_t *site = At<uint8_t>(kCallCalcWeaponPos);
+		if (!FastReadable(site, 5) || site[0] != 0xE8)
+		{
+			Log("scopeview: +%zx isn't a call; the gun isn't pulled back", kCallCalcWeaponPos);
+			return;
+		}
+		int32_t rel;
+		memcpy(&rel, site + 1, 4);
+		auto *stub = static_cast<uint8_t *>(AllocNear(reinterpret_cast<uintptr_t>(site), 0x1000));
+		if (!stub)
+			return;
+		void *fn = reinterpret_cast<void *>(&ScopeViewCalcHook);
+		stub[0] = 0xFF;  // jmp [rip]
+		stub[1] = 0x25;
+		memset(stub + 2, 0, 4);
+		memcpy(stub + 6, &fn, 8);
+		FlushInstructionCache(GetCurrentProcess(), stub, 14);
+		g_svNextCalc = reinterpret_cast<SvCalcWeaponPosFn>(site + 5 + rel);
+		const int32_t newRel = static_cast<int32_t>(stub - (site + 5));
+		DWORD old;
+		VirtualProtect(site + 1, 4, PAGE_EXECUTE_READWRITE, &old);
+		memcpy(site + 1, &newRel, 4);
+		VirtualProtect(site + 1, 4, old, &old);
+		FlushInstructionCache(GetCurrentProcess(), site, 5);
+		Log("scopeview: the gun is pulled back %.1f units at full ADS", g_svBack);
 	}
 
 	// push rax..r11 (volatile GPRs) and xmm0-3, call ScopeViewFrame(r15 = cg, ecx = local client), restore, then
@@ -274,6 +466,7 @@ namespace
 		if (!RedirectCall(kSvCallDecide, kSvDecide, thunk, &orig, "scopeview: extracam decision"))
 			return;
 		g_svInstalled = true;
+		InstallScopeViewPullBack();
 		if (!g_svViewmodel)
 		{
 			uint8_t *vm = At<uint8_t>(kSvCallVmShadow);

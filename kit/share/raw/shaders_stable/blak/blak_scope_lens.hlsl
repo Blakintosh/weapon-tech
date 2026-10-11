@@ -25,8 +25,9 @@
     Hip: the techset blends, and outside the exit pupil the lens is see-through so the lit hip lens mesh shows.
 
     USE_EXTRACAM (blak_scope_lens_extracam): the scope view comes from extracam 0 instead of the zoomed main view.
-    weapon_tech's scopeview renders it as a second scene view with a square frustum of the ADS view / Zoom, covering
-    the screen height, and keeps the main view at the hip FOV, so the zoom is in the extracam's FOV, not here.
+    weapon_tech's scopeview renders it as a second scene view with a square frustum of the ADS view / Zoom, one texel
+    per scene pixel around the screen centre, and keeps the main view at the hip FOV, so the zoom is in the
+    extracam's FOV, not here.
 */
 
 SamplerState normalSampler : register(s3);
@@ -44,8 +45,6 @@ Texture2D<float4> sonarTexture : register(t9);
 Texture2D<float4> sonarDepthTexture : register(t10);
 Texture2D<float4> sceneDepthTexture : register(t11);
 #ifdef USE_EXTRACAM
-// The extracam's frustum covers this many screen heights (weapon_tech kSvCover in bo3_scopeview.h)
-#define SCOPEVIEW_COVER 1.6
 Texture2D<float4> extracamTexture1 : register(t12);
 SamplerState extracamSampler : register(s4);
 #endif
@@ -159,17 +158,17 @@ float4 ps_main(const PixelInput input, out float depth : SV_Depth) : SV_TARGET0
 #endif
 	// Debug 5: adsZScale, red where x < 0.999 (EngineInAds), green where y < 0.999, blue where z < 0.999
 	//          (to confirm the component; expect red to come in halfway through ADS and green/blue unused)
-	if (debugView > 4.5)
+	if (debugView > 4.5 && debugView < 5.5)
 		return float4(step(adsZScale.xyz, 0.999), 1.0);
 	// Debug 4: stripes, red every tenth of texCoord.x, green every tenth of texCoord.y (mesh UV 0-1 gives 10 of each)
-	if (debugView > 3.5)
+	if (debugView > 3.5 && debugView < 4.5)
 		return float4(step(0.5, frac(texCoord * 10.0)), 0.0, 1.0);
 	// Debug 3: stripes, red every 100 pixels of SV_POSITION.x, green every tenth of the scene texture width
-	if (debugView > 2.5)
+	if (debugView > 2.5 && debugView < 3.5)
 		return float4(step(0.5, frac(position.x / 100.0)), step(0.5, frac(screenUv.x * 10.0)), 0.0, 1.0);
-	if (debugView > 1.5)
+	if (debugView > 1.5 && debugView < 2.5)
 		return float4(saturate(screenUv), 0.0, 1.0);
-	if (debugView > 0.5)
+	if (debugView > 0.5 && debugView < 1.5)
 		return float4(step(0.02, abs(eyeOffset)), 1.0, 1.0);
 
 	// How far into ADS: the lens's on-screen radius (from the UV derivatives, as a fraction of screen height)
@@ -186,6 +185,12 @@ float4 ps_main(const PixelInput input, out float depth : SV_Depth) : SV_TARGET0
 	// Bands: red past 0.15 (the hand-over), green past 0.5, blue past 0.9
 	return float4(step(0.15, adsAmount), step(0.5, adsAmount), step(0.9, adsAmount), 1.0);
 #endif
+	// Debug 6: the same bands from the material (no recompile); 7: lens size bands, red past 0.1, green past 0.15,
+	// blue past 0.2 of screen height (to set the full-ADS lens size, cg03_w)
+	if (debugView > 6.5)
+		return float4(step(0.1, lensSize), step(0.15, lensSize), step(0.2, lensSize), 1.0);
+	if (debugView > 5.5)
+		return float4(step(0.15, adsAmount), step(0.5, adsAmount), step(0.9, adsAmount), 1.0);
 #ifdef LENS_SIZE_DEBUG
 	// Bands (fraction of screen height): red past 0.08, green past 0.11, blue past 0.14
 	return float4(step(0.08, lensSize), step(0.11, lensSize), step(0.14, lensSize), 1.0);
@@ -203,12 +208,17 @@ float4 ps_main(const PixelInput input, out float depth : SV_Depth) : SV_TARGET0
 	float amount = pow(1 - distortion, 3.0) * 0.1;
 	float3 view;
 #ifdef USE_EXTRACAM
-	// The extracam spans SCOPEVIEW_COVER screen heights; x is scaled by the screen aspect (its frustum is square)
-	float2 ndc = float2((screenUv.x * 2 - 1) * screenSize.x / screenSize.y, screenUv.y * 2 - 1) / SCOPEVIEW_COVER;
-	float2 uv = saturate((ndc * distortion) * 0.5 + 0.5);
-	view.r = extracamTexture1.Sample(extracamSampler, float2(uv.x + amount, uv.y)).r;
-	view.g = extracamTexture1.Sample(extracamSampler, uv).g;
-	view.b = extracamTexture1.Sample(extracamSampler, float2(uv.x - amount, uv.y)).b;
+	// One texel per scene pixel, centred on the screen: native resolution, whatever the target's size (weapon_tech
+	// sizes the target and its FOV to match). Past its edge is the black of the tube.
+	float2 xcSize;
+	extracamTexture1.GetDimensions(xcSize.x, xcSize.y);
+	float2 uv = ((position.xy - screenSize * 0.5) * distortion) / xcSize + 0.5;
+	float edge = InsideUnit(uv) ? 1.0 : 0.0;
+	uv = saturate(uv);
+	view.r = extracamTexture1.SampleLevel(extracamSampler, float2(uv.x + amount, uv.y), 0).r;
+	view.g = extracamTexture1.SampleLevel(extracamSampler, uv, 0).g;
+	view.b = extracamTexture1.SampleLevel(extracamSampler, float2(uv.x - amount, uv.y), 0).b;
+	view *= edge;
 #else
 	float2 uv = saturate(((screenUv * 2 - 1) * zoom * distortion) * 0.5 + 0.5);
 	view.r = sceneTexture.Sample(normalSampler, float2(uv.x + amount, uv.y)).r;
