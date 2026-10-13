@@ -35,6 +35,7 @@ vmfov       = off     # off | mw | <deg>
 ik          = off     # experimental
 stencil     = off     # scope lenses can stencil-cut the gun (section 11)
 scopeview   = off     # experimental: the scope renders as a second view (section 12)
+ammo_cap    = off     # stock ammo past 1023 (section 13); every player in a game needs the same
 
 [inspect]
 key  = I              # short for inspect_key
@@ -101,6 +102,7 @@ wtFireTimeMs = 80
 | `ik` | on / off | `ik_enable=1` | no IK lines at all (no hooks) |
 | `stencil` | on / off | `stencil=1` | `stencil=0` |
 | `scopeview` | on / off | the `scopeview=` lines | no scope view |
+| `ammo_cap` | on / off | `ammo_cap=1` | `ammo_cap=0` |
 
 A feature `[features]` doesn't name keeps the old keys' behaviour, so a file without `[features]` works as it always
 did. Each `*_enable` key maps onto its feature: `cfg_migrate.py` folds them into `[features]`. The A/B switches that fade
@@ -624,6 +626,35 @@ Requirements and costs:
 - **Sharpness inside the lens** (mean absolute Laplacian): native 7.5, upscaled 4.0, put back 8.4.
 
 ---
+
+## 13. Stock past 1023: `[features] ammo_cap` (bo3_ammocap.h)
+
+**Opt-in**, off by default, map-wide. Read at start (not live).
+
+BO3 keeps reserve ammo as an int in the playerState, but the snapshot sends each changed `ammoNotInClip` slot clamped
+to 1023 in 10 bits. The server's count is right (`GetWeaponAmmoStock` returns 1500) while the client's playerState, so
+the HUD and the client's prediction, stops at 1023. `ammo_cap = on` widens that field to 16 bits (0..65535) on both
+ends of the wire. Clip ammo stays 10 bits.
+
+The four patches go in together or not at all (every site is checked first):
+
+| Site | Enhanced RVA | Retail RVA | Change |
+|---|---|---|---|
+| writer clamp register (MSG_WriteDeltaPlayerstate) | `0x2250067` `mov r13d,3FFh` | `0x2128EF0` `mov r12d,3FFh` | 3FFh -> FFFFh |
+| writer compare | `0x22500F5` `cmp edx,400h` | `0x2128F2C` `cmp eax,400h` | 400h -> 10000h |
+| writer bit count | `0x22500EA` `mov r8d,0Ah` | `0x2128F31` `mov r8d,0Ah` | 10 -> 16 |
+| reader bit count (MSG_ReadDeltaPlayerstate) | `0x2240564` `mov edx,0Ah` | `0x2106974` `mov edx,0Ah` | 10 -> 16 |
+
+Log line: `ammo_cap: stock ammo is sent in 16 bits ...`.
+
+**It changes the network format.** In co-op, every player, the host included, must have it on; the cfg baked into the
+map gives everyone the same switch. A player without it (another exe, or the DLL not loaded) misreads every snapshot that
+carries a stock change and drops with a parse error. A demo recorded with it on plays back only with it on. The patch
+goes in at the map's first Lua init, before the player's first playerState snapshot is built. Hot-reloading the DLL
+mid-game (the harness) flips the format between two snapshots.
+
+Tested on Enhanced in the harness. The retail sites were found by the same byte patterns in the decrypted retail dump and
+are checked before patching, but they haven't been run.
 
 ## What installs, by configuration
 

@@ -13,12 +13,12 @@ namespace
 	enum WtFeature
 	{
 		kFtAdditives, kFtAmmoHide, kFtKick, kFtKickReturn, kFtCamera, kFtLocomotion, kFtInspect, kFtLastShot,
-		kFtEmptyMelee, kFtInterrupts, kFtSegReload, kFtSlide, kFtVmFov, kFtIk, kFtStencil, kFtScopeView, kFtCount
+		kFtEmptyMelee, kFtInterrupts, kFtSegReload, kFtSlide, kFtVmFov, kFtIk, kFtStencil, kFtScopeView, kFtAmmoCap, kFtCount
 	};
 	const char *const kFtNames[kFtCount] = {"additives", "ammo_hide", "kick", "kick_return", "camera", "locomotion", "inspect",
 	                                        "last_shot", "empty_melee", "interrupts", "segreload", "slide", "vmfov", "ik",
-	                                        "stencil", "scopeview"};
-	int8_t g_feat[kFtCount] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};  // -1 not in [features], 0 off, 1 on
+	                                        "stencil", "scopeview", "ammo_cap"};
+	int8_t g_feat[kFtCount] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};  // -1 not in [features], 0 off, 1 on
 	char g_featValue[kFtCount][16];  // last_shot / vmfov: the value as written
 	bool g_featGated;                // ApplyFeatureGates ran (the live reloads check FeatOff from then on)
 	bool g_cfgSectioned;             // the cfg had [sections] (format v2)
@@ -40,7 +40,8 @@ namespace
 		// a few spellings people will use
 		static const char *const kAlias[][2] = {{"additive", "additives"}, {"ammohide", "ammo_hide"}, {"interrupt", "interrupts"},
 		                                        {"kickreturn", "kick_return"}, {"lastshot", "last_shot"}, {"emptymelee", "empty_melee"},
-		                                        {"empty_lastshot", "last_shot"}, {"loco", "locomotion"}, {"sway", "locomotion"}};
+		                                        {"empty_lastshot", "last_shot"}, {"loco", "locomotion"}, {"sway", "locomotion"},
+		                                        {"ammocap", "ammo_cap"}};
 		for (const auto &a : kAlias)
 			if (!_stricmp(name, a[0]))
 				strcpy_s(name, a[1]);
@@ -60,7 +61,7 @@ namespace
 			return true;
 		}
 		Log("weapon_tech: [features] has no feature '%s' (ignored; the features are: additives ammo_hide kick kick_return "
-		    "camera locomotion inspect last_shot empty_melee interrupts segreload slide vmfov ik stencil scopeview)", name);
+		    "camera locomotion inspect last_shot empty_melee interrupts segreload slide vmfov ik stencil scopeview ammo_cap)", name);
 		return true;
 	}
 
