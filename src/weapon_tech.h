@@ -43,6 +43,7 @@
 #include "bo3_crashlog.h"
 #include "bo3_stencil.h"
 #include "bo3_scopeview.h"
+#include "bo3_ammocap.h"
 
 namespace
 {
@@ -160,6 +161,14 @@ namespace
 			}
 			if (known)
 				continue;
+			if (!ParseAmmoCapLine(line, known))  // ammo_cap= (bo3_ammocap.h)
+			{
+				g_wtBadLines++;
+				Log("ammo_cap: bad config line '%s' (ammo_cap=0 or ammo_cap=1)", line);
+				continue;
+			}
+			if (known)
+				continue;
 			if (!ParseStencilLine(line, known))  // stencil= (bo3_stencil.h)
 			{
 				g_wtBadLines++;
@@ -259,6 +268,8 @@ namespace
 			g_stencilEnable = FeatOn(kFtStencil);
 		if (FeatOff(kFtScopeView))
 			g_svEnable = false;
+		if (g_feat[kFtAmmoCap] >= 0)
+			g_ammoCapEnable = FeatOn(kFtAmmoCap);
 	}
 
 	// Distinct weapon names among the first n items (structs that start with char weapon[64]).
@@ -330,6 +341,7 @@ namespace
 		onoff("ik", g_ikEnable || (g_ikWeaponCount && g_ikDebug), g_ikWeaponCount);
 		onoff("stencil", g_stencilEnable, -1);
 		onoff("scopeview", g_svEnable && g_svCount, g_svCount);
+		onoff("ammo_cap", g_ammoCapEnable, -1);
 		Log("weapon_tech: features (%s):%s", g_cfgSectioned ? "format v2, [features] applied" : "flat cfg", out);
 	}
 
@@ -597,6 +609,7 @@ namespace
 		InstallInterrupt();  // IW-style raise / reload / rechamber interrupts (bo3_interrupt.h)
 		InstallSlide();      // MW2019 slide, only with slide_enable=1 (bo3_slide.h)
 		InstallVmFov();      // viewmodel FOV pin, only with vmfov= on (bo3_vmfov.h); after InstallAdditives: chains its gun hook
+		InstallAmmoCap();  // stock past 1023, only with ammo_cap on (bo3_ammocap.h); independent of the weapon hooks
 		if (g_svEnable)
 			InstallScopeView();  // scope as a second view, only with scopeview= lines (bo3_scopeview.h)
 		g_wtActive = g_additiveHooked;

@@ -151,6 +151,7 @@ key is in the [config reference](docs/CONFIG_REFERENCE.md).
 | Viewmodel FOV pin | `vmfov=mw` (map-wide) | off | ⚠️ | ⚠️ | Experimental |
 | Hand IK | `ik_enable=1` + `ik=` | off | ⚠️ | ⚠️ | Experimental |
 | Stencilled scopes | `stencil=1` (map-wide) | off | ✅ | ⚠️ | New |
+| Stock ammo past 1023 | `ammo_cap=1` (map-wide; every player needs it) | off | ✅ | ⚠️ | New |
 | Pause clock | always | **on** | ✅ | ✅ | Stable |
 
 ### Additive layers
