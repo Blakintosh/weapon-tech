@@ -17,6 +17,16 @@
 //                                          own magnification (x zoom) instead
 //   scopeview_adszoom=<x>                  with hipfov: the main view still zooms this much while aimed (default 1 =
 //                                          not at all; 1.2 = 20%)
+//   scopeview_mainfov=<deg>                with hipfov: at full ADS the main view (and so the gun) is at this absolute FOV, whatever
+//                                          the hip FOV is, in cg_fov's convention (4:3 horizontal). MW2019 authors it per
+//                                          optic as scene.adsZoomFov0 (ACOG 25..32, sniper scopes 15..23; docs/research/
+//                                          IW8_ADS_ALIGN.md section 7). 0 (default) = off: scopeview_adszoom applies.
+//                                          Per weapon: mainfov=
+//   scopeview_zoomin=<f>, scopeview_zoomout=<f>   the ADS zoom window: the FOV zoom runs over the last <f> of the ADS fraction
+//                                          (BO3 weapons carry adsZoomInFrac / adsZoomOutFrac, 0.5 / 0.4 by default). MW2019
+//                                          only applies its window to weapons with a scope overlay: every other weapon zooms
+//                                          over the whole ADS (1 / 1). 0 (default) = leave the weapon's own. Per weapon:
+//                                          zoomin=, zoomout=
 //   scopeview_back=<units>                 with hipfov: at full ADS the gun is this much farther from the eye
 //                                          (default 0; negative = nearer), for the scope's size on screen
 //   scopeview_adsres=<percent>             the world renders at this scene resolution at full ADS (default 0 = off),
@@ -56,12 +66,13 @@ namespace
 		int size;
 		float zoom;
 		// per weapon (back=, cover=, adszoom=, forward= on the line); NaN = the scopeview_* default
-		float back, cover, adsZoom, forward;
+		float back, cover, adsZoom, forward, mainFov, zoomIn, zoomOut;
 	};
 	float SvOr(float v, float def) { return v == v ? v : def; }
 	ScopeViewWeapon g_svWeapons[64];
 	int g_svCount;
 	bool g_svEnable = true, g_svHipFov = true, g_svDebug, g_svViewmodel;
+	float g_svMainFov = 0.0f, g_svZoomIn = 0.0f, g_svZoomOut = 0.0f;
 	float g_svAdsZoom = 1.0f, g_svIdleFov = 0.5f, g_svForward = 40.0f, g_svBack = 0.0f, g_svCover = 0.6f;
 	int g_svEntity = 0;
 	bool g_svInstalled;
@@ -77,11 +88,11 @@ namespace
 		v++;
 		if (strncmp(line, "scopeview=", 10) == 0)
 		{
-			// <weapon>[,<size>[,<zoom>]] then any of back=, cover=, adszoom=, forward=
+			// <weapon>[,<size>[,<zoom>]] then any of back=, cover=, adszoom=, forward=, mainfov=
 			ScopeViewWeapon w = {};
 			w.size = 0;
 			w.zoom = 1.8f;
-			w.back = w.cover = w.adsZoom = w.forward = NAN;
+			w.back = w.cover = w.adsZoom = w.forward = w.mainFov = w.zoomIn = w.zoomOut = NAN;
 			char buf[256];
 			strncpy_s(buf, v, _TRUNCATE);
 			char *ctx = nullptr;
@@ -116,6 +127,12 @@ namespace
 					w.adsZoom = f;
 				else if (!strncmp(t, "forward=", 8))
 					w.forward = f;
+				else if (!strncmp(t, "zoomin=", 7) && f >= 0.0f && f <= 1.0f)
+					w.zoomIn = f;
+				else if (!strncmp(t, "zoomout=", 8) && f >= 0.0f && f <= 1.0f)
+					w.zoomOut = f;
+				else if (!strncmp(t, "mainfov=", 8) && (f == 0.0f || (f >= 20.0f && f <= 150.0f)))
+					w.mainFov = f;
 				else
 					return false;
 			}
@@ -139,6 +156,12 @@ namespace
 			return sscanf_s(v, "%f", &g_svForward) == 1;
 		if (strncmp(line, "scopeview_adszoom=", 18) == 0)
 			return sscanf_s(v, "%f", &g_svAdsZoom) == 1 && g_svAdsZoom >= 1.0f;
+		if (strncmp(line, "scopeview_mainfov=", 18) == 0)
+			return sscanf_s(v, "%f", &g_svMainFov) == 1 && (g_svMainFov == 0.0f || (g_svMainFov >= 20.0f && g_svMainFov <= 150.0f));
+		if (strncmp(line, "scopeview_zoomin=", 17) == 0)
+			return sscanf_s(v, "%f", &g_svZoomIn) == 1 && g_svZoomIn >= 0.0f && g_svZoomIn <= 1.0f;
+		if (strncmp(line, "scopeview_zoomout=", 18) == 0)
+			return sscanf_s(v, "%f", &g_svZoomOut) == 1 && g_svZoomOut >= 0.0f && g_svZoomOut <= 1.0f;
 		if (strncmp(line, "scopeview_back=", 15) == 0)
 			return sscanf_s(v, "%f", &g_svBack) == 1;
 		if (strncmp(line, "scopeview_adsdetail=", 20) == 0)
@@ -168,6 +191,7 @@ namespace
 		g_svCount = 0;
 		g_svHipFov = true, g_svDebug = false;
 		g_svAdsZoom = 1.0f, g_svIdleFov = 0.5f, g_svForward = 40.0f, g_svBack = 0.0f, g_svCover = 0.6f;
+		g_svMainFov = g_svZoomIn = g_svZoomOut = 0.0f;
 		g_svEntity = 0;
 		const int adsRes = g_svAdsRes;
 		g_svAdsRes = 0;
@@ -219,12 +243,13 @@ namespace
 
 	// The weapon variant's ADS optics, {focal length mm, f-stop} for zoom levels 1..3 (adsZoom1_focalLength ..):
 	// CG_CalcFov turns the focal length into the ADS FOV. The originals are kept for the lens and put back on reload.
-	constexpr size_t kSvVariantOptics = 0x22C;
+	constexpr size_t kSvVariantOptics = 0x22C, kSvVariantZoomIn = 0x250;
 	struct SvOptics
 	{
 		uint8_t *variant;
 		const char *name;
 		float focal[3], fstop[3];
+		float zoomIn, zoomOut;  // variant +0x250 / +0x254: adsZoomInFrac / adsZoomOutFrac
 	};
 	SvOptics g_svOptics[64];
 	int g_svOpticsCount;
@@ -246,6 +271,14 @@ namespace
 		const float *f = reinterpret_cast<const float *>(variant + kSvVariantOptics);
 		for (int i = 0; i < 3; i++)
 			o.focal[i] = f[i * 2], o.fstop[i] = f[i * 2 + 1];
+		o.zoomIn = *reinterpret_cast<const float *>(variant + kSvVariantZoomIn);
+		o.zoomOut = *reinterpret_cast<const float *>(variant + kSvVariantZoomIn + 4);
+		if (g_svDebug && FastReadable(variant + kSvVariantOptics, 0x60))
+		{
+			const float *x = reinterpret_cast<const float *>(variant + kSvVariantOptics + 0x18);
+			Log("scopeview: %s: variant floats after the optics (+%zx): %g %g %g %g %g %g %g %g %g %g", *reinterpret_cast<const char *const *>(variant),
+			    kSvVariantOptics + 0x18, x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8], x[9]);
+		}
 		Log("scopeview: %s: ADS focal lengths %.1f %.1f %.1f mm, f-stops %.1f %.1f %.1f", *reinterpret_cast<const char *const *>(variant),
 		    o.focal[0], o.focal[1], o.focal[2], o.fstop[0], o.fstop[1], o.fstop[2]);
 		return &o;
@@ -270,6 +303,8 @@ namespace
 			float *f = reinterpret_cast<float *>(v + kSvVariantOptics);
 			for (int k = 0; k < 3; k++)
 				f[k * 2] = g_svOptics[i].focal[k];
+			*reinterpret_cast<float *>(v + kSvVariantZoomIn) = g_svOptics[i].zoomIn;
+			*reinterpret_cast<float *>(v + kSvVariantZoomIn + 4) = g_svOptics[i].zoomOut;
 		}
 		g_svOpticsCount = 0;
 	}
@@ -364,12 +399,25 @@ namespace
 		float origFocal = 0.0f;
 		if (o)
 		{
+			const float zin = SvOr(w->zoomIn, g_svZoomIn), zout = SvOr(w->zoomOut, g_svZoomOut);
+			*reinterpret_cast<float *>(o->variant + kSvVariantZoomIn) = zin > 0.0f ? zin : o->zoomIn;
+			*reinterpret_cast<float *>(o->variant + kSvVariantZoomIn + 4) = zout > 0.0f ? zout : o->zoomOut;
 			origFocal = o->focal[0];
 			for (int i = 0; i < 3; i++)  // the zoom level in use: the one whose f-stop the refdef has
 				if (o->fstop[i] == *reinterpret_cast<const float *>(rd + kSvRdFStop))
 					origFocal = o->focal[i];
 			if (g_svHipFov && s_haveHip && s_hipFocal > 0.0f)
-				SvPatchOptics(*o, s_hipFocal * SvOr(w->adsZoom, g_svAdsZoom));
+			{
+				// MW2019 dual FOV: the main view at full ADS is a fixed FOV (tangent ~ 1 / focal length), not the hip one
+				float zoom = SvOr(w->adsZoom, g_svAdsZoom);
+				const float mainFov = SvOr(w->mainFov, g_svMainFov);
+				if (mainFov > 0.0f && s_hipTanY > 0.0f)
+				{
+					zoom = s_hipTanY / (0.75f * tanf(mainFov * 0.00872664626f));
+					zoom = zoom < 0.25f ? 0.25f : zoom > 8.0f ? 8.0f : zoom;
+				}
+				SvPatchOptics(*o, s_hipFocal * zoom);
+			}
 		}
 		if (ads > 0.0f && s_haveHip)
 		{
@@ -384,6 +432,8 @@ namespace
 			camFov = g_svIdleFov;
 		ScopeViewResFrame(rd, ads >= 1.0f, size, g_svDebug);
 		SvSetShaderParams(ads, static_cast<float>(size) / sceneH);
+		if (g_svDebug && ads > 0.0f && ads < 1.0f)  // the ADS transition, every frame: the engine's FOV against the ADS fraction
+			Log("scopeview: trace ads %.4f tanY %.5f focal %.3f fstop %.2f", ads, tanY, focal, *reinterpret_cast<const float *>(rd + kSvRdFStop));
 		if (g_svDebug)
 		{
 			const double now = GameNow();
