@@ -149,7 +149,7 @@ key is in the [config reference](docs/CONFIG_REFERENCE.md).
 | Segmented reloads | `segreload_empty=` | off | ✅ | ✅ | Stable |
 | Scripted (count) reloads | `scripted_reload=` lines per gun | off | ✅ | ❌ | New |
 | Sprint pose over rechamber | `sprint_layer=` per gun | off | ✅ | ❌ | New |
-| Gestures & grenade gestures | `gesture=`, `gesture_offhand=` | off | ✅ | ❌ | New |
+| Gestures, grenade and slide gestures | `gesture=`, `gesture_offhand=`, `gesture_slide=` | off | ✅ | ❌ | New |
 | MW slide | `slide_enable=1` (map-wide) | off | ✅ | ✅ | Stable |
 | Viewmodel FOV pin | `vmfov=mw` (map-wide) | off | ⚠️ | ⚠️ | Experimental |
 | Hand IK | `ik_enable=1` + `ik=` | off | ⚠️ | ⚠️ | Experimental |
@@ -236,7 +236,8 @@ only for now. See docs/CONFIG_REFERENCE.md section 15.
 `gesture=<name>,<xanim>` and CSC `SetDvar( "wt_gesture", "play <name>" )`: the left arm plays any xanim as an
 override (MW2019's rules for when gestures may play and what interrupts them), with the `_rhand` additive on the gun.
 `gesture_offhand=<grenade>,pull=..,cook=..,throw=..[,model=..]` throws that grenade MW-style, the gun kept in the right
-hand. Enhanced only for now. See docs/CONFIG_REFERENCE.md section 16.
+hand. `gesture_slide=<weapon|*>,in=..,loop=..,out=..` plays MW's slide gesture (with `slide_enable=1`). Enhanced only
+for now. See docs/CONFIG_REFERENCE.md section 16.
 
 ### MW slide
 `slide_enable=1` turns on MW2019 slide movement for the whole map, with the slide gesture animations. Off by default.

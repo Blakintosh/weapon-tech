@@ -179,6 +179,13 @@ namespace
 	void SlSwapNativeSlots();
 	void SlBeforeTreeBuild(int v, uint8_t *variant);
 	void SlideViewmodelFrame(uint8_t *ps, uint8_t *vm, double now);
+	// bo3_gestures.h sets it: whether a gesture_slide= line covers this weapon (0 none, 1 the '*' line, 2 its own line).
+	// SlPatchVariant decides per variant who plays the slide: its own line, or '*' when the gun has no slide set of its own
+	// (juke leaves / slide_gesture_anims), hands it to the gesture system; this layer then stands down for it, and BO3's
+	// own slide anims are still swapped to the idle.
+	int (*g_slGestureOwns)(const char *weapon);
+	bool g_slGesTakes[512];
+	bool SlGestureTakes(int variant) { return variant > 0 && variant < 512 && g_slGesTakes[variant]; }
 	SlideSettings g_slParse;  // filled while the cfg is read (start), then published
 	std::atomic<const SlideSettings *> g_sl{nullptr};
 	char g_slOff[32][64];  // slide_gesture_off=
@@ -1190,7 +1197,12 @@ namespace
 			const char *a = anims[n];
 			return a && rc.Span(a) >= 2 && a[0] && a != idle && !(idle && rc.Span(idle) >= 2 && !strcmp(a, idle));
 		};
-		const bool layer = idle && own(s.nodes[0]) && own(s.nodes[1]) && own(s.nodes[2]);
+		const bool ownSet = idle && own(s.nodes[0]) && own(s.nodes[1]) && own(s.nodes[2]);
+		const int ges = idle && g_slGestureOwns ? g_slGestureOwns(name) : 0;
+		const bool takes = ges == 2 || (ges == 1 && !ownSet);
+		if (v > 0 && v < 512)
+			g_slGesTakes[v] = takes;
+		const bool layer = ownSet || takes;
 		int swapped = 0;
 		if (layer && s.swapNative)
 			for (int n = 2; n < kNumWeapAnims; n++)
@@ -1317,6 +1329,8 @@ namespace
 				g.why = "slide_gesture_off";
 			else if (Engine().isDualWield(weapon))
 				g.why = "dual wield";
+			else if (SlGestureTakes(variant))
+				g.why = "the gesture system plays this gun's slide (gesture_slide=)";
 			else
 			{
 				const LocoWeapon *loco = FindLocoForVariant(variant);

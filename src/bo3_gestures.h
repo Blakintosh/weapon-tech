@@ -139,11 +139,13 @@ namespace
 	}
 
 	bool GesParseOffhand(const char *v);  // the offhand part, below
+	bool GesParseSlide(const char *v);    // the slide part, below
 	bool GesIsItemModel(const uint8_t *xm);
 
 	bool ParseGesturesLine(const char *line, bool &known)
 	{
-		known = (strncmp(line, "gestures_", 9) == 0) || strncmp(line, "gesture=", 8) == 0 || strncmp(line, "gesture_offhand=", 16) == 0;
+		known = (strncmp(line, "gestures_", 9) == 0) || strncmp(line, "gesture=", 8) == 0 || strncmp(line, "gesture_offhand=", 16) == 0 ||
+		        strncmp(line, "gesture_slide=", 14) == 0;
 		if (!known)
 			return true;
 		const char *eq = strchr(line, '=');
@@ -174,6 +176,8 @@ namespace
 		}
 		if (is("gesture_offhand"))
 			return GesParseOffhand(v);
+		if (is("gesture_slide"))
+			return GesParseSlide(v);
 		if (is("gestures_enable"))
 		{
 			g_ges.enable = atoi(v) != 0;
@@ -508,6 +512,8 @@ namespace
 	{
 		if (d.blendTo & f)
 			return d.out >= 0 ? d.out : g_ges.blend;
+		if (d.priority == 5)  // MW GAMEPLAY_STATE_BLEND_OUT_LIST: slide + melee 0 ms, + reload 100 ms, + switch cut
+			return f == kGesStopReload ? 0.1f : f == kGesStopRechamber ? 0.035f : f == kGesStopAds ? 0.2f : 0.0f;
 		return f == kGesStopRechamber ? 0.035f : f == kGesStopMelee ? 0.085f : f == kGesStopAds ? 0.2f : 0.0f;
 	}
 
@@ -712,6 +718,8 @@ namespace
 	}
 
 	void GesturesVmFrame(uint8_t *ps, uint8_t *vm, double now);
+	struct GesRun;
+	void GesSlideFrame(GesRun &r, uint8_t *ps, int variant);
 	void GesHubTestFrame(void *dobj, void *tree, uint8_t *xa, double now);
 
 	void GesturesVmFrame(uint8_t *ps, uint8_t *vm, double now)
@@ -757,6 +765,7 @@ namespace
 			Log("gestures: gestures_test: '%s'", g_ges.test);
 			GesturesEnqueue(g_ges.test);
 		}
+		GesSlideFrame(r, ps, variant);
 		char cmd[256];
 		while (GesDequeue(cmd, sizeof(cmd)))
 		{
@@ -1469,6 +1478,145 @@ namespace
 		return false;
 	}
 
+	// ---- the slide as a gesture ---------------------------------------------------------------------------------------
+	// MW2019's slide is a gesture (priority 5): the left arm plays slide_in, then slide_loop while sliding, then slide_out,
+	// with their _rhand additives on the gun, over the idle (BO3's own slide anims are swapped to the idle by bo3_slide.h
+	// with slide_enable=1). MW's rules for it: ADS, melee (cut), reload (100 ms), switch (cut) and rechamber stop it;
+	// firing and sprint don't. A script gesture (4) playing keeps it from starting, a thrown offhand (1) replaces it.
+	// gesture_slide=<weapon|*>,in=<xanim>,loop=<xanim>,out=<xanim>[,blend=<s>]   (a gun's own line beats '*'; a gun
+	//                with none of its own takes its wop_alias source's)
+	struct GesSlide
+	{
+		char weapon[64] = {}, in[96] = {}, loop[96] = {}, out[96] = {};
+		float blend = 0.1f;
+	};
+	GesSlide g_gesSlides[32];
+	int g_gesSlideCount;
+
+	bool GesParseSlide(const char *v)
+	{
+		char f[6][96] = {};
+		const int n = SlotSplit(v, f, 6);
+		if (n < 2 || !f[0][0] || g_gesSlideCount >= 32)
+			return false;
+		GesSlide g;
+		strcpy_s(g.weapon, f[0]);
+		for (int i = 1; i < n; i++)
+		{
+			char *e = strchr(f[i], '=');
+			if (!e)
+				return false;
+			*e++ = 0;
+			if (!_stricmp(f[i], "in"))
+				strcpy_s(g.in, e);
+			else if (!_stricmp(f[i], "loop"))
+				strcpy_s(g.loop, e);
+			else if (!_stricmp(f[i], "out"))
+				strcpy_s(g.out, e);
+			else if (!_stricmp(f[i], "blend"))
+				g.blend = static_cast<float>(atof(e));
+			else
+				return false;
+		}
+		if (!g.in[0] && !g.loop[0])
+			return false;
+		g_gesSlides[g_gesSlideCount++] = g;
+		g_ges.enable = true;
+		GesNeedNodes();
+		return true;
+	}
+	const GesSlide *GesSlideFor(const char *weapon, bool *own = nullptr)
+	{
+		if (own)
+			*own = true;
+		if (!weapon)
+			return nullptr;
+		for (const char *name = weapon; name; name = name == weapon ? WtAliasSource(weapon) : nullptr)
+			for (int i = 0; i < g_gesSlideCount; i++)
+				if (!_stricmp(g_gesSlides[i].weapon, name))
+					return &g_gesSlides[i];
+		if (own)
+			*own = false;
+		for (int i = 0; i < g_gesSlideCount; i++)
+			if (!strcmp(g_gesSlides[i].weapon, "*"))
+				return &g_gesSlides[i];
+		return nullptr;
+	}
+	int GesOwnsSlide(const char *weapon)
+	{
+		bool own;
+		return g_gesInstalled && GesSlideFor(weapon, &own) ? own ? 2 : 1 : 0;
+	}
+
+	// MW's slide gesture rules (the IW8 table's slide rows) as a def.
+	GesDef GesSlideDef(const char *xanim, int end, float blend)
+	{
+		GesDef d;
+		strncpy_s(d.name, xanim, _TRUNCATE);
+		strncpy_s(d.left, xanim, _TRUNCATE);
+		d.end = end, d.blend = blend, d.priority = 5;
+		d.stop = kGesStopAds | kGesStopMelee | kGesStopReload | kGesStopSwitch | kGesStopRechamber;
+		return d;
+	}
+
+	struct GesSlideRun
+	{
+		bool was = false;
+		int phase = 0;  // 0 none, 1 in / loop, 2 out
+		int variant = -1;
+		const GesSlide *cfg = nullptr;
+	} g_gesSlideRun;
+
+	// Each frame (from GesturesVmFrame, before the commands): the sliding pm flag's edges start the in (and queue the loop)
+	// and the out.
+	void GesSlideFrame(GesRun &r, uint8_t *ps, int variant)
+	{
+		GesSlideRun &sr = g_gesSlideRun;
+		if (variant != sr.variant)
+		{
+			sr.variant = variant, sr.phase = 0;
+			const uint8_t *vdef = variant ? At<uint8_t *>(kWeaponVariants)[variant] : nullptr;
+			const char *name = vdef && FastReadable(vdef, 8) ? *reinterpret_cast<const char *const *>(vdef) : nullptr;
+			// bo3_slide.h decides who plays it (needs slide_enable=1): a gun's own slide set beats the '*' line
+			sr.cfg = name && FastReadable(name, 1) && SlGestureTakes(variant) ? GesSlideFor(name) : nullptr;
+			if (g_ges.debug && name && FastReadable(name, 1))
+				Log("gestures: slide for %s (variant %d): %s", name, variant, sr.cfg ? "the gesture system's" : "not ours");
+		}
+		const bool sliding = (*reinterpret_cast<uint64_t *>(ps + 0x10) & 0x80) != 0;
+		if (g_ges.debug && sliding != sr.was)
+			Log("gestures: slide %s (variant %d, %s)", sliding ? "starts" : "ends", variant, sr.cfg ? "ours" : "not ours");
+		if (sr.cfg && !r.refused)
+		{
+			const GesSlide &c = *sr.cfg;
+			if (sliding && !sr.was)
+			{
+				const GesDef in = GesSlideDef(c.in[0] ? c.in : c.loop, c.in[0] ? kGesEndHold : kGesEndLoop, c.blend);
+				if (GesPlay(r, in, ps))
+				{
+					sr.phase = 1;
+					if (c.in[0] && c.loop[0] && r.queued < kGesQueue)
+						r.queue[r.queued++] = GesSlideDef(c.loop, kGesEndLoop, c.blend);
+				}
+				else
+					sr.phase = 0;
+			}
+			else if (!sliding && sr.was && sr.phase == 1)
+			{
+				// only when the slide gesture is still the one playing (a grenade may have taken over)
+				const bool ours = r.cur >= 0 && r.s[r.cur].phase != kGesFree && r.s[r.cur].d.priority == 5;
+				if (ours && c.out[0])
+				{
+					r.queued = 0;
+					GesPlay(r, GesSlideDef(c.out, kGesEndOut, c.blend), ps);
+				}
+				else if (ours)
+					GesStopAll(r, c.blend, "slide end");
+				sr.phase = 2;
+			}
+		}
+		sr.was = sliding;
+	}
+
 	// ---- install ---------------------------------------------------------------------------------------------------------
 	using GesBuiltin = void (*)(uint64_t, uint64_t);
 	GesBuiltin g_gesOrigSetDvar;
@@ -1596,10 +1744,15 @@ namespace
 				    "expected code", g_gesOffCount);
 		}
 		g_gesInstalled = true;
+		if (g_gesSlideCount)
+			g_slGestureOwns = &GesOwnsSlide;
 		Log("gestures: installed: hub %u over %u..%u, rhand root %u over %u..%u; %d gesture(s), mask %s, blend %.2f, script %s",
 		    g_ges.hub, GesLeaf(0), GesLeaf(g_ges.slots - 1), GesRhRoot(), GesRhLeaf(0), GesRhLeaf(g_ges.slots - 1), g_gesDefCount, g_ges.mask,
 		    g_ges.blend, stub ? "SetDvar(\"wt_gesture\", ...)" : "off");
 		for (int i = 0; i < g_gesDefCount; i++)
 			Log("gestures:   %s: %s", g_gesDefs[i].name, g_gesDefs[i].left);
+		for (int i = 0; i < g_gesSlideCount; i++)
+			Log("gestures:   slide %s: in '%s', loop '%s', out '%s'", g_gesSlides[i].weapon, g_gesSlides[i].in, g_gesSlides[i].loop,
+			    g_gesSlides[i].out);
 	}
 }

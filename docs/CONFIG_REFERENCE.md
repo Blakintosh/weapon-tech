@@ -464,6 +464,8 @@ loose file (the slide code has its own watcher, 0.5 s). Unknown `slide_*` keys a
 | `slide_debug=` | `0\|1\|2\|3` | 0 | 1: start / end / jump lines. 2: also a per-frame speed trace while sliding and for 600 ms after. 3: also velocity probes around PM_Accelerate / PM_StepSlideMove and between frames. |
 
 The gesture runs from the viewmodel anim hook and stands down for reload, raise, drop, melee and offhand; ADS fades it.
+A gun that the gesture system plays the slide for (`gesture_slide=`, section 16) gets no layer here; the native anim
+swap still applies to it.
 Dual-wield guns get no gesture.
 
 Where a gun's gesture anims come from: BO3 has no anim slot for a slide additive, so the layer borrows the juke leaves
@@ -788,7 +790,8 @@ design: `docs/research/GESTURES.md`.
 |---|---|---|---|
 | `gesture=` | `<name>,<xanim>[,<opt>=<v>...]` | none | A named gesture. Opts: `blend=<s>` `out=<s>` `rate=<r>` `end=out\|hold\|loop` `mask=left\|right\|none\|<bone>` `rhand=<xanim>\|none` `stop=<states>` `blend_to=<states>` `priority=<n>` `ignore_state=1`. Any of them can also be given on a `play` command. |
 | `gesture_offhand=` | `<offhand weapon>,pull=<xanim>,cook=<xanim>,throw=<xanim>[,cancel=<xanim>][,model=<xmodel>][,tag=<tag>][,release=<0..1>]` | none | That grenade is thrown as a gesture (the name matches with or without `_zm`). `release` is the throw clip's release fraction; by default its release-like notetrack, else 0.35. `model` is the item in the left hand, on `tag` (default: the first of `tag_accessory_left`, `tag_weapon_left`, `j_wrist_le`; clips that drive the item relative to the wrist want `j_wrist_le`). |
-| `gestures_enable=` | `0\|1` | 0 | On without any gesture lines (implied by `gesture=` and `gesture_offhand=`). |
+| `gesture_slide=` | `<weapon\|*>,in=<xanim>,loop=<xanim>[,out=<xanim>][,blend=<s>]` | none | The slide plays as a gesture (needs `slide_enable=1`, which also swaps BO3's own slide anims to the idle). A gun's own line wins, then its `wop_alias` source's. A `*` line covers guns with no slide set of their own: a gun whose juke leaves or `slide_gesture_anims=` give it the section 10 layer keeps that layer unless it has its own `gesture_slide=` line. `blend` defaults to 0.1. |
+| `gestures_enable=` | `0\|1` | 0 | On without any gesture lines (implied by `gesture=`, `gesture_offhand=` and `gesture_slide=`). |
 | `gestures_stop=` | states, `all` or `none` | all | What blocks a start and interrupts a playing gesture (MW's script rule): `reload`, `melee`, `offhand`, `fire`, `ads`, `sprint`, `switch` (raise / drop), `rechamber`. |
 | `gestures_blend=` | seconds | 0.2 | The default blend in and out. |
 | `gestures_mask=` | `left\|right\|none\|<bone>` | left | The default mask (a bone means that bone and everything under it, on the arms model and the item models only). |
@@ -812,6 +815,14 @@ sets an unused dvar.
   the gesture's own out instead.
 - **Priorities:** an offhand gesture (priority 1) replaces it.
 
+**Slides** (`gesture_slide=`, priority 5). The left arm plays `in`, then `loop` while sliding, then `out`, with their
+`_rhand` additives on the gun. MW's slide rules:
+- **Stopped by:** ADS (0.2 s fade; with `slide_ads_ends=1` it also ends the slide), melee (cut), reload (0.1 s), a
+  switch (cut) and a rechamber (35 ms). Firing and sprint don't stop it.
+- **Against other gestures:** a script gesture (4) that plays keeps the slide gesture from starting (the body still
+  slides). A grenade (1) replaces it, and the slide's `out` is then skipped. Most script gestures are already stopped by
+  the sprint before the slide.
+
 **Grenades.** The throw is BO3's, gameplay and timing (the server and prediction are untouched). The viewmodel shows
 MW's:
 - the gun stays in the right hand and goes to idle; a reload or rechamber the throw cancels is finished;
@@ -832,7 +843,6 @@ gesture=cook,vm_equip_concussion_grenade_cook,end=loop
 Limits:
 - The gesture clips' notetracks don't fire (the leaves are timed by the DLL); play sounds from script.
 - MW's notetrack blend times aren't read.
-- The slide's gesture layer (section 10) is still its own.
 
 ## What installs, by configuration
 

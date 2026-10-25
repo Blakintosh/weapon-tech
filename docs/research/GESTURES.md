@@ -92,10 +92,18 @@ time, so a second grenade showed whenever the left hand was in view (seen here d
 - Also fixed: a reload in progress kept playing under the throw (the idle rule above), and the session now runs
   through BO3's quick raise.
 
+**Slides** (`gesture_slide=`). The pm sliding flag's rising edge plays `in` (end hold) with `loop` queued; the
+falling edge plays `out`, only while the slide gesture is still the one playing. MW's slide rows of the interrupt table
+(priority 5): ADS, melee, reload, switch and rechamber stop it; fire and sprint don't. Cut times from
+`GAMEPLAY_STATE_BLEND_OUT_LIST`: melee 0, reload 100 ms, switch 0, rechamber 35 ms; ADS fades. `bo3_slide.h` decides
+per variant who plays the slide (a gun's own juke set beats a `*` line, the gun's own `gesture_slide=` line beats both)
+and keeps swapping BO3's native slide anims to the idle. Verified in the harness on the Mosin: a plain slide (in, loop,
+out), ADS during one (0.2 s fade, the out refused), fire (the rechamber cuts it), reload (0.1 s), a script gesture
+playing (the slide refused, priority 4 over 5), a grenade mid-slide (replaces the loop; no out after).
+
 **Limits.**
 - The gesture clips' notetracks don't fire, because the leaves run at rate 0. The stock offhand viewmodel's sounds are
   gone with its tree, so sounds should come from script.
 - MW's notetrack-driven blend times (`gesture_blend_in` / `_out_*`) aren't read yet: the ported clips don't carry
   them.
-- The slide's own gesture layer (`bo3_slide.h`) is still separate.
 - Enhanced only.
