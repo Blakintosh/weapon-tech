@@ -35,6 +35,7 @@ namespace
 	SlyGun g_slyGuns[kSlyMaxGuns];
 	int g_slyCount;
 	bool g_slyDebug;
+	int g_slyRootIdx = -1;  // our additive root's index in the vmnodes root pool
 
 	bool ParseSprintLayerLine(const char *line, bool &known)
 	{
@@ -63,7 +64,8 @@ namespace
 		strcpy_s(g->weapon, f[0]);
 		strcpy_s(g->xanim, f[1]);
 		g->weight = n >= 3 && f[2][0] ? static_cast<float>(atof(f[2])) : 1.0f;
-		VnRequire(kVnPoolRoot, 1);
+		if (g_slyRootIdx < 0)
+			g_slyRootIdx = VnClaimRoot();
 		VnRequire(kVnPoolSprint, 1);
 		return true;
 	}
@@ -81,7 +83,7 @@ namespace
 		int lastState = -1;
 	} g_slyView;
 
-	uint32_t SlyRoot() { return VnPoolBase(kVnPoolRoot); }  // the root pool's first (and, today, only) root
+	uint32_t SlyRoot() { return VnPoolBase(kVnPoolRoot) + static_cast<uint32_t>(g_slyRootIdx); }
 	uint32_t SlyLeaf() { return VnPoolBase(kVnPoolSprint); }
 
 	float SlyInfoF(void *tree, uint32_t node, size_t off)

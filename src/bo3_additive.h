@@ -306,6 +306,10 @@ namespace
 	void (*g_vnVmFrame)(uint8_t *ps, uint8_t *vm, double now);  // set by InstallScriptedReload
 	void (*g_slyVmFrame)(uint8_t *ps, uint8_t *vm, double now);  // set by InstallSprintLayer (bo3_sprintlayer.h)
 	bool ParseAnimDebugLine(const char *line, bool &known);  // bo3_animdebug.h (live: anim_debug=)
+	void GesturesVmFrame(uint8_t *ps, uint8_t *vm, double now);  // bo3_gestures.h
+	void (*g_beforeAnimExtra)(uint8_t *ps, uint8_t *vm, int lc);  // bo3_gestures.h: before CG_UpdateViewWeaponAnim (after inspect)
+	void (*g_afterAnimLast)(uint8_t *ps);                         // bo3_gestures.h: the end of the after-hook (puts the ps back)
+	bool GesturesWanted();
 	void AnimDebugFrame(uint8_t *ps, uint8_t *vm, double now);
 	// bo3_sway.h (defined at the end of this file)
 	bool ParseSwayLine(const char *line, bool &known);
@@ -2429,6 +2433,7 @@ namespace
 					g_vnVmFrame(ps, vm, game);  // scripted reload hubs (bo3_screload.h)
 				if (g_slyVmFrame)
 					g_slyVmFrame(ps, vm, game);  // the sprint pose over a rechamber (bo3_sprintlayer.h)
+				GesturesVmFrame(ps, vm, game);  // gestures (bo3_gestures.h; off unless configured)
 			}
 			if (!otherTree)
 			{
@@ -2458,6 +2463,8 @@ namespace
 			if (!otherTree)
 				AnimDebugFrame(ps, vm, game);  // anim_debug=1: the tree's live nodes (bo3_animdebug.h)
 		}
+		if (g_afterAnimLast && ps)
+			g_afterAnimLast(ps);
 		double ms = (NowSeconds() - start) * 1000.0;
 		static int s_slowLogged;
 		if (ms > 1.0 && s_slowLogged < 20)
@@ -2840,7 +2847,7 @@ namespace
 			LogSwayConfig("");
 		}
 		if (!g_additiveCount && !g_ammoHideCount && !g_wopCount && !g_emptyMeleeFix && !loco && !sway && !IkConfigured() &&
-		    !VmNodesConfigured())
+		    !VmNodesConfigured() && !GesturesWanted())
 			return;
 		if (!WtExeSupported())
 		{
@@ -2853,7 +2860,8 @@ namespace
 			PatchClipEmptyCall(kEmptyRaiseCall, "empty raise: normal/quick raise");
 			PatchClipEmptyCall(kEmptyDropCall, "empty drop: normal/quick drop");
 		}
-		if ((!g_additiveCount && !g_ammoHideCount && !g_wopCount && !loco && !sway && !IkConfigured() && !VmNodesConfigured()) ||
+		if ((!g_additiveCount && !g_ammoHideCount && !g_wopCount && !loco && !sway && !IkConfigured() && !VmNodesConfigured() &&
+		     !GesturesWanted()) ||
 		    g_additiveHooked)
 			return;
 		// Tie the fixed data RVAs to code that uses them (IDA 2026-10-01; the empty-melee

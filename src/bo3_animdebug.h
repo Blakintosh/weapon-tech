@@ -53,7 +53,8 @@ namespace
 			changed |= active[n] != s_active[n];
 			if (!active[n] && !g_adbgAll)
 				continue;
-			if (n > 1 && active[n] && n != 0)
+			// the steady set (idle, the ADS up / down pose, the walk / juke groups) isn't worth a periodic line
+			if (active[n] && n > 1 && !(n >= 173 && n <= 196))
 				onlyIdle = false;
 			const uint16_t kids = VnU16(xa, static_cast<uint32_t>(n), 0x02);
 			char what[80];

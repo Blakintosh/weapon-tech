@@ -35,7 +35,7 @@ namespace
 	// Pools, laid out in this order from 198: additive roots first (they are children of node 0, whose children must be a
 	// contiguous range: 1..196, the dummy 197, then these), then each feature's own nodes. A pool's size is the most any
 	// one gun needs (one tree is one gun).
-	enum VnPool { kVnPoolRoot, kVnPoolSprint, kVnPoolReload, kVnPools };
+	enum VnPool { kVnPoolRoot, kVnPoolSprint, kVnPoolReload, kVnPoolGesture, kVnPoolGestureRh, kVnPools };
 	constexpr size_t kPartsFrames = 0x20, kPartsFps = 0x50, kPartsFreq = 0x54;
 
 	int g_vnExtra, g_vnCfgExtra;
@@ -54,6 +54,13 @@ namespace
 		for (int i = 0; i < kVnPools; i++)
 			total += g_vnPoolNeed[i];
 		g_vnExtra = total > g_vnExtra ? total : g_vnExtra;
+	}
+	// An additive root of our own for one feature (called once while the cfg is parsed): its index in the root pool.
+	int g_vnRootClaims;
+	int VnClaimRoot()
+	{
+		VnRequire(kVnPoolRoot, g_vnRootClaims + 1);
+		return g_vnRootClaims++;
 	}
 	// The first node of a pool (valid once the cfg is parsed).
 	uint32_t VnPoolBase(VnPool pool)

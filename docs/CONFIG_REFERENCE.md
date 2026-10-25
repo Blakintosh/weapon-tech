@@ -777,6 +777,63 @@ BO3 ends the sprint when you fire. A sprint pressed again during the rechamber (
 is 8 / 9) is what this layers over. Tested in the harness: a rechamber during a sprint keeps the pose at full weight,
 the idle → sprint in → loop sequence afterwards stays in the sprint pose, and the loop picks up the layer's phase.
 
+## 16. Gestures: `gesture=`, `gesture_offhand=`, `gestures_*` (bo3_gestures.h)
+
+**New, Enhanced only, not live.** MW2019-style viewmodel gestures. The left arm plays any loaded xanim as an override,
+crossfading in and out, while the gun and the right arm keep the weapon's own anims. The gesture's `<clip>_rhand`
+plays as an additive on the gun. Grenades can be thrown as gestures with the gun kept in the right hand. Rules and
+design: `docs/research/GESTURES.md`.
+
+| Key | Format | Default | Notes |
+|---|---|---|---|
+| `gesture=` | `<name>,<xanim>[,<opt>=<v>...]` | none | A named gesture. Opts: `blend=<s>` `out=<s>` `rate=<r>` `end=out\|hold\|loop` `mask=left\|right\|none\|<bone>` `rhand=<xanim>\|none` `stop=<states>` `blend_to=<states>` `priority=<n>` `ignore_state=1`. Any of them can also be given on a `play` command. |
+| `gesture_offhand=` | `<offhand weapon>,pull=<xanim>,cook=<xanim>,throw=<xanim>[,cancel=<xanim>][,model=<xmodel>][,tag=<tag>][,release=<0..1>]` | none | That grenade is thrown as a gesture (the name matches with or without `_zm`). `release` is the throw clip's release fraction; by default its release-like notetrack, else 0.35. `model` is the item in the left hand, on `tag` (default: the first of `tag_accessory_left`, `tag_weapon_left`, `j_wrist_le`; clips that drive the item relative to the wrist want `j_wrist_le`). |
+| `gestures_enable=` | `0\|1` | 0 | On without any gesture lines (implied by `gesture=` and `gesture_offhand=`). |
+| `gestures_stop=` | states, `all` or `none` | all | What blocks a start and interrupts a playing gesture (MW's script rule): `reload`, `melee`, `offhand`, `fire`, `ads`, `sprint`, `switch` (raise / drop), `rechamber`. |
+| `gestures_blend=` | seconds | 0.2 | The default blend in and out. |
+| `gestures_mask=` | `left\|right\|none\|<bone>` | left | The default mask (a bone means that bone and everything under it, on the arms model and the item models only). |
+| `gestures_rhand=` / `gestures_rhand_weight=` / `gestures_rhand_ads=` | `0\|1` / scale / `0\|1` | 1 / 1 / 0 | The `_rhand` additive, its scale, and whether it stays at ADS (by default it fades with the ADS fraction). |
+| `gestures_slots=` | 2..4 | 3 | Leaves under the hub: how many gestures can crossfade at once. |
+| `gestures_hub=` | node | 168 | The hub node (the dual-wield left idle; dual-wield guns refuse gestures). |
+| `gestures_test=` | commands | none | Run once, 1 s after the first frame with a gun. |
+| `gestures_debug=` | `0\|1` | 0 | Commands, starts, ends, masks, the offhand states, and a 2 Hz trace. |
+
+**Commands.** From CSC, `SetDvar( "wt_gesture", "<commands>" )` (separate several with `;`). Without the DLL this just
+sets an unused dvar.
+- `play <gesture|xanim> [opts]`: start now, crossfading from what plays. Refused while a stop state holds, or while a
+  gesture with a lower priority number plays.
+- `then <gesture|xanim> [opts]`: start when the current one reaches its end.
+- `stop [blend=<s>]`: fade out and drop the queue.
+
+**Rules (MW2019's):**
+- **Blocked:** a script gesture (priority 4) can't start in, and is interrupted by, ADS, fire, rechamber, melee,
+  sprint, switch, reload and offhand.
+- **How it leaves:** a cut, except rechamber 35 ms, melee 85 ms and ADS about 0.2 s. A state in its `blend_to` gets
+  the gesture's own out instead.
+- **Priorities:** an offhand gesture (priority 1) replaces it.
+
+**Grenades.** The throw is BO3's, gameplay and timing (the server and prediction are untouched). The viewmodel shows
+MW's:
+- the gun stays in the right hand and goes to idle; a reload or rechamber the throw cancels is finished;
+- the left arm plays pull, then cook while the button is held, then the throw, fitted to BO3's timers so the release
+  lands on the server's release;
+- the item model is in the left hand from 100 ms after the start until the release.
+
+The session runs through BO3's quick raise, so the gun never dips. A switch, death, an overcook or any other state
+ends it at once (the `cancel` clip, or a quick fade). Dual-wield guns throw the stock way.
+
+Example (MW2019's concussion set, as in the harness map):
+
+```
+gesture_offhand=frag_grenade,pull=vm_equip_concussion_grenade_pull,cook=vm_equip_concussion_grenade_cook,throw=vm_equip_concussion_grenade_throw,cancel=vm_equip_concussion_grenade_cancel,model=offhand_vm_grenade_concussion,tag=j_wrist_le
+gesture=cook,vm_equip_concussion_grenade_cook,end=loop
+```
+
+Limits:
+- The gesture clips' notetracks don't fire (the leaves are timed by the DLL); play sounds from script.
+- MW's notetrack blend times aren't read.
+- The slide's gesture layer (section 10) is still its own.
+
 ## What installs, by configuration
 
 | Present in the cfg at start | Patched |
@@ -789,6 +846,7 @@ the idle → sprint in → loop sequence afterwards stays in the sprint pose, an
 | `ik=` | also the two DObjCalcSkel call redirects (shared with the round guard) |
 | `empty_melee_fix=1` | three byte patches |
 | `segreload_empty=` (and `segreload_enable` not 0) | 8 BG call redirects |
+| `gesture=` / `gesture_offhand=` / `gestures_enable=1` (Enhanced) | the viewmodel tree growth (as for scripted reloads), the 4 bone-map rebind call redirects (+0x23F586D, +0x23F5D2A, +0x2423648, +0x242AAFB) and a 5-byte jmp at the CSC SetDvar's entry (+0x4C4C30); with `gesture_offhand=` also the hook before CG_UpdateViewWeaponAnim (shared with inspect, +0x4F384A), a 6-byte detour at BG_GetViewmodelWeapon's entry (+0x27A79C0) and, with a `model=`, the 15 bytes before the viewmodel's DObjCreate (+0x12138A5) |
 | `scripted_reload=` (and `scripted_reload_enable` not 0; Enhanced) | 3 BG call redirects (the reload begin, chained onto segreload's), 2 more on the bolt reload's delay re-arm (+0x27B2DCE, +0x27B2FBD), the anim hook, and the viewmodel tree growth: three immediates in the tree build's XAnim_s allocation (+0x4ECA7D, +0x4ECA8A, +0x4ECAA5) and the 3 node-rate call redirects (+0x4DCEC8, +0x4EA851, +0x4F3933) |
 | `inspect_enable=1` plus `inspect=` | a 17-byte jmp at Enhanced +0x4F384A |
 | `interrupt=` (and `interrupt_enable` not 0) | 2 PM_Weapon call redirects |
@@ -820,7 +878,7 @@ Environment variables of the game process, not cfg keys; for bisecting crashes.
 | Variable | Effect |
 |---|---|
 | `WEAPONTECH_CRASHLOG=1` | access violations are written to `weapon_tech.log` as they happen (exe+RVA, stack) |
-| `WEAPONTECH_SKIP=a,b,...` | leaves install groups out: `melee`, `recoil`, `anim`, `perf`, `ik`, `inspect`, `intmelee`, `interrupt`, `segreload`, `slide`, `vmfov`, `vmnodes`, `screload`, `sprintlayer`, `arxan` |
+| `WEAPONTECH_SKIP=a,b,...` | leaves install groups out: `melee`, `recoil`, `anim`, `perf`, `ik`, `inspect`, `intmelee`, `interrupt`, `segreload`, `slide`, `vmfov`, `vmnodes`, `screload`, `sprintlayer`, `gestures`, `arxan` |
 
 ## Known quirks
 

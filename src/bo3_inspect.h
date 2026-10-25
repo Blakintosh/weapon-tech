@@ -599,31 +599,27 @@ namespace
 		       s.engineAnim, s.ourAnim, insNode, dual ? "; left idle faded out" : "");
 	}
 
-	// Patches the 17 bytes before the call to CG_UpdateViewWeaponAnim (not the call: that function spins when anything
-	// sits between it and its caller). The stub calls InspectBeforeAnim(ps, vm, lc), runs the displaced code and jumps on.
-	void InstallInspect()
+	// Every frame right before CG_UpdateViewWeaponAnim: inspect (when on), then the gesture module's (bo3_gestures.h).
+	bool g_insOn;
+	void BeforeViewWeaponAnim(uint8_t *ps, uint8_t *vm, int lc)
 	{
-		if (WtDebugSkip("inspect"))
-			return;
-		InspectHudNoteLuaThread();  // init() is called from Lua: the thread the HUD's models are read on
+		if (g_insOn)
+			InspectBeforeAnim(ps, vm, lc);
+		if (g_beforeAnimExtra)
+			g_beforeAnimExtra(ps, vm, lc);
+	}
+
+	// Patches the 17 bytes before the call to CG_UpdateViewWeaponAnim (not the call: that function spins when anything
+	// sits between it and its caller). The stub calls BeforeViewWeaponAnim(ps, vm, lc), runs the displaced code and jumps
+	// on. Shared by inspect and gestures; installed once.
+	bool InstallBeforeAnimHook(const char *who)
+	{
 		if (g_insHooked)
-			return;
-		if (!g_insEnable || !g_insCount)
-		{
-			if (g_insCount)
-				Log("inspect: off (inspect_enable / [features] inspect); not installed (%d weapon line(s))", g_insCount);
-			return;
-		}
+			return true;
 		if (!WtExeSupported())
 		{
-			Log("inspect: unknown exe; not installed");
-			return;
-		}
-		// The key-catcher constant must be the one `xor [rip+..], 1` at 0x1413DF34B toggles (IDA 2026-10-01).
-		if (!CodeRefers(kInsKeyCatchersRef, 7, kInsKeyCatchers))
-		{
-			Log("inspect: the key-catcher constant +%zx doesn't match the code; not installed", kInsKeyCatchers);
-			return;
+			Log("%s: unknown exe; the hook before CG_UpdateViewWeaponAnim isn't installed", who);
+			return false;
 		}
 		uint8_t *site = At<uint8_t>(kInsSite);
 		uint8_t *call = At<uint8_t>(kInsCallUpdate);
@@ -634,14 +630,14 @@ namespace
 		if (site + kInsDisplacedLen != call || memcmp(site, kInsDisplaced, kInsDisplacedLen) != 0 || call[0] != 0xE8 ||
 		    call + 5 + rel != At<uint8_t>(kInsUpdateViewWeaponAnim))
 		{
-			Log("inspect: the code before the CG_UpdateViewWeaponAnim call doesn't match; not installed");
-			return;
+			Log("%s: the code before the CG_UpdateViewWeaponAnim call doesn't match; not installed", who);
+			return false;
 		}
 		auto *stub = static_cast<uint8_t *>(AllocNear(reinterpret_cast<uintptr_t>(site), 0x1000));
 		if (!stub)
 		{
-			Log("inspect: no memory near the exe; not installed");
-			return;
+			Log("%s: no memory near the exe; not installed", who);
+			return false;
 		}
 		uint8_t *p = stub;
 		auto emit = [&](std::initializer_list<uint8_t> bytes) { for (uint8_t b : bytes) *p++ = b; };
@@ -658,8 +654,8 @@ namespace
 			emit({0x4C, 0x89, 0xF2});    // mov rdx, r14   vm
 			emit({0x41, 0x89, 0xF8});    // mov r8d, edi   lc
 		}
-		emit({0x48, 0xB8});              // mov rax, InspectBeforeAnim
-		void *fn = reinterpret_cast<void *>(&InspectBeforeAnim);
+		emit({0x48, 0xB8});              // mov rax, BeforeViewWeaponAnim
+		void *fn = reinterpret_cast<void *>(&BeforeViewWeaponAnim);
 		memcpy(p, &fn, 8);
 		p += 8;
 		emit({0xFF, 0xD0});              // call rax
@@ -681,6 +677,32 @@ namespace
 		VirtualProtect(site, kInsDisplacedLen, old, &old);
 		FlushInstructionCache(GetCurrentProcess(), site, kInsDisplacedLen);
 		g_insHooked = true;
+		Log("%s: hooked before CG_UpdateViewWeaponAnim", who);
+		return true;
+	}
+
+	void InstallInspect()
+	{
+		if (WtDebugSkip("inspect"))
+			return;
+		InspectHudNoteLuaThread();  // init() is called from Lua: the thread the HUD's models are read on
+		if (g_insOn)
+			return;
+		if (!g_insEnable || !g_insCount)
+		{
+			if (g_insCount)
+				Log("inspect: off (inspect_enable / [features] inspect); not installed (%d weapon line(s))", g_insCount);
+			return;
+		}
+		// The key-catcher constant must be the one `xor [rip+..], 1` at 0x1413DF34B toggles (IDA 2026-10-01).
+		if (!CodeRefers(kInsKeyCatchersRef, 7, kInsKeyCatchers))
+		{
+			Log("inspect: the key-catcher constant +%zx doesn't match the code; not installed", kInsKeyCatchers);
+			return;
+		}
+		if (!InstallBeforeAnimHook("inspect"))
+			return;
+		g_insOn = true;
 		const char *akimboWhy = "inspect_akimbo=0";
 		g_insAkimbo = g_insAkimboCfg && InspectCheckAkimbo(akimboWhy);
 		if (!g_insAkimbo)
@@ -688,7 +710,7 @@ namespace
 		int on = 0;
 		for (int i = 0; i < g_insCount; i++)
 			on += g_insEntries[i].on;
-		Log("inspect: hooked before CG_UpdateViewWeaponAnim; %d of %d weapon line(s) on, key 0x%02X, %d alias(es)%s%s", on,
+		Log("inspect: on; %d of %d weapon line(s) on, key 0x%02X, %d alias(es)%s%s", on,
 		    g_insCount, g_insKey, g_insAliasCount, g_insHideHud ? "; inspect_hidehud=1 (HUD fades out)" : "",
 		    g_insAkimbo ? "; akimbo on" : "");
 	}

@@ -43,6 +43,7 @@
 #include "bo3_screload.h"
 #include "bo3_sprintlayer.h"
 #include "bo3_animdebug.h"
+#include "bo3_gestures.h"
 #include "bo3_retail.h"
 #include "bo3_crashlog.h"
 #include "bo3_stencil.h"
@@ -169,6 +170,14 @@ namespace
 			{
 				g_wtBadLines++;
 				Log("scripted_reload: bad config line '%s' (scripted_reload=<weapon>,old,<clip>,<xanim>[,<add ms>])", line);
+				continue;
+			}
+			if (known)
+				continue;
+			if (!ParseGesturesLine(line, known))  // gestures_* (bo3_gestures.h)
+			{
+				g_wtBadLines++;
+				Log("gestures: bad config line '%s'", line);
 				continue;
 			}
 			if (known)
@@ -644,6 +653,7 @@ namespace
 		InstallSegReload();  // independent of the viewmodel hook (bo3_segreload.h)
 		InstallScriptedReload();  // count reloads (bo3_screload.h); after segreload, whose call sites it chains onto
 		InstallSprintLayer();     // the sprint pose over a rechamber (bo3_sprintlayer.h)
+		InstallGestures();        // left-hand gestures (bo3_gestures.h)
 		InstallInspect();    // MW-style inspect (bo3_inspect.h)
 		InstallInterrupt();  // IW-style raise / reload / rechamber interrupts (bo3_interrupt.h)
 		InstallSlide();      // MW2019 slide, only with slide_enable=1 (bo3_slide.h)
