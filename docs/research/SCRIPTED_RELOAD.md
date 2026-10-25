@@ -384,6 +384,15 @@ for walk / jog, extended to MW's two-root model:
    - A gun with ADS lines gets WeaponDef `reloadWhileAds` (+0xE6F) set.
    - Found: the button-driven ADS intent (`0x1427A8CB0`, pm_flags 0x400000) has no reload rule, but **BO3's client
      cancels toggle-ADS when a reload starts**, so only hold-ADS players stay aimed.
-5. Additive sprint on the Mosin (its `loco_*` clips): idle base, offset and cycle roots, kept through rechamber and
-   faded for every other busy state. Then sprint to slide.
+5. ~~Additive sprint over rechamber~~ **Done 2026-10-25** (`src/bo3_sprintlayer.h`, CONFIG_REFERENCE section 15).
+   - No re-port: `tools/gen_sprint_additive.py` makes the additive from the port's idle and baked sprint loop
+     (frame 0 = idle, so the linker's delta is sprint - idle = MW's offset + cycle). It plays on an additive root at 198
+     (the root pool of `bo3_vmnodes.h`; slots accept the grown root).
+   - Found: BO3 ends a sprint on fire and doesn't resume it while held; a sprint pressed again mid-rechamber runs with
+     weaponState 8 / 9. The way back is weapon state 58 (idle, node 1), then 59 (sprint in, node 72), then the loop
+     (node 73, from 0). The layer bridges all three (idle + delta, sprint in snapped to its end, the loop given the
+     layer's phase).
+   - Also found: the bolt reload's second delay is re-armed in `0x1427B29E0` (add - bolt from the GDT); its two call
+     sites are now redirected so count clips add at their own time.
+   - Still to do: sprint to slide (the slide gesture over the sprint pose; folded into the gesture work).
 6. Move `bo3_slots.h` purposes onto the allocator once it is proven (optional).

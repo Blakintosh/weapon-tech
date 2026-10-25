@@ -15,9 +15,9 @@
 // notetrack, else the stock ratio reloadAddTime / reloadTime). Ammo is still added by BG when weaponDelay runs out
 // (loaded rounds), so nothing else changes. The ps anim stays 39 / 40, so every engine rule keyed on it holds. Only the
 // ps being processed is written, from that ps and the cfg (and the loaded assets, the same on both sides).
-// A bolt gun reloaded with its bolt still to cycle (an empty Mosin: BG state 14) keeps BG's own weaponDelay, which BG
-// spends on the bolt and then re-arms from the GDT add time: there the rounds land at the GDT's reloadEmptyAddTime /
-// reloadAddTime, so set those to the count clip's add for such guns.
+// A bolt gun reloaded with its bolt still to cycle (an empty Mosin: BG state 14) spends weaponDelay twice: first on the
+// bolt (BG's own delay is kept), then BG re-arms it from the GDT add (0x1427B29E0); that re-arm is redirected to the
+// entry's add - the bolt delay, so the rounds land at the entry's add there too.
 //
 // Viewmodel (client only): nodes 40 (reloadAnim) and 41 (reloadEmptyAnim) become hubs (bo3_vmnodes.h) over
 // [the stock clip, entry 0, entry 1, ...] at 198.. (40) and 198 + n + 1.. (41). When the ps anim (with its restart bit)
@@ -46,7 +46,7 @@
 //                               (default off: which perk picks which clips is the map's call, so a map's cfg turns it on)
 //   scripted_reload_enable=0    off switch (default 1)
 //   scripted_reload_debug=1     begin / bind lines and a 1 Hz trace while reloading (begin lines: perf_hotlog=1)
-// Not yet: wop_alias inheritance, retail.
+// A gun with no lines of its own takes its wop_alias source's (own lines win). Not yet: retail.
 #pragma once
 
 namespace
@@ -79,10 +79,26 @@ namespace
 	};
 	SrlGun g_srlGuns[kSrlMaxGuns];
 	int g_srlGunCount;
-	bool g_srlEnable = true, g_srlDebug, g_srlHooked, g_srlAccount = true, g_srlAdsHold = true, g_srlFastPerk, g_srlFastDouble;
+	bool g_srlEnable = true, g_srlDebug, g_srlHooked, g_srlDelayHooked, g_srlAccount = true, g_srlAdsHold = true, g_srlFastPerk, g_srlFastDouble;
 
 	using SrlLoopBeginFn = uint64_t (*)(int64_t unused, uint8_t *ps, int hand, char *emptyOut);
 	SrlLoopBeginFn g_srlOrig[3];
+	// The bolt reload's add (state 14, below): BG's delay-expiry handler 0x1427B29E0 (called from 0x1427B2D90 and
+	// 0x1427B2F40 when weaponDelay runs out) re-arms weaponDelay = the GDT add - the bolt time while the bolt is still to
+	// cycle; its two call sites are redirected so the re-arm becomes the entry's add - the delay already spent.
+	uintptr_t kSrlDelayDone = 0x27B29E0;                    // (pm, ps, hand)
+	uintptr_t kSrlDelayDoneSites[2] = {0x27B2DCE, 0x27B2FBD};
+	uintptr_t kSrlNeedsRechamber = 0x27A7680;               // (ps, weapon): the held weapon's +0x2C bit 0x10
+	using SrlDelayDoneFn = uint64_t (*)(int64_t pm, uint8_t *ps, int hand);
+	SrlDelayDoneFn g_srlDelayOrig[2];
+	// Per clientNum, set at the begin of a bolt reload with an entry (the server and every prediction replay of the begin
+	// write the same values): bit 31 | variant, the entry's add (in BG's timer units) and the bolt delay BG armed.
+	struct SrlBoltLatch
+	{
+		uint32_t tag;
+		int add, first;
+	};
+	SrlBoltLatch g_srlBolt[64];
 
 	SrlGun *SrlGunNamed(const char *weapon, bool create)
 	{
@@ -179,24 +195,35 @@ namespace
 		e->addMs = add > 0 ? add : 0;
 		e->emptyOnly = emptyOnly;
 		g->hasSet[set] = true;
-		VnRequire(2 * (g->n + 1));  // two hubs, each over the stock clip + every entry
+		VnRequire(kVnPoolReload, 2 * (g->n + 1));  // two hubs, each over the stock clip + every entry
 		VnAllowHub(kSrlHubs[0]);
 		VnAllowHub(kSrlHubs[1]);
 		return true;
 	}
 
+	// The wop_alias source of a weapon name (the alias table bo3_segreload.h fills from every wop_alias= line), or null.
+	const char *WtAliasSource(const char *name)
+	{
+		for (int i = 0; i < g_srAliasCount; i++)
+			if (!_stricmp(g_srAliases[i].weapon, name))
+				return g_srAliases[i].source;
+		return nullptr;
+	}
+
+	// The gun's own lines, else its wop_alias source's (a PaP that plays the base gun's anims).
 	const SrlGun *SrlGunForVariant(const uint8_t *vdef)
 	{
 		const char *name = vdef && FastReadable(vdef, 8) ? *reinterpret_cast<const char *const *>(vdef) : nullptr;
 		if (!name || !FastReadable(name, 1))
 			return nullptr;
-		for (int i = 0; i < g_srlGunCount; i++)
-			if (!_stricmp(g_srlGuns[i].weapon, name))
-				return &g_srlGuns[i];
+		for (int pass = 0; pass < 2 && name; pass++, name = WtAliasSource(name))
+			for (int i = 0; i < g_srlGunCount; i++)
+				if (!_stricmp(g_srlGuns[i].weapon, name))
+					return &g_srlGuns[i];
 		return nullptr;
 	}
 	bool SrlHasAds(const SrlGun &g) { return g.hasSet[kSrlAds] || g.hasSet[kSrlFastAds]; }
-	uint32_t SrlFirstChild(const SrlGun &g, int hub) { return kVnFirstFree + static_cast<uint32_t>(hub) * (g.n + 1); }
+	uint32_t SrlFirstChild(const SrlGun &g, int hub) { return VnPoolBase(kVnPoolReload) + static_cast<uint32_t>(hub) * (g.n + 1); }
 
 	// ---- the choice (BG and the viewmodel both call this with the same ps) ----------------------------------------------
 	int SrlClipNow(uint8_t *ps, uint64_t weapon)
@@ -351,16 +378,45 @@ namespace
 		// State 14 is a bolt gun's reload with the bolt still to cycle (boltAction and the held weapon's needs-rechamber
 		// flag, 0x1427A7680): BG spends weaponDelay twice there, first on the bolt (min(the bolt time, the add time)), then
 		// re-armed for the add from the GDT add time. Its first delay is kept, so the add comes from the GDT there.
+		const int clientNum = SrI32(ps, kSrPsClientNum) & 63;
 		if (state != 14)
+		{
 			SrI32(ps, 0x58) = add;
+			g_srlBolt[clientNum].tag = 0;
+		}
 		else
-			from = "bolt reload (state 14): BG's bolt delay, then its GDT add", add = stockAdd;
+		{
+			// BG's own first delay (the bolt) stays; the re-arm after it is ours (SrlDelayDoneHook).
+			g_srlBolt[clientNum] = {0x80000000u | static_cast<uint32_t>(weapon & 0x1FF), add, stockAdd};
+			from = g_srlDelayHooked ? "bolt reload (state 14): BG's bolt delay first, the rest re-armed" : "bolt reload (state 14): "
+			       "BG's bolt delay, then its GDT add (the re-arm hook isn't in)";
+		}
 		if (g_srlDebug)
 			HotLog("scripted_reload: client %d %s: clip %d stock %d (loads %d of %d)%s%s -> '%s'%s %d ms, delay %d ms (%s); stock was %d / %d "
 			       "(anim %d)",
 			       SrI32(ps, kSrPsClientNum), g->weapon, p.clip, p.stock, p.loaded, p.clipSize, p.fast ? " fast" : "",
 			       p.clamped ? " (clamped)" : "", e.xanim,
 			       p.twin >= 0 ? " + ADS twin" : "", len, add, from, stockTime, stockAdd, anim);
+	}
+
+	template <int I>
+	uint64_t SrlDelayDoneHook(int64_t pm, uint8_t *ps, int hand)
+	{
+		const uint64_t weapon = hand == 0 ? *reinterpret_cast<uint64_t *>(ps + kSrPsWeapon) : 0;
+		const bool bolt = weapon && SrI32(ps, kSrPsWeaponState) == 14 &&
+		                  reinterpret_cast<bool (*)(uint8_t *, uint64_t)>(g_base + kSrlNeedsRechamber)(ps, weapon);
+		const uint64_t r = g_srlDelayOrig[I](pm, ps, hand);
+		if (!bolt)
+			return r;
+		SrlBoltLatch &l = g_srlBolt[SrI32(ps, kSrPsClientNum) & 63];
+		if (l.tag != (0x80000000u | static_cast<uint32_t>(weapon & 0x1FF)) || SrI32(ps, 0x58) <= 0)
+			return r;  // not ours, or BG didn't re-arm (it added the rounds already)
+		const int rest = l.add - l.first;
+		if (g_srlDebug)
+			HotLog("scripted_reload: client %d: bolt done; the add re-armed %d -> %d ms (entry add %d - bolt %d)", SrI32(ps, kSrPsClientNum),
+			       SrI32(ps, 0x58), rest < 1 ? 1 : rest, l.add, l.first);
+		SrI32(ps, 0x58) = rest < 1 ? 1 : rest;
+		return r;
 	}
 
 	template <int I>
@@ -563,8 +619,17 @@ namespace
 		}
 		g_srlHooked = true;
 		g_vnVmFrame = &SrlVmFrame;
-		Log("scripted_reload: on for %d gun(s); viewmodel nodes 198..%d; stock accounting %s; ADS hold %s; fast set %s", g_srlGunCount,
-		    VnTotal() - 1, g_srlAccount ? "on" : "off", g_srlAdsHold ? "on" : "off", g_srlFastPerk ? (g_srlFastDouble ? "with the fast-reload perk, at 2x" : "with the fast-reload perk, at its own speed") : "off");
+		// The bolt reload's re-arm (state 14). Optional: without it those reloads add at the GDT time, as before.
+		void *dfns[2] = {reinterpret_cast<void *>(&SrlDelayDoneHook<0>), reinterpret_cast<void *>(&SrlDelayDoneHook<1>)};
+		int dh = 0;
+		for (int i = 0; i < 2; i++)
+			dh += RedirectCall(kSrlDelayDoneSites[i], kSrlDelayDone, dfns[i], reinterpret_cast<void **>(&g_srlDelayOrig[i]),
+			                   "scripted_reload: bolt reload delay");
+		g_srlDelayHooked = dh == 2;
+		if (!g_srlDelayHooked)
+			Log("scripted_reload: %d of 2 bolt-delay sites hooked; a bolt reload with the bolt still to cycle adds at the GDT time", dh);
+		Log("scripted_reload: on for %d gun(s); viewmodel nodes %u..%d; stock accounting %s; ADS hold %s; fast set %s", g_srlGunCount,
+		    VnPoolBase(kVnPoolReload), VnTotal() - 1, g_srlAccount ? "on" : "off", g_srlAdsHold ? "on" : "off", g_srlFastPerk ? (g_srlFastDouble ? "with the fast-reload perk, at 2x" : "with the fast-reload perk, at its own speed") : "off");
 		for (int i = 0; i < g_srlGunCount; i++)
 		{
 			const SrlGun &g = g_srlGuns[i];

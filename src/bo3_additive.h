@@ -304,6 +304,9 @@ namespace
 	// bo3_vmnodes.h / bo3_screload.h (included by weapon_tech.h): extra viewmodel nodes, scripted reloads
 	bool VmNodesConfigured();
 	void (*g_vnVmFrame)(uint8_t *ps, uint8_t *vm, double now);  // set by InstallScriptedReload
+	void (*g_slyVmFrame)(uint8_t *ps, uint8_t *vm, double now);  // set by InstallSprintLayer (bo3_sprintlayer.h)
+	bool ParseAnimDebugLine(const char *line, bool &known);  // bo3_animdebug.h (live: anim_debug=)
+	void AnimDebugFrame(uint8_t *ps, uint8_t *vm, double now);
 	// bo3_sway.h (defined at the end of this file)
 	bool ParseSwayLine(const char *line, bool &known);
 	void RecordSwayAlias(const char *weapon, const char *source);
@@ -692,6 +695,12 @@ namespace
 			if (strncmp(line, "slots_", 6) == 0)
 			{
 				LiveSlotsLine(line);
+				continue;
+			}
+			if (strncmp(line, "anim_debug", 10) == 0)
+			{
+				bool known;
+				ParseAnimDebugLine(line, known);
 				continue;
 			}
 			if (strncmp(line, "additive=", 9) != 0 || SlotLiveTuning(line + 9))
@@ -2418,6 +2427,8 @@ namespace
 					g_slotsVmFrame(ps, vm, game);  // the purpose-slot layers (bo3_slots.h)
 				if (g_vnVmFrame)
 					g_vnVmFrame(ps, vm, game);  // scripted reload hubs (bo3_screload.h)
+				if (g_slyVmFrame)
+					g_slyVmFrame(ps, vm, game);  // the sprint pose over a rechamber (bo3_sprintlayer.h)
 			}
 			if (!otherTree)
 			{
@@ -2444,6 +2455,8 @@ namespace
 				else
 					IkFrame(ps, vm);
 			}
+			if (!otherTree)
+				AnimDebugFrame(ps, vm, game);  // anim_debug=1: the tree's live nodes (bo3_animdebug.h)
 		}
 		double ms = (NowSeconds() - start) * 1000.0;
 		static int s_slowLogged;

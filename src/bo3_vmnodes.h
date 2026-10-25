@@ -31,22 +31,40 @@ namespace
 	uintptr_t kVnFindAsset = 0x14DC380;    // DB_FindXAssetHeader(type, name, 1, -1) as XAnimCreate calls it (3 = xanim)
 	uintptr_t kVnRate = 0x4DB320;          // (lc?, ps, weapon, xa, node) -> float rate
 	uintptr_t kVnRateCalls[3] = {0x4DCEC8, 0x4EA851, 0x4F3933};
-	constexpr uint32_t kVnFirstFree = 198;  // 197 is the "no node" dummy
+	constexpr uint32_t kVnDummy = 197, kVnFirstFree = 198;  // 197 is the "no node" dummy
+	// Pools, laid out in this order from 198: additive roots first (they are children of node 0, whose children must be a
+	// contiguous range: 1..196, the dummy 197, then these), then each feature's own nodes. A pool's size is the most any
+	// one gun needs (one tree is one gun).
+	enum VnPool { kVnPoolRoot, kVnPoolSprint, kVnPoolReload, kVnPools };
 	constexpr size_t kPartsFrames = 0x20, kPartsFps = 0x50, kPartsFreq = 0x54;
 
 	int g_vnExtra, g_vnCfgExtra;
+	int g_vnPoolNeed[kVnPools];
 	bool g_vnDebug, g_vnGrown, g_vnRateHooked;
 	bool g_vnHubNode[197];  // stock nodes a feature may turn into hubs (the rate hook checks only these)
 
 	using VnRateFn = float (*)(int64_t a1, uint8_t *ps, uint64_t weapon, uint8_t *xa, int node);
 	VnRateFn g_vnRate;
 
-	// A feature that needs entries 198 .. 198 + n - 1 on some gun's tree (called while the cfg is parsed).
-	void VnRequire(int nodesPastDummy)
+	// A feature that needs n nodes of a pool on some gun's tree (called while the cfg is parsed; the largest ask wins).
+	void VnRequire(VnPool pool, int n)
 	{
-		const int extra = 1 + nodesPastDummy;  // + the dummy at 197
-		g_vnExtra = extra > g_vnExtra ? extra : g_vnExtra;
+		g_vnPoolNeed[pool] = n > g_vnPoolNeed[pool] ? n : g_vnPoolNeed[pool];
+		int total = 1;  // the dummy at 197
+		for (int i = 0; i < kVnPools; i++)
+			total += g_vnPoolNeed[i];
+		g_vnExtra = total > g_vnExtra ? total : g_vnExtra;
 	}
+	// The first node of a pool (valid once the cfg is parsed).
+	uint32_t VnPoolBase(VnPool pool)
+	{
+		uint32_t n = kVnFirstFree;
+		for (int i = 0; i < pool; i++)
+			n += static_cast<uint32_t>(g_vnPoolNeed[i]);
+		return n;
+	}
+	// The root's child count while our additive roots are in: 1..196, the dummy, then the root pool.
+	uint16_t VnRootKids() { return static_cast<uint16_t>(196 + (g_vnPoolNeed[kVnPoolRoot] ? 1 + g_vnPoolNeed[kVnPoolRoot] : 0)); }
 	void VnAllowHub(uint32_t node)
 	{
 		if (node && node < 176)
@@ -157,6 +175,20 @@ namespace
 		for (uint32_t c = first; c < first + kids; c++)
 			if (VnU16(xa, c, 0x08) != hub || VnU16(xa, c, 0x02) != 0)
 				return false;
+		return true;
+	}
+
+	// Puts node 0's children over our additive roots (the build sets 196 again on every rebuild). False when the root isn't
+	// as the build or we left it.
+	bool VnBindRootKids(uint8_t *xa)
+	{
+		const uint16_t want = VnRootKids(), have = VnU16(xa, 0, 0x02);
+		if (have == want)
+			return true;
+		if (have != 196)
+			return false;
+		VnU64(xa, kVnDummy, 0x00) = 0, VnU64(xa, kVnDummy, 0x08) = 0, VnU64(xa, kVnDummy, 0x10) = 0;  // inert: no parts, no children
+		VnU16(xa, 0, 0x02) = want;
 		return true;
 	}
 

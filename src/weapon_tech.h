@@ -41,6 +41,8 @@
 #include "bo3_slots.h"
 #include "bo3_vmnodes.h"
 #include "bo3_screload.h"
+#include "bo3_sprintlayer.h"
+#include "bo3_animdebug.h"
 #include "bo3_retail.h"
 #include "bo3_crashlog.h"
 #include "bo3_stencil.h"
@@ -167,6 +169,22 @@ namespace
 			{
 				g_wtBadLines++;
 				Log("scripted_reload: bad config line '%s' (scripted_reload=<weapon>,old,<clip>,<xanim>[,<add ms>])", line);
+				continue;
+			}
+			if (known)
+				continue;
+			if (!ParseAnimDebugLine(line, known))  // anim_debug* (bo3_animdebug.h)
+			{
+				g_wtBadLines++;
+				Log("anim_debug: bad config line '%s'", line);
+				continue;
+			}
+			if (known)
+				continue;
+			if (!ParseSprintLayerLine(line, known))  // sprint_layer* (bo3_sprintlayer.h)
+			{
+				g_wtBadLines++;
+				Log("sprint_layer: bad config line '%s' (sprint_layer=<weapon>,<additive xanim>[,<weight>])", line);
 				continue;
 			}
 			if (known)
@@ -625,6 +643,7 @@ namespace
 		InstallAdditives();
 		InstallSegReload();  // independent of the viewmodel hook (bo3_segreload.h)
 		InstallScriptedReload();  // count reloads (bo3_screload.h); after segreload, whose call sites it chains onto
+		InstallSprintLayer();     // the sprint pose over a rechamber (bo3_sprintlayer.h)
 		InstallInspect();    // MW-style inspect (bo3_inspect.h)
 		InstallInterrupt();  // IW-style raise / reload / rechamber interrupts (bo3_interrupt.h)
 		InstallSlide();      // MW2019 slide, only with slide_enable=1 (bo3_slide.h)

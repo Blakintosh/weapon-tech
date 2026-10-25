@@ -664,8 +664,9 @@ are checked before patching, but they haven't been run.
 ADS and fast (Speed Cola) versions. For example, a 5-round MW4 Mosin at 2 rounds plays `reload_3`. Design and research:
 `docs/research/SCRIPTED_RELOAD.md`.
 
-There is no `[section]` for these keys yet. In a sectioned (v2) cfg, put them before the first `[section]` header, where
-flat lines pass through unchanged.
+Section `[scripted_reload]`: short keys get the `scripted_reload_` prefix (`fast = perk`, `fallback = <gun>,clamp`),
+and full keys (`scripted_reload = <gun>,loaded,...`) work there or anywhere. Flat lines above the first `[section]` work
+too. A gun with no lines of its own takes its `wop_alias` source's.
 
 | Key | Format | Default | Notes |
 |---|---|---|---|
@@ -723,17 +724,15 @@ How it works:
   - A count without a line plays the stock reload at the stock time.
 
 Limits:
-- **A bolt gun reloaded with the bolt still to cycle** (an empty Mosin: BG state 14) keeps BG's own weaponDelay.
-  BG spends it on the bolt and then re-arms it from the GDT add time, so there the rounds land at the GDT's
-  `reloadEmptyAddTime` whatever the count. Set it to the add of the clip most used from empty; the PaP's 4.85 s
-  suits `xmag_reload_10`, so with `empty_7` the rounds land about 0.7 s after that clip's add note.
+- **A bolt gun reloaded with the bolt still to cycle** (an empty Mosin: BG state 14) spends weaponDelay twice: first
+  on the bolt (BG's own delay is kept), then BG re-arms it from the GDT add (`0x1427B29E0`). That re-arm is redirected
+  (2 call sites) to the entry's add minus the bolt delay, so the rounds land at the clip's own add there too.
 - **Toggle ADS:** BO3's client cancels toggle-ADS (`+toggleads_throw`, the default mouse2 bind) when a reload starts,
   so those players drop out of ADS as before. Hold-ADS (`+speed_throw`) stays up.
-- **No `wop_alias` inheritance:** a PaP needs its own lines.
 - **The DLL has to load before the first spawn.** The XAnim_s is allocated once per process. A DLL hot-loaded into a
   running game logs that the tree can't be grown and the clips don't play; the gameplay times still change.
-- **Purpose slots:** `bo3_slots.h` checks for the engine's tree layout, so it doesn't bind on a gun whose tree was
-  grown while the hubs are in. Don't combine them on one gun yet.
+- Purpose slots (`bo3_slots.h`) combine with scripted reloads and the sprint layer on one gun. The hubs don't touch
+  the nodes slots check, and the slots' layout check accepts the root's grown child count.
 
 Tested on Enhanced in the harness (zm_repl, Mosin):
 - every hip count, with the right ammo each time;
@@ -743,6 +742,40 @@ Tested on Enhanced in the harness (zm_repl, Mosin):
 - a reload cancelled by a weapon switch;
 - the PaP: 1, 11 (clamped to `xmag_reload_10`), empty with full stock (12, clamped to 10), and empty with 7 in
   reserve (`xmag_reload_empty_7`).
+
+## 15. Sprint pose over a rechamber: `[sprint_layer]` (bo3_sprintlayer.h), and the anim debugger (bo3_animdebug.h)
+
+**New, Enhanced only, not live.**
+
+BO3 doesn't write its sprint anims while the weapon state is busy, so a bolt cycled mid-sprint plays the bare
+rechamber with no sprint pose. MW2019 plays its idle as the sprint's base with the sprint pose additive on top, so a
+rechamber keeps the pose. This layer does the same for the rechamber. Reload, melee, raise and the like drop the
+sprint pose there too.
+
+| Key | Format | Default | Notes |
+|---|---|---|---|
+| `sprint_layer=` | `<weapon>,<additive xanim>[,<weight>]` | none | The gun's sprint-pose additive (`tools/gen_sprint_additive.py`: frame 0 = the idle, then the sprint loop; GDT `"type" "additive"`). A gun without a line takes its `wop_alias` source's. In `[sprint_layer]`, short keys get the `sprint_layer_` prefix. |
+| `sprint_layer_debug=` | `0\|1` | 0 | Bind lines and a 2 Hz trace while sprinting (every frame on the way back into the sprint). |
+| `anim_debug=` | `0\|1` | 0 | **Live.** Logs the viewmodel tree's live nodes: node, clip (or `blend n` / `add n`), weight, time. On every change of the set of nodes above weight 0.001, and at 4 Hz while anything other than the idle plays. `anim_debug_all=1` also lists nodes at weight 0 that still have an info. |
+
+How it works (client only):
+- An additive root of ours (node 198: a child of node 0, after the dummy 197) holds one leaf, the sprint additive.
+- **Weight:** the rechamber node's own weight times a sprint factor (0.15 s fade). The engine crossfades sprint loop →
+  rechamber → sprint, so the base (1 − a) S + a R plus a (S − I) is S + a (R − I), with no pop.
+- **Phase:** the cycle carries on from the sprint loop's phase.
+- **The way back:** a rechamber that ends mid-sprint goes idle (weapon state 58), then sprint in (59), then the loop.
+  The layer stays on over the idle (idle + (S − I) = the sprint pose). sprint in is set to its last frame (the sprint
+  pose) while the layer fades out under it. The loop starts from the layer's phase.
+
+Mosin example (the xanim and a GDT entry for it were generated from the port's own idle and sprint loop):
+
+```
+sprint_layer=marksman_moscar_kar_zm,vm_rex_dm_moscar_kar_sprint_add
+```
+
+BO3 ends the sprint when you fire. A sprint pressed again during the rechamber (sprint state 11 / 12 while weaponState
+is 8 / 9) is what this layers over. Tested in the harness: a rechamber during a sprint keeps the pose at full weight,
+the idle → sprint in → loop sequence afterwards stays in the sprint pose, and the loop picks up the layer's phase.
 
 ## What installs, by configuration
 
@@ -756,7 +789,7 @@ Tested on Enhanced in the harness (zm_repl, Mosin):
 | `ik=` | also the two DObjCalcSkel call redirects (shared with the round guard) |
 | `empty_melee_fix=1` | three byte patches |
 | `segreload_empty=` (and `segreload_enable` not 0) | 8 BG call redirects |
-| `scripted_reload=` (and `scripted_reload_enable` not 0; Enhanced) | 3 BG call redirects (the reload begin, chained onto segreload's), the anim hook, and the viewmodel tree growth: three immediates in the tree build's XAnim_s allocation (+0x4ECA7D, +0x4ECA8A, +0x4ECAA5) and the 3 node-rate call redirects (+0x4DCEC8, +0x4EA851, +0x4F3933) |
+| `scripted_reload=` (and `scripted_reload_enable` not 0; Enhanced) | 3 BG call redirects (the reload begin, chained onto segreload's), 2 more on the bolt reload's delay re-arm (+0x27B2DCE, +0x27B2FBD), the anim hook, and the viewmodel tree growth: three immediates in the tree build's XAnim_s allocation (+0x4ECA7D, +0x4ECA8A, +0x4ECAA5) and the 3 node-rate call redirects (+0x4DCEC8, +0x4EA851, +0x4F3933) |
 | `inspect_enable=1` plus `inspect=` | a 17-byte jmp at Enhanced +0x4F384A |
 | `interrupt=` (and `interrupt_enable` not 0) | 2 PM_Weapon call redirects |
 | `interrupt_empty_melee=1` | one 5-byte patch (Enhanced +0x27B3A35) |
@@ -787,7 +820,7 @@ Environment variables of the game process, not cfg keys; for bisecting crashes.
 | Variable | Effect |
 |---|---|
 | `WEAPONTECH_CRASHLOG=1` | access violations are written to `weapon_tech.log` as they happen (exe+RVA, stack) |
-| `WEAPONTECH_SKIP=a,b,...` | leaves install groups out: `melee`, `recoil`, `anim`, `perf`, `ik`, `inspect`, `intmelee`, `interrupt`, `segreload`, `slide`, `vmfov`, `vmnodes`, `screload`, `arxan` |
+| `WEAPONTECH_SKIP=a,b,...` | leaves install groups out: `melee`, `recoil`, `anim`, `perf`, `ik`, `inspect`, `intmelee`, `interrupt`, `segreload`, `slide`, `vmfov`, `vmnodes`, `screload`, `sprintlayer`, `arxan` |
 
 ## Known quirks
 

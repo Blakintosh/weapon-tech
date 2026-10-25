@@ -119,7 +119,8 @@ static int wtc_family(const char *key, const char *fam)
 static const char *const kWtcFamilies[] = {
     "additive", "slots", "belt_dump", "ammohide", "wop", "cam_shake", "camera_free", "locomotion", "idle_active", "sway",
     "inspect", "empty_lastshot", "empty_melee_fix", "additive_melee_fade", "interrupt", "segreload", "slide", "vmfov",
-    "ik", "perf", "cfg_dump", "feature", "stencil", "scopeview", "ammo_cap"};
+    "ik", "perf", "cfg_dump", "feature", "stencil", "scopeview", "ammo_cap", "scripted_reload", "sprint_layer", "vmnodes",
+    "anim_debug"};
 
 typedef struct
 {
@@ -130,7 +131,8 @@ static const WtcSection kWtcSections[] = {
     {"features", NULL},   {"general", NULL},       {"additives", "additive"}, {"ammo_hide", "ammohide"},
     {"kick", "wop"},      {"camera", NULL},        {"locomotion", "locomotion"}, {"inspect", "inspect"},
     {"last_shot", "empty_lastshot"}, {"empty_melee", NULL}, {"interrupts", "interrupt"}, {"segreload", "segreload"},
-    {"slide", "slide"},   {"vmfov", "vmfov"},      {"ik", "ik"},              {"scopeview", "scopeview"}};
+    {"slide", "slide"},   {"vmfov", "vmfov"},      {"ik", "ik"},              {"scopeview", "scopeview"},
+    {"scripted_reload", "scripted_reload"}, {"sprint_layer", "sprint_layer"}};
 
 /* Short names that aren't prefix + "_" + key. */
 static const char *const kWtcAliases[][3] = {

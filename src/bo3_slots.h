@@ -425,11 +425,15 @@ namespace
 	uint16_t XaFirst(uint8_t *xa, uint32_t n) { return *reinterpret_cast<uint16_t *>(XaEntry(xa, n) + 0x12); }
 	const uint8_t *XaParts(uint8_t *xa, uint32_t n) { return *reinterpret_cast<const uint8_t *const *>(XaEntry(xa, n) + 0x10); }
 
-	// The engine's own groups where the build puts them: root 196 children, 184 -> 185..192 additive, 193 -> 194 additive.
+	uint16_t VnRootKids();  // bo3_vmnodes.h: the root's child count while extra additive roots are in (196 without)
+
+	// The engine's own groups where the build puts them: root 196 children (or 196 + the dummy + bo3_vmnodes.h's
+	// additive roots, which come after every engine node), 184 -> 185..192 additive, 193 -> 194 additive.
 	// (entries we never touch, so this holds before and after our edits)
 	bool XaLooksBuilt(uint8_t *xa)
 	{
-		return FastReadable(xa, kXaBytes) && XaKids(xa, 0) == 196 && XaFirst(xa, 0) == 1 && XaKids(xa, 184) == 8 &&
+		return FastReadable(xa, kXaBytes) && (XaKids(xa, 0) == 196 || XaKids(xa, 0) == VnRootKids()) && XaFirst(xa, 0) == 1 &&
+		       XaKids(xa, 184) == 8 &&
 		       (XaFlags(xa, 184) & 0x10) && XaFirst(xa, 184) == 185 && XaKids(xa, 193) == 1 && (XaFlags(xa, 193) & 0x10) &&
 		       XaFirst(xa, 193) == 194;
 	}
