@@ -301,6 +301,9 @@ namespace
 	void LiveSlotsLine(const char *line);
 	void FinishSlotConfig();
 	void (*g_slotsVmFrame)(uint8_t *ps, uint8_t *vm, double now);  // set by FinishSlotConfig when slot lines remain
+	// bo3_vmnodes.h / bo3_screload.h (included by weapon_tech.h): extra viewmodel nodes, scripted reloads
+	bool VmNodesConfigured();
+	void (*g_vnVmFrame)(uint8_t *ps, uint8_t *vm, double now);  // set by InstallScriptedReload
 	// bo3_sway.h (defined at the end of this file)
 	bool ParseSwayLine(const char *line, bool &known);
 	void RecordSwayAlias(const char *weapon, const char *source);
@@ -2413,6 +2416,8 @@ namespace
 				ApplyAdditives(ps, vm);
 				if (g_slotsVmFrame)
 					g_slotsVmFrame(ps, vm, game);  // the purpose-slot layers (bo3_slots.h)
+				if (g_vnVmFrame)
+					g_vnVmFrame(ps, vm, game);  // scripted reload hubs (bo3_screload.h)
 			}
 			if (!otherTree)
 			{
@@ -2821,7 +2826,8 @@ namespace
 			s_swayLogged = true;
 			LogSwayConfig("");
 		}
-		if (!g_additiveCount && !g_ammoHideCount && !g_wopCount && !g_emptyMeleeFix && !loco && !sway && !IkConfigured())
+		if (!g_additiveCount && !g_ammoHideCount && !g_wopCount && !g_emptyMeleeFix && !loco && !sway && !IkConfigured() &&
+		    !VmNodesConfigured())
 			return;
 		if (!WtExeSupported())
 		{
@@ -2834,7 +2840,8 @@ namespace
 			PatchClipEmptyCall(kEmptyRaiseCall, "empty raise: normal/quick raise");
 			PatchClipEmptyCall(kEmptyDropCall, "empty drop: normal/quick drop");
 		}
-		if ((!g_additiveCount && !g_ammoHideCount && !g_wopCount && !loco && !sway && !IkConfigured()) || g_additiveHooked)
+		if ((!g_additiveCount && !g_ammoHideCount && !g_wopCount && !loco && !sway && !IkConfigured() && !VmNodesConfigured()) ||
+		    g_additiveHooked)
 			return;
 		// Tie the fixed data RVAs to code that uses them (IDA 2026-10-01; the empty-melee
 		// patches above check their own bytes): lea r12, XAnimInfo; mov rax, [SL table];

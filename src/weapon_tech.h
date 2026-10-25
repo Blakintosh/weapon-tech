@@ -39,6 +39,8 @@
 #include "bo3_slide.h"
 #include "bo3_vmfov.h"
 #include "bo3_slots.h"
+#include "bo3_vmnodes.h"
+#include "bo3_screload.h"
 #include "bo3_retail.h"
 #include "bo3_crashlog.h"
 #include "bo3_stencil.h"
@@ -157,6 +159,22 @@ namespace
 			{
 				g_wtBadLines++;
 				Log("scopeview: bad config line '%s'", line);
+				continue;
+			}
+			if (known)
+				continue;
+			if (!ParseScriptedReloadLine(line, known))  // scripted_reload* (bo3_screload.h)
+			{
+				g_wtBadLines++;
+				Log("scripted_reload: bad config line '%s' (scripted_reload=<weapon>,old,<clip>,<xanim>[,<add ms>])", line);
+				continue;
+			}
+			if (known)
+				continue;
+			if (!ParseVmNodesLine(line, known))  // vmnodes_* (bo3_vmnodes.h)
+			{
+				g_wtBadLines++;
+				Log("vmnodes: bad config line '%s'", line);
 				continue;
 			}
 			if (known)
@@ -603,8 +621,10 @@ namespace
 			Log("arxan: not neutralised; weapon tech not installed");
 			return false;
 		}
+		InstallVmNodes();    // extra viewmodel nodes, only when a feature asks (bo3_vmnodes.h); before the first tree build
 		InstallAdditives();
 		InstallSegReload();  // independent of the viewmodel hook (bo3_segreload.h)
+		InstallScriptedReload();  // count reloads (bo3_screload.h); after segreload, whose call sites it chains onto
 		InstallInspect();    // MW-style inspect (bo3_inspect.h)
 		InstallInterrupt();  // IW-style raise / reload / rechamber interrupts (bo3_interrupt.h)
 		InstallSlide();      // MW2019 slide, only with slide_enable=1 (bo3_slide.h)

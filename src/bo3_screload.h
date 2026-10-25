@@ -1,0 +1,579 @@
+// Scripted reloads (MW2019+ count reloads): a magazine reload plays the clip chosen by its round count, e.g. a 5-round
+// Mosin at 2 rounds plays reload_3. Enhanced only (the extra viewmodel nodes, bo3_vmnodes.h). Research and design:
+// docs/research/SCRIPTED_RELOAD.md. Included by weapon_tech.h after bo3_vmnodes.h.
+//
+// Choosing the clip (BG and the viewmodel make the same choice from the same ps): missing = clipSize - clip,
+// loaded = min(missing, stock) (the rounds BG will add). A `loaded` entry matches that count; an `old` entry matches the
+// clip the reload would have begun with had the stock covered it, clipSize - loaded, which is the clip itself while the
+// stock lasts (scripted_reload_account=0: the clip itself, always). The set is `fast` while the fast-reload perk is on
+// (scripted_reload_fast=perk, and the gun has fast entries), else `hip`; an `ads` / `fast_ads` entry with the same key is its twin.
+//
+// BG (server Pmove and client prediction both run it): the reload begin 0x1427B06B0 (its three call sites, the ones
+// bo3_segreload.h redirects too; this hook chains onto whatever is there) picks anim 39 RELOAD / 40 RELOAD_EMPTY and
+// writes weaponTime (ps+0x54) and the add time weaponDelay (ps+0x58). Afterwards, when an entry matches: weaponTime =
+// the entry clip's length (XAnimParts frames / fps), weaponDelay = its add time (the cfg value, else the last reload_add
+// notetrack, else the stock ratio reloadAddTime / reloadTime). Ammo is still added by BG when weaponDelay runs out
+// (loaded rounds), so nothing else changes. The ps anim stays 39 / 40, so every engine rule keyed on it holds. Only the
+// ps being processed is written, from that ps and the cfg (and the loaded assets, the same on both sides).
+// A bolt gun reloaded with its bolt still to cycle (an empty Mosin: BG state 14) keeps BG's own weaponDelay, which BG
+// spends on the bolt and then re-arms from the GDT add time: there the rounds land at the GDT's reloadEmptyAddTime /
+// reloadAddTime, so set those to the count clip's add for such guns.
+//
+// Viewmodel (client only): nodes 40 (reloadAnim) and 41 (reloadEmptyAnim) become hubs (bo3_vmnodes.h) over
+// [the stock clip, entry 0, entry 1, ...] at 198.. (40) and 198 + n + 1.. (41). When the ps anim (with its restart bit)
+// changes to 39 / 40, the chosen child (and its ADS twin) restart and the rest go to 0. The rate is the child's length /
+// weaponTime (1 for an entry, whose time BG set to its length), x2 under the fast-reload perk as the engine does for its
+// own reload anims (0x1404DB320), so the engine plays it and runs its notetracks itself. A twin pair is crossfaded by
+// the ADS fraction each frame (both keep a 0.001 floor so neither loses its time). A count without an entry plays the
+// stock child at the stock speed.
+//
+// ADS reloads: a gun with ads / fast_ads entries gets WeaponDef reloadWhileAds (+0xE6F, linker 0x116F) set, which keeps
+// BG's ADS fraction from dropping in reload states (0x1427A9F30); a gun without them keeps BO3's hip-only reload.
+// scripted_reload_ads_hold=0 leaves the flag to the GDT ("reloadWhileAds" "1").
+//
+// Config (weapon_tech.cfg, flat lines; read at start):
+//   scripted_reload=<weapon>,<old|loaded>,<count>,<xanim>[,<add ms>][,set:<hip|ads|fast|fast_ads>][,empty]
+//                               one per count and set (up to 64 per gun, 32 guns); a later line for the same key, set and
+//                               empty flag replaces the earlier one. `empty`: only when the clip is 0 (and then it beats
+//                               the plain line for that count: MW's reload_empty_N)
+//   scripted_reload_fallback=<weapon>,<clamp|stock>   a count with no line: the nearest line (clamp) or the stock reload
+//                               (stock, the default); e.g. a 12-round PaP with clips up to 10
+//   scripted_reload_account=0   old keys match the clip as it is, even when the stock can't fill the mag (default 1)
+//   scripted_reload_ads_hold=0  don't set reloadWhileAds for guns with ADS entries (default 1)
+//   scripted_reload_fast=perk   the fast / fast_ads sets play while the fast-reload perk (Speed Cola) is on, at the
+//                               clip's own speed (MW sleight of hand: BG's 2x perk drain is cancelled for them)
+//   scripted_reload_fast=perk2x the same, with BO3's 2x on top (the fast clip at double speed)
+//                               (default off: which perk picks which clips is the map's call, so a map's cfg turns it on)
+//   scripted_reload_enable=0    off switch (default 1)
+//   scripted_reload_debug=1     begin / bind lines and a 1 Hz trace while reloading (begin lines: perf_hotlog=1)
+// Not yet: wop_alias inheritance, retail.
+#pragma once
+
+namespace
+{
+	constexpr int kSrlMaxEntries = 64, kSrlMaxGuns = 32;
+	constexpr uint32_t kSrlHubs[2] = {40, 41};  // reloadAnim, reloadEmptyAnim (ps anim 39 / 40)
+	enum SrlSet { kSrlHip, kSrlAds, kSrlFast, kSrlFastAds, kSrlSets };
+	const char *const kSrlSetNames[kSrlSets] = {"hip", "ads", "fast", "fast_ads"};
+	enum SrlKey { kSrlOld, kSrlLoaded };
+	uintptr_t kSrlClipSize = 0x27C8260;    // BG_GetClipSize(weapon), attachment-scaled (the reload begin's half test uses it)
+	uintptr_t kSrlAmmoWeapon = 0x27C6640;  // weapon -> the value heldWeapons[] stores for its stock (ammoNotInClip)
+	uintptr_t kSrlPerkMods = 0x27D1DA0;    // (weapon, u32 perks[4] in/out): the perks as the weapon modifies them
+	constexpr size_t kSrlPsStock = 0x648, kSrlPsPerks = 0xAF4, kSrlDefReloadWhileAds = 0xE6F;
+	constexpr uint32_t kSrlFastReloadBit = 0x10000000;  // perks[0]: 0x1404DB320 doubles reload anim rates with it
+
+	struct SrlEntry
+	{
+		int key, value, set;
+		char xanim[96];
+		int addMs;        // 0 = from the notes / the stock ratio
+		bool emptyOnly;   // `empty`: only when the clip is 0 (MW's reload_empty_N: the bolt / brass first)
+	};
+	struct SrlGun
+	{
+		char weapon[64];
+		SrlEntry e[kSrlMaxEntries];
+		int n;
+		bool hasSet[kSrlSets];
+		bool clamp;  // scripted_reload_fallback=<weapon>,clamp: a count without a line takes the nearest one
+	};
+	SrlGun g_srlGuns[kSrlMaxGuns];
+	int g_srlGunCount;
+	bool g_srlEnable = true, g_srlDebug, g_srlHooked, g_srlAccount = true, g_srlAdsHold = true, g_srlFastPerk, g_srlFastDouble;
+
+	using SrlLoopBeginFn = uint64_t (*)(int64_t unused, uint8_t *ps, int hand, char *emptyOut);
+	SrlLoopBeginFn g_srlOrig[3];
+
+	SrlGun *SrlGunNamed(const char *weapon, bool create)
+	{
+		for (int i = 0; i < g_srlGunCount; i++)
+			if (!_stricmp(g_srlGuns[i].weapon, weapon))
+				return &g_srlGuns[i];
+		if (!create || g_srlGunCount >= kSrlMaxGuns)
+			return nullptr;
+		SrlGun *g = &g_srlGuns[g_srlGunCount++];
+		strcpy_s(g->weapon, weapon);
+		return g;
+	}
+
+	bool ParseScriptedReloadLine(const char *line, bool &known)
+	{
+		known = strncmp(line, "scripted_reload", 15) == 0 && (line[15] == '=' || line[15] == '_');
+		if (!known)
+			return true;
+		int v;
+		if (sscanf_s(line, "scripted_reload_enable=%d", &v) == 1)
+			return (g_srlEnable = v != 0), true;
+		if (sscanf_s(line, "scripted_reload_debug=%d", &v) == 1)
+			return (g_srlDebug = v != 0), true;
+		if (sscanf_s(line, "scripted_reload_account=%d", &v) == 1)
+			return (g_srlAccount = v != 0), true;
+		if (sscanf_s(line, "scripted_reload_ads_hold=%d", &v) == 1)
+			return (g_srlAdsHold = v != 0), true;
+		if (strncmp(line, "scripted_reload_fast=", 21) == 0)
+		{
+			const char *m = line + 21;
+			if (!_strnicmp(m, "perk2x", 6))
+				return g_srlFastPerk = g_srlFastDouble = true;
+			if (!_strnicmp(m, "perk", 4))
+				return (g_srlFastPerk = true), (g_srlFastDouble = false), true;
+			if (!_strnicmp(m, "off", 3) || m[0] == '0')
+				return (g_srlFastPerk = false), true;
+			return false;
+		}
+		if (strncmp(line, "scripted_reload_fallback=", 25) == 0)
+		{
+			char f[2][96] = {};
+			if (SlotSplit(line + 25, f, 2) != 2 || !f[0][0])
+				return false;
+			const bool clamp = !_stricmp(f[1], "clamp");
+			if (!clamp && _stricmp(f[1], "stock"))
+				return false;
+			SrlGun *g = SrlGunNamed(f[0], true);
+			return g && ((g->clamp = clamp), true);
+		}
+		if (strncmp(line, "scripted_reload=", 16) != 0)
+			return false;
+		char f[7][96] = {};
+		const int n = SlotSplit(line + 16, f, 7);
+		if (n < 4 || !f[0][0] || !f[3][0])
+			return false;
+		const int key = !_stricmp(f[1], "old") ? kSrlOld : !_stricmp(f[1], "loaded") ? kSrlLoaded : -1;
+		char *end;
+		const long value = strtol(f[2], &end, 10);
+		if (key < 0 || end == f[2] || *end || value < 0 || value > 1023 || (key == kSrlLoaded && value == 0))
+			return false;
+		int add = 0, set = kSrlHip;
+		bool emptyOnly = false;
+		for (int i = 4; i < n; i++)
+		{
+			if (!_stricmp(f[i], "empty"))
+				emptyOnly = true;
+			else if (!_strnicmp(f[i], "set:", 4))
+			{
+				set = -1;
+				for (int s = 0; s < kSrlSets; s++)
+					if (!_stricmp(f[i] + 4, kSrlSetNames[s]))
+						set = s;
+				if (set < 0)
+					return false;
+			}
+			else if (f[i][0])
+				add = atoi(f[i]);
+		}
+		SrlGun *g = SrlGunNamed(f[0], true);
+		if (!g)
+			return false;
+		SrlEntry *e = nullptr;
+		for (int i = 0; i < g->n && !e; i++)
+			if (g->e[i].key == key && g->e[i].value == value && g->e[i].set == set && g->e[i].emptyOnly == emptyOnly)
+				e = &g->e[i];
+		if (!e)
+		{
+			if (g->n >= kSrlMaxEntries)
+				return false;
+			e = &g->e[g->n++];
+		}
+		e->key = key, e->value = static_cast<int>(value), e->set = set;
+		strcpy_s(e->xanim, f[3]);
+		e->addMs = add > 0 ? add : 0;
+		e->emptyOnly = emptyOnly;
+		g->hasSet[set] = true;
+		VnRequire(2 * (g->n + 1));  // two hubs, each over the stock clip + every entry
+		VnAllowHub(kSrlHubs[0]);
+		VnAllowHub(kSrlHubs[1]);
+		return true;
+	}
+
+	const SrlGun *SrlGunForVariant(const uint8_t *vdef)
+	{
+		const char *name = vdef && FastReadable(vdef, 8) ? *reinterpret_cast<const char *const *>(vdef) : nullptr;
+		if (!name || !FastReadable(name, 1))
+			return nullptr;
+		for (int i = 0; i < g_srlGunCount; i++)
+			if (!_stricmp(g_srlGuns[i].weapon, name))
+				return &g_srlGuns[i];
+		return nullptr;
+	}
+	bool SrlHasAds(const SrlGun &g) { return g.hasSet[kSrlAds] || g.hasSet[kSrlFastAds]; }
+	uint32_t SrlFirstChild(const SrlGun &g, int hub) { return kVnFirstFree + static_cast<uint32_t>(hub) * (g.n + 1); }
+
+	// ---- the choice (BG and the viewmodel both call this with the same ps) ----------------------------------------------
+	int SrlClipNow(uint8_t *ps, uint64_t weapon)
+	{
+		const int32_t *clip = weapon ? SrClip(ps, weapon) : nullptr;
+		return clip ? *clip : -1;
+	}
+	int SrlStock(uint8_t *ps, uint64_t weapon)
+	{
+		const uint64_t key = reinterpret_cast<SrWeaponFn>(g_base + kSrlAmmoWeapon)(weapon);
+		for (int i = 0; i < 15; i++)
+			if (*reinterpret_cast<uint64_t *>(ps + kSrPsHeld + i * kSrPsHeldStride) == key)
+				return *reinterpret_cast<int32_t *>(ps + kSrlPsStock + i * 4);
+		return -1;
+	}
+	bool SrlFastPerk(uint8_t *ps, uint64_t weapon)
+	{
+		uint32_t perks[4];
+		memcpy(perks, ps + kSrlPsPerks, sizeof(perks));
+		reinterpret_cast<void (*)(uint64_t, uint32_t *)>(g_base + kSrlPerkMods)(weapon, perks);
+		return (perks[0] & kSrlFastReloadBit) != 0;
+	}
+	struct SrlPick
+	{
+		int base = -1, twin = -1;  // entry indices (-1 = none)
+		int clip = -1, stock = -1, clipSize = 0, loaded = 0;
+		bool fast = false, clamped = false;
+	};
+	SrlPick SrlChoose(const SrlGun &g, uint8_t *ps, uint64_t weapon)
+	{
+		SrlPick p;
+		p.clip = SrlClipNow(ps, weapon);
+		if (p.clip < 0)
+			return p;
+		p.clipSize = static_cast<int>(reinterpret_cast<SrWeaponFn>(g_base + kSrlClipSize)(weapon));
+		p.stock = SrlStock(ps, weapon);
+		const int missing = p.clipSize - p.clip;
+		p.loaded = p.stock >= 0 && p.stock < missing ? p.stock : missing;
+		p.fast = g_srlFastPerk && g.hasSet[kSrlFast] && SrlFastPerk(ps, weapon);
+		const int base = p.fast ? kSrlFast : kSrlHip, twinSet = base + 1;
+		const int oldValue = g_srlAccount ? p.clipSize - p.loaded : p.clip;
+		const bool empty = p.clip == 0;
+		// Exact matches, best first: an empty-only line (with an empty clip) over a plain one, a loaded key over an old one.
+		int bestRank = -1;
+		for (int i = 0; i < g.n; i++)
+		{
+			const SrlEntry &e = g.e[i];
+			if (e.set != base || (e.emptyOnly && !empty))
+				continue;
+			const bool hit = e.key == kSrlLoaded ? e.value == p.loaded : e.value == oldValue;
+			const int rank = !hit ? -1 : (e.emptyOnly ? 2 : 0) + (e.key == kSrlLoaded ? 1 : 0);
+			if (rank > bestRank)
+				bestRank = rank, p.base = i;
+		}
+		// scripted_reload_fallback=<weapon>,clamp: the nearest count (in rounds loaded), the larger one on a tie; an
+		// empty-only line wins a tie with an empty clip.
+		if (p.base < 0 && g.clamp)
+		{
+			int bestDist = INT_MAX, bestLoads = -1;
+			bool bestEmpty = false;
+			for (int i = 0; i < g.n; i++)
+			{
+				const SrlEntry &e = g.e[i];
+				if (e.set != base || (e.emptyOnly && !empty))
+					continue;
+				const int loads = e.key == kSrlLoaded ? e.value : p.clipSize - e.value;
+				const int dist = loads > p.loaded ? loads - p.loaded : p.loaded - loads;
+				if (dist < bestDist || (dist == bestDist && (loads > bestLoads || (loads == bestLoads && e.emptyOnly && !bestEmpty))))
+					bestDist = dist, bestLoads = loads, bestEmpty = e.emptyOnly, p.base = i;
+			}
+			p.clamped = p.base >= 0;
+		}
+		if (p.base >= 0)
+			for (int i = 0; i < g.n; i++)
+				if (g.e[i].set == twinSet && g.e[i].key == g.e[p.base].key && g.e[i].value == g.e[p.base].value &&
+				    g.e[i].emptyOnly == g.e[p.base].emptyOnly)
+					p.twin = i;
+		return p;
+	}
+
+	// The last reload_add notetrack of a clip (fraction 0..1), or -1.
+	float SrlLastReloadAdd(const uint8_t *parts)
+	{
+		if (!FastReadable(parts, 0xD0))
+			return -1;
+		const int count = parts[0xC8];
+		const uint8_t *notes = *reinterpret_cast<const uint8_t *const *>(parts + 0xC0);
+		if (!count || !notes || !FastReadable(notes, 16 * static_cast<size_t>(count)))
+			return -1;
+		float last = -1;
+		for (int i = 0; i < count; i++)
+			for (size_t field : {size_t(8), size_t(0), size_t(12)})
+			{
+				const char *txt = IkScrText(*reinterpret_cast<const uint32_t *>(notes + 16 * i + field));
+				if (txt && !_stricmp(txt, "reload_add"))
+				{
+					const float t = *reinterpret_cast<const float *>(notes + 16 * i + 4);
+					last = t > last ? t : last;
+					break;
+				}
+			}
+		return last;
+	}
+
+	// ---- BG: after the reload begin -------------------------------------------------------------------------------------
+	void SrlAfterBegin(uint8_t *ps, int hand, const SrlPick &p, const SrlGun *g)
+	{
+		if (hand != 0 || !g || p.clip < 0)
+			return;
+		const int state = SrI32(ps, kSrPsWeaponState), anim = SrAnim(ps) & 0x1FFF;
+		if (state < 12 || state > 14 || (anim != kSrAnimReload && anim != kSrAnimReloadEmpty))
+			return;
+		const uint64_t weapon = *reinterpret_cast<uint64_t *>(ps + kSrPsWeapon);
+		if (reinterpret_cast<SrBoolFn>(g_base + kSrIsSegmented)(weapon))
+			return;
+		if (p.base < 0)
+		{
+			if (g_srlDebug)
+				HotLog("scripted_reload: client %d %s: clip %d stock %d (loads %d of %d) has no %s entry; stock reload (anim %d, %d ms)",
+				       SrI32(ps, kSrPsClientNum), g->weapon, p.clip, p.stock, p.loaded, p.clipSize, p.fast ? "fast" : "hip", anim,
+				       SrI32(ps, kSrPsWeaponTime));
+			return;
+		}
+		const SrlEntry &e = g->e[p.base];
+		const uint8_t *parts = VnFindParts(e.xanim);
+		int len = VnPartsMs(parts);
+		if (!parts || len <= 0)
+		{
+			static int s_missing;
+			if (s_missing++ < 8)
+				Log("scripted_reload: %s clip %d: '%s' isn't loaded (add it to the zone); stock reload", g->weapon, p.clip, e.xanim);
+			return;
+		}
+		const int stockTime = SrI32(ps, kSrPsWeaponTime), stockAdd = SrI32(ps, 0x58);
+		int add = e.addMs;
+		const char *from = "cfg";
+		if (add <= 0)
+		{
+			const float note = SrlLastReloadAdd(parts);
+			if (note >= 0)
+				add = static_cast<int>(note * len + 0.5f), from = "reload_add note";
+			else
+				add = stockTime > 0 ? static_cast<int>(static_cast<int64_t>(len) * stockAdd / stockTime) : len, from = "stock ratio";
+		}
+		add = add < 1 ? 1 : add > len ? len : add;
+		// Under the perk BG drains the reload timers at 2x (measured; the engine doubles its reload anim rates to match,
+		// 0x1404DB320). scripted_reload_fast=perk plays a fast clip at its own speed, so its times are doubled back;
+		// perk2x keeps BO3's 2x on top of it.
+		const int scale = p.fast && !g_srlFastDouble ? 2 : 1;
+		len *= scale, add *= scale;
+		SrI32(ps, kSrPsWeaponTime) = len;
+		// State 14 is a bolt gun's reload with the bolt still to cycle (boltAction and the held weapon's needs-rechamber
+		// flag, 0x1427A7680): BG spends weaponDelay twice there, first on the bolt (min(the bolt time, the add time)), then
+		// re-armed for the add from the GDT add time. Its first delay is kept, so the add comes from the GDT there.
+		if (state != 14)
+			SrI32(ps, 0x58) = add;
+		else
+			from = "bolt reload (state 14): BG's bolt delay, then its GDT add", add = stockAdd;
+		if (g_srlDebug)
+			HotLog("scripted_reload: client %d %s: clip %d stock %d (loads %d of %d)%s%s -> '%s'%s %d ms, delay %d ms (%s); stock was %d / %d "
+			       "(anim %d)",
+			       SrI32(ps, kSrPsClientNum), g->weapon, p.clip, p.stock, p.loaded, p.clipSize, p.fast ? " fast" : "",
+			       p.clamped ? " (clamped)" : "", e.xanim,
+			       p.twin >= 0 ? " + ADS twin" : "", len, add, from, stockTime, stockAdd, anim);
+	}
+
+	template <int I>
+	uint64_t SrlLoopBeginHook(int64_t unused, uint8_t *ps, int hand, char *emptyOut)
+	{
+		// The choice is made from the ps as it is before the begin (the clip and stock BG reads, before any ammo moves).
+		SrlPick p;
+		const SrlGun *g = nullptr;
+		if (hand == 0)
+		{
+			const uint64_t weapon = *reinterpret_cast<uint64_t *>(ps + kSrPsWeapon);
+			g = weapon && (weapon & 0x1FF) ? SrlGunForVariant(SrVariant(weapon)) : nullptr;
+			if (g)
+				p = SrlChoose(*g, ps, weapon);
+		}
+		const uint64_t r = g_srlOrig[I](unused, ps, hand, emptyOut);
+		SrlAfterBegin(ps, hand, p, g);
+		return r;
+	}
+
+	// ---- viewmodel ------------------------------------------------------------------------------------------------------
+	struct SrlView
+	{
+		uint8_t *xa = nullptr;
+		int variant = -1;
+		const SrlGun *gun = nullptr;
+		bool bound[2] = {}, smallLogged = false;
+		uint16_t lastAnim = 0xFFFF;
+		uint32_t active[2] = {}, twin[2] = {};
+		float rate[2] = {1, 1}, twinRate[2] = {1, 1};
+		double nextTrace = 0;
+	} g_srlView;
+
+	bool SrlBindHub(const SrlGun &g, void *tree, uint8_t *xa, int h)
+	{
+		const uint32_t hub = kSrlHubs[h], first = SrlFirstChild(g, h), kids = static_cast<uint32_t>(g.n + 1);
+		if (VnHubIs(xa, hub, first, kids))
+			return true;
+		if (VnU16(xa, hub, 0x02) != 0 || Engine().getInfo(tree, hub))
+			return false;  // not the build's leaf, or an info made for the leaf is still alive: next frame
+		for (uint32_t c = first; c < first + kids; c++)
+			if (Engine().getInfo(tree, c))
+				return false;
+		const uint8_t *stock = reinterpret_cast<const uint8_t *>(VnU64(xa, hub, 0x10));
+		if (!VnPartsName(stock))
+			return false;
+		VnMakeLeaf(xa, first, hub, nullptr, stock);
+		for (int i = 0; i < g.n; i++)
+			if (!VnMakeLeaf(xa, first + 1 + i, hub, g.e[i].xanim))
+				VnMakeLeaf(xa, first + 1 + i, hub, nullptr, stock);  // not loaded: BG keeps the stock time for it too
+		VnMakeHub(xa, hub, first, kids);
+		if (g_srlDebug || g_vnDebug)
+			Log("scripted_reload: %s: node %u is a hub over %u..%u (stock '%s' + %d count clip(s))", g.weapon, hub, first,
+			    first + kids - 1, VnPartsName(stock), g.n);
+		return true;
+	}
+
+	// reloadWhileAds for a gun with ADS entries (once per WeaponDef; BG reads the same byte on every side of this process).
+	void SrlAdsHold(const SrlGun &g, const uint8_t *vdef)
+	{
+		static const uint8_t *s_done[64];
+		static int s_n;
+		uint8_t *def = vdef && FastReadable(vdef, kSrVarDef + 8) ? *reinterpret_cast<uint8_t *const *>(vdef + kSrVarDef) : nullptr;
+		if (!g_srlAdsHold || !SrlHasAds(g) || !def || !FastReadable(def + kSrlDefReloadWhileAds, 1))
+			return;
+		for (int i = 0; i < s_n; i++)
+			if (s_done[i] == def)
+				return;
+		if (s_n < 64)
+			s_done[s_n++] = def;
+		const uint8_t was = def[kSrlDefReloadWhileAds];
+		def[kSrlDefReloadWhileAds] = 1;
+		Log("scripted_reload: %s: reloadWhileAds %u -> 1 (it has ADS reload clips; ADS stays up through its reloads)", g.weapon, was);
+	}
+
+	void SrlVmFrame(uint8_t *ps, uint8_t *vm, double now)
+	{
+		SrlView &f = g_srlView;
+		void *dobj = *reinterpret_cast<void **>(vm + kVmDObj);
+		void *tree = dobj ? *reinterpret_cast<void **>(dobj) : nullptr;
+		const uint64_t weapon = *reinterpret_cast<uint64_t *>(ps + kPsWeapon);
+		const int variant = static_cast<int>(weapon & 0x1FF);
+		uint8_t *xa = tree && FastReadable(tree, 16) ? *reinterpret_cast<uint8_t **>(tree) : nullptr;
+		if (variant != f.variant || xa != f.xa)
+		{
+			f = SrlView();
+			f.variant = variant, f.xa = xa;
+			const uint8_t *vdef = variant ? At<uint8_t *>(kWeaponVariants)[variant] : nullptr;
+			f.gun = SrlGunForVariant(vdef);
+			f.lastAnim = *reinterpret_cast<uint16_t *>(ps + kSrPsWeapAnim);
+			if (f.gun)
+				SrlAdsHold(*f.gun, vdef);
+		}
+		if (!f.gun || !xa)
+			return;
+		if (!VnGrownXa(tree))
+		{
+			if (!f.smallLogged)
+				Log("scripted_reload: %s: this viewmodel's XAnim_s has %d entries, not %d (allocated before the DLL loaded?); the "
+				    "count clips can't play here, a fresh game start fixes it", f.gun->weapon, FastReadable(xa, 8) ? VnCount(xa) : -1, VnTotal());
+			f.smallLogged = true;
+			return;
+		}
+		const uint16_t wa = *reinterpret_cast<uint16_t *>(ps + kSrPsWeapAnim);
+		const int anim = wa & 0x1FFF;
+		const float ads = Clamp01(*reinterpret_cast<float *>(ps + kPsAdsFraction));
+		auto setGoal = Engine().setGoal;
+		auto partsOf = [&](uint32_t n) { return reinterpret_cast<const uint8_t *>(VnU64(xa, n, 0x10)); };
+		for (int h = 0; h < 2; h++)
+		{
+			if (!f.bound[h] || !VnHubIs(xa, kSrlHubs[h], SrlFirstChild(*f.gun, h), static_cast<uint32_t>(f.gun->n + 1)))
+			{
+				f.bound[h] = SrlBindHub(*f.gun, tree, xa, h);
+				if (!f.bound[h])
+					continue;
+			}
+			const uint32_t first = SrlFirstChild(*f.gun, h);
+			// A new reload anim on this hub (the restart bit flips on every start): pick and restart its child (and twin).
+			if (anim == static_cast<int>(kSrlHubs[h]) - 1 && wa != f.lastAnim)
+			{
+				const SrlPick p = SrlChoose(*f.gun, ps, weapon);
+				const uint32_t child = p.base >= 0 ? first + 1 + p.base : first, twin = p.twin >= 0 ? first + 1 + p.twin : 0;
+				const int wt = SrI32(ps, kSrPsWeaponTime);
+				// The engine doubles its own reload anim rates under the fast-reload perk (0x1404DB320); BG drains the
+				// reload timers that much faster too, so the child follows the same rule.
+				const float perk = SrlFastPerk(ps, weapon) ? 2.0f : 1.0f;
+				auto rateFor = [&](uint32_t n) {
+					float r = wt > 0 ? static_cast<float>(VnPartsMs(partsOf(n))) / wt : 1.0f;
+					r = r > 0.97f && r < 1.03f ? 1.0f : r < 0.1f ? 0.1f : r > 10.0f ? 10.0f : r;
+					return r * perk;
+				};
+				for (uint32_t c = first; c <= first + f.gun->n; c++)
+					if (c != child && c != twin && Engine().getInfo(tree, c))
+						setGoal(dobj, c, 0.0f, 0.0f, 1.0f, 0, 0, 0);
+				f.active[h] = child, f.rate[h] = rateFor(child);
+				f.twin[h] = twin, f.twinRate[h] = twin ? rateFor(twin) : 1.0f;
+				setGoal(dobj, child, twin ? (1.0f - ads > 0.001f ? 1.0f - ads : 0.001f) : 1.0f, 0.0f, f.rate[h], 0, 0, 1);
+				if (twin)
+					setGoal(dobj, twin, ads > 0.001f ? ads : 0.001f, 0.0f, f.twinRate[h], 0, 0, 1);
+				if (g_srlDebug)
+					HotLog("scripted_reload: view: anim %d clip %d stock %d (loads %d)%s -> node %u '%s' rate %.3f%s%s (weaponTime %d, ads %.2f)",
+					       anim, p.clip, p.stock, p.loaded, p.fast ? " fast" : "", child, VnPartsName(partsOf(child)), f.rate[h],
+					       twin ? " + twin " : "", twin ? VnPartsName(partsOf(twin)) : "", wt, ads);
+			}
+			// Kept under the hub while the hub plays (the hub's own weight does the fading); a twin pair follows the ADS
+			// fraction, each at a 0.001 floor so its info (and time) survives.
+			if (f.active[h] && Engine().getInfo(tree, kSrlHubs[h]))
+			{
+				const float hipW = f.twin[h] ? (1.0f - ads > 0.001f ? 1.0f - ads : 0.001f) : 1.0f;
+				setGoal(dobj, f.active[h], hipW, 0.0f, f.rate[h], 0, 0, 0);
+				if (f.twin[h])
+					setGoal(dobj, f.twin[h], ads > 0.001f ? ads : 0.001f, 0.0f, f.twinRate[h], 0, 0, 0);
+			}
+		}
+		f.lastAnim = wa;
+		if (g_srlDebug && (anim == 39 || anim == 40) && now >= f.nextTrace)
+		{
+			f.nextTrace = now + 1.0;
+			auto info = [&](uint32_t n, size_t o) {
+				const uint32_t i = n ? Engine().getInfo(tree, n) : 0;
+				return i ? *reinterpret_cast<const float *>(At<uint8_t>(kXAnimInfo + 0x58 * i) + o) : -1.0f;
+			};
+			const int h = anim == 39 ? 0 : 1;
+			const uint32_t a = f.active[h], t = f.twin[h];
+			Log("scripted_reload: trace pmf %llx/%llx state %d wt %d delay %d clip %d ads %.2f | hub %d w %.2f | child %u w %.2f t %.3f | twin %u w %.2f t %.3f",
+			    *reinterpret_cast<unsigned long long *>(ps + 0x10), *reinterpret_cast<unsigned long long *>(ps + 0x18),
+			    SrI32(ps, kSrPsWeaponState), SrI32(ps, kSrPsWeaponTime), SrI32(ps, 0x58), SrlClipNow(ps, weapon), ads, anim + 1,
+			    info(anim + 1, 0x20), a, info(a, 0x20), info(a, 0x10), t, info(t, 0x20), info(t, 0x10));
+		}
+	}
+
+	// From WeaponTechInit, after InstallSegReload (whose redirects of the same three sites this chains onto).
+	void InstallScriptedReload()
+	{
+		if (!g_srlGunCount || g_srlHooked || WtDebugSkip("screload"))
+			return;
+		if (!g_srlEnable)
+		{
+			Log("scripted_reload: scripted_reload_enable=0; not installed (%d gun(s))", g_srlGunCount);
+			return;
+		}
+		if (!g_vnGrown || !g_additiveHooked)
+		{
+			Log("scripted_reload: needs the extra viewmodel nodes and the viewmodel hook (%s); not installed",
+			    !g_vnGrown ? "vmnodes didn't install: see above" : "anim hook not in");
+			return;
+		}
+		static_assert(sizeof(kSrLoopSites) / sizeof(kSrLoopSites[0]) == 3, "three segment-begin sites");
+		void *fns[3] = {reinterpret_cast<void *>(&SrlLoopBeginHook<0>), reinterpret_cast<void *>(&SrlLoopBeginHook<1>),
+		                reinterpret_cast<void *>(&SrlLoopBeginHook<2>)};
+		// With segreload in, the sites already point at its stub (which calls the real begin): chain onto it.
+		for (int i = 0; i < 3; i++)
+		{
+			const SrSite &s = kSrLoopSites[i];
+			if (!RedirectCall(s.call, g_srHooked ? 0 : s.target, fns[i], reinterpret_cast<void **>(&g_srlOrig[i]), "scripted_reload: reload begin"))
+			{
+				Log("scripted_reload: reload begin site %d of 3 not hooked; the feature is off (sites hooked before it still pass through)", i + 1);
+				return;
+			}
+		}
+		g_srlHooked = true;
+		g_vnVmFrame = &SrlVmFrame;
+		Log("scripted_reload: on for %d gun(s); viewmodel nodes 198..%d; stock accounting %s; ADS hold %s; fast set %s", g_srlGunCount,
+		    VnTotal() - 1, g_srlAccount ? "on" : "off", g_srlAdsHold ? "on" : "off", g_srlFastPerk ? (g_srlFastDouble ? "with the fast-reload perk, at 2x" : "with the fast-reload perk, at its own speed") : "off");
+		for (int i = 0; i < g_srlGunCount; i++)
+		{
+			const SrlGun &g = g_srlGuns[i];
+			char list[4096];
+			int len = 0;
+			for (int k = 0; k < g.n && len < static_cast<int>(sizeof(list)) - 120; k++)
+				len += snprintf(list + len, sizeof(list) - len, "%s%s %s %d%s=%s", k ? ", " : "", kSrlSetNames[g.e[k].set],
+				                g.e[k].key == kSrlOld ? "old" : "loaded", g.e[k].value, g.e[k].emptyOnly ? " (empty)" : "", g.e[k].xanim);
+			Log("scripted_reload:   %s (fallback %s, %d line(s)): %s", g.weapon, g.clamp ? "clamp" : "stock", g.n, len ? list : "-");
+		}
+	}
+}

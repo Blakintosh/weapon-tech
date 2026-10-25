@@ -658,6 +658,92 @@ mid-game (the harness) flips the format between two snapshots.
 Tested on Enhanced in the harness. The retail sites were found by the same byte patterns in the decrypted retail dump and
 are checked before patching, but they haven't been run.
 
+## 14. Scripted reloads: flat `scripted_reload=` lines (bo3_screload.h, bo3_vmnodes.h)
+
+**New, Enhanced only, not live.** MW2019+ count reloads: a reload plays the clip for its round count, with optional
+ADS and fast (Speed Cola) versions. For example, a 5-round MW4 Mosin at 2 rounds plays `reload_3`. Design and research:
+`docs/research/SCRIPTED_RELOAD.md`.
+
+There is no `[section]` for these keys yet. In a sectioned (v2) cfg, put them before the first `[section]` header, where
+flat lines pass through unchanged.
+
+| Key | Format | Default | Notes |
+|---|---|---|---|
+| `scripted_reload=` | `<weapon>,<old\|loaded>,<count>,<xanim>[,<add ms>][,set:<hip\|ads\|fast\|fast_ads>][,empty]` | none | One line per count and set (up to 64 per gun, 32 guns). A second line with the same key, count, set and `empty` flag replaces the first. `empty`: the line applies only when the clip is 0, and then beats the plain line for that count (MW's `reload_empty_N`). Keys are explained below. `<add ms>` is when the rounds are added (`hip` / `fast` lines); without it, a `reload_add` notetrack in the clip is used, else the stock `reloadAddTime / reloadTime` ratio. The xanims must be in the zone (`xanim,<name>`). |
+| `scripted_reload_fallback=` | `<weapon>,<clamp\|stock>` | stock | A count with no line: `clamp` takes the line with the nearest count (in rounds loaded; the larger on a tie), `stock` plays the stock reload. Example: a 12-round PaP whose clips stop at 10. |
+| `scripted_reload_account=` | `0\|1` | 1 | 1: an `old` key counts the rounds the stock can actually supply (below). 0: it matches the clip as it is. |
+| `scripted_reload_ads_hold=` | `0\|1` | 1 | A gun with `ads` / `fast_ads` lines gets WeaponDef `reloadWhileAds` set, so ADS stays up through its reloads. 0 leaves that to the GDT (`"reloadWhileAds" "1"`). |
+| `scripted_reload_fast=` | `off\|perk\|perk2x` | off | Which perk picks which clips is the map's call. `perk`: the `fast` / `fast_ads` sets play while the fast-reload perk (Speed Cola) is on, at the clip's own speed (MW sleight of hand; BG's 2x perk drain is cancelled for them). `perk2x`: the same, with BO3's 2x on top. |
+| `scripted_reload_enable=` | `0\|1` | 1 | 0 means not installed. |
+| `scripted_reload_debug=` | `0\|1` | 0 | Begin / bind lines and a 1 Hz trace while reloading (the begin lines need `perf_hotlog=1`). |
+| `vmnodes_extra=` | count | 0 | Grow the viewmodel tree by at least this many entries even when no feature asks. Scripted reload sizes the tree itself. |
+| `vmnodes_debug=` | `0\|1` | 0 | Hub bind lines. |
+
+Choosing the clip (the gameplay and the viewmodel make the same choice from the same playerState):
+- **Rounds loaded:** `missing = clipSize - clip`, and `loaded = min(missing, stock)` (what BG will add).
+- **`loaded` keys** match that count directly. This is MW's own naming: `reload_N` loads N rounds.
+- **`old` keys** match the clip the reload would have begun with if the stock covered it: `clipSize - loaded`. While
+  the stock lasts that is just the clip.
+- **Sets:** the `fast` set is used under the perk when `scripted_reload_fast` is on and the gun has `fast` lines;
+  otherwise `hip`. An `ads` / `fast_ads` line with the same key and count is its ADS twin.
+
+The MW4 Mosin. Add times are the source clips' last `reload_add` notes; the ADS twins take the base clip's add:
+
+```
+scripted_reload=marksman_moscar_kar_zm,loaded,1,vm_rex_dm_moscar_kar_reload_1,1700
+scripted_reload=marksman_moscar_kar_zm,loaded,1,vm_rex_dm_moscar_kar_reload_1_ads,set:ads
+scripted_reload=marksman_moscar_kar_zm,loaded,1,vm_rex_dm_moscar_kar_reload_fast_1,1567,set:fast
+scripted_reload=marksman_moscar_kar_zm,loaded,1,vm_rex_dm_moscar_kar_reload_fast_1_ads,set:fast_ads
+... the same for 2 (2400 / fast 2000), 3 (2233 / 1900), 4 (2233 / 1900), 5 (2467 / 2200)
+```
+
+The whole Mosin and PaP set is in `examples/scripted_reload_mosin.cfg`. Its PaP (12-round clip; the xmag clips go to 10, and `xmag_reload_empty_7` loads 7 into an empty gun):
+
+```
+scripted_reload_fallback=marksman_moscar_kar_upgraded_zm,clamp
+scripted_reload=marksman_moscar_kar_upgraded_zm,loaded,1,vm_rex_dm_moscar_kar_pap_xmag_reload_1,1700
+... 1..10 in the four sets (hip adds 1700 2400 2230 2230 2500 3500 4170 4500 4500 4830; fast 1570 2000 1900 1900 2200
+    3270 3730 3800 3800 4470)
+scripted_reload=marksman_moscar_kar_upgraded_zm,loaded,7,vm_rex_dm_moscar_kar_pap_xmag_reload_empty_7,4170,empty
+scripted_reload=marksman_moscar_kar_upgraded_zm,loaded,7,vm_rex_dm_moscar_kar_pap_xmag_reload_empty_7_ads,set:ads,empty
+scripted_reload=marksman_moscar_kar_upgraded_zm,loaded,7,vm_rex_dm_moscar_kar_pap_xmag_reload_fast_empty_7,3730,set:fast,empty
+scripted_reload=marksman_moscar_kar_upgraded_zm,loaded,7,vm_rex_dm_moscar_kar_pap_xmag_reload_fast_empty_7_ads,set:fast_ads,empty
+```
+
+How it works:
+- **Gameplay (BG; server and client prediction run it):** after the reload begin (`0x1427B06B0`, its three call
+  sites; chained onto segreload's redirects when those are in), weaponTime becomes the chosen clip's length and
+  weaponDelay its add time. BG still adds the rounds when weaponDelay runs out. The ps anim stays RELOAD /
+  RELOAD_EMPTY, so the engine's rules keyed on it hold.
+- **Viewmodel:** the viewmodel tree is grown past 197 entries (the XAnim_s allocation in the tree build, patched at
+  start). Nodes 40 (reloadAnim) and 41 (reloadEmptyAnim) become hubs over [the stock clip + every line's clip]. Each
+  reload restarts the chosen child and its ADS twin, at their own speed with their own notetracks.
+  - The twin pair is crossfaded by the ADS fraction every frame (same length, same time), so going in or out of ADS
+    mid-reload blends.
+  - A count without a line plays the stock reload at the stock time.
+
+Limits:
+- **A bolt gun reloaded with the bolt still to cycle** (an empty Mosin: BG state 14) keeps BG's own weaponDelay.
+  BG spends it on the bolt and then re-arms it from the GDT add time, so there the rounds land at the GDT's
+  `reloadEmptyAddTime` whatever the count. Set it to the add of the clip most used from empty; the PaP's 4.85 s
+  suits `xmag_reload_10`, so with `empty_7` the rounds land about 0.7 s after that clip's add note.
+- **Toggle ADS:** BO3's client cancels toggle-ADS (`+toggleads_throw`, the default mouse2 bind) when a reload starts,
+  so those players drop out of ADS as before. Hold-ADS (`+speed_throw`) stays up.
+- **No `wop_alias` inheritance:** a PaP needs its own lines.
+- **The DLL has to load before the first spawn.** The XAnim_s is allocated once per process. A DLL hot-loaded into a
+  running game logs that the tree can't be grown and the clips don't play; the gameplay times still change.
+- **Purpose slots:** `bo3_slots.h` checks for the engine's tree layout, so it doesn't bind on a gun whose tree was
+  grown while the hubs are in. Don't combine them on one gun yet.
+
+Tested on Enhanced in the harness (zm_repl, Mosin):
+- every hip count, with the right ammo each time;
+- an empty reload with 2 in reserve (`reload_2`, 2 rounds added);
+- an ADS reload held through (`_ads` twin at full weight, aimed the whole time);
+- Speed Cola + `perk` (`fast_3` at its own 3.7 s, the rounds at 1.9 s);
+- a reload cancelled by a weapon switch;
+- the PaP: 1, 11 (clamped to `xmag_reload_10`), empty with full stock (12, clamped to 10), and empty with 7 in
+  reserve (`xmag_reload_empty_7`).
+
 ## What installs, by configuration
 
 | Present in the cfg at start | Patched |
@@ -670,6 +756,7 @@ are checked before patching, but they haven't been run.
 | `ik=` | also the two DObjCalcSkel call redirects (shared with the round guard) |
 | `empty_melee_fix=1` | three byte patches |
 | `segreload_empty=` (and `segreload_enable` not 0) | 8 BG call redirects |
+| `scripted_reload=` (and `scripted_reload_enable` not 0; Enhanced) | 3 BG call redirects (the reload begin, chained onto segreload's), the anim hook, and the viewmodel tree growth: three immediates in the tree build's XAnim_s allocation (+0x4ECA7D, +0x4ECA8A, +0x4ECAA5) and the 3 node-rate call redirects (+0x4DCEC8, +0x4EA851, +0x4F3933) |
 | `inspect_enable=1` plus `inspect=` | a 17-byte jmp at Enhanced +0x4F384A |
 | `interrupt=` (and `interrupt_enable` not 0) | 2 PM_Weapon call redirects |
 | `interrupt_empty_melee=1` | one 5-byte patch (Enhanced +0x27B3A35) |
@@ -700,7 +787,7 @@ Environment variables of the game process, not cfg keys; for bisecting crashes.
 | Variable | Effect |
 |---|---|
 | `WEAPONTECH_CRASHLOG=1` | access violations are written to `weapon_tech.log` as they happen (exe+RVA, stack) |
-| `WEAPONTECH_SKIP=a,b,...` | leaves install groups out: `melee`, `recoil`, `anim`, `perf`, `ik`, `inspect`, `intmelee`, `interrupt`, `segreload`, `slide`, `vmfov`, `arxan` |
+| `WEAPONTECH_SKIP=a,b,...` | leaves install groups out: `melee`, `recoil`, `anim`, `perf`, `ik`, `inspect`, `intmelee`, `interrupt`, `segreload`, `slide`, `vmfov`, `vmnodes`, `screload`, `arxan` |
 
 ## Known quirks
 
