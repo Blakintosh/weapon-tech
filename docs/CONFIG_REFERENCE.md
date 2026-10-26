@@ -662,7 +662,8 @@ are checked before patching, but they haven't been run.
 
 ## 14. Scripted reloads: flat `scripted_reload=` lines (bo3_screload.h, bo3_vmnodes.h)
 
-**New, Enhanced only, not live.** MW2019+ count reloads: a reload plays the clip for its round count, with optional
+**New, not live.** Retail: the addresses are mapped and checked against the decrypted retail dump, and it installs there (log checked);
+not yet played in game on retail. MW2019+ count reloads: a reload plays the clip for its round count, with optional
 ADS and fast (Speed Cola) versions. For example, a 5-round MW4 Mosin at 2 rounds plays `reload_3`. Design and research:
 `docs/research/SCRIPTED_RELOAD.md`.
 
@@ -747,7 +748,8 @@ Tested on Enhanced in the harness (zm_repl, Mosin):
 
 ## 15. Sprint pose over a rechamber: `[sprint_layer]` (bo3_sprintlayer.h), and the anim debugger (bo3_animdebug.h)
 
-**New, Enhanced only, not live.**
+**New, not live.** Retail: the addresses are mapped and checked against the decrypted retail dump, and it installs there (log checked);
+not yet played in game on retail.
 
 BO3 doesn't write its sprint anims while the weapon state is busy, so a bolt cycled mid-sprint plays the bare
 rechamber with no sprint pose. MW2019 plays its idle as the sprint's base with the sprint pose additive on top, so a
@@ -781,7 +783,8 @@ the idle → sprint in → loop sequence afterwards stays in the sprint pose, an
 
 ## 16. Gestures: `gesture=`, `gesture_offhand=`, `gestures_*` (bo3_gestures.h)
 
-**New, Enhanced only, not live.** MW2019-style viewmodel gestures. The left arm plays any loaded xanim as an override,
+**New, not live.** Retail: mapped, installs, and a script gesture (`gestures_test`) played there; grenade and slide
+gestures are not yet played in game on retail. MW2019-style viewmodel gestures. The left arm plays any loaded xanim as an override,
 crossfading in and out, while the gun and the right arm keep the weapon's own anims. The gesture's `<clip>_rhand`
 plays as an additive on the gun. Grenades can be thrown as gestures with the gun kept in the right hand. Rules and
 design: `docs/research/GESTURES.md`.

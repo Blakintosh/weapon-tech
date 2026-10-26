@@ -147,9 +147,9 @@ key is in the [config reference](docs/CONFIG_REFERENCE.md).
 | Empty-gun melee / rapid melee | `empty_melee_fix=1`, `interrupt_empty_melee=1` | off | ✅ | ✅ | Stable |
 | Interrupts | `interrupt=` lines | off | ❌ | ❌ | Not ready |
 | Segmented reloads | `segreload_empty=` | off | ✅ | ✅ | Stable |
-| Scripted (count) reloads | `scripted_reload=` lines per gun | off | ✅ | ❌ | New |
-| Sprint pose over rechamber | `sprint_layer=` per gun | off | ✅ | ❌ | New |
-| Gestures, grenade and slide gestures | `gesture=`, `gesture_offhand=`, `gesture_slide=` | off | ✅ | ❌ | New |
+| Scripted (count) reloads | `scripted_reload=` lines per gun | off | ✅ | ⚠️ | New (retail: installs, not yet played in game) |
+| Sprint pose over rechamber | `sprint_layer=` per gun | off | ✅ | ⚠️ | New (retail: installs, not yet played in game) |
+| Gestures, grenade and slide gestures | `gesture=`, `gesture_offhand=`, `gesture_slide=` | off | ✅ | ⚠️ | New (retail: installs, a script gesture played; grenades and slides not yet played in game) |
 | MW slide | `slide_enable=1` (map-wide) | off | ✅ | ✅ | Stable |
 | Viewmodel FOV pin | `vmfov=mw` (map-wide) | off | ⚠️ | ⚠️ | Experimental |
 | Hand IK | `ik_enable=1` + `ik=` | off | ⚠️ | ⚠️ | Experimental |
@@ -225,19 +225,20 @@ weapons.
 `scripted_reload=<weapon>,<old|loaded>,<count>,<xanim>[,<add ms>][,set:<hip|ads|fast|fast_ads>]`, one line per count:
 a reload plays its own clip for the rounds it loads (MW2019+ count reloads, e.g. the MW4 Mosin's `reload_1..5`). The
 optional ADS clips crossfade with the ADS fraction and keep the player aimed (opt-in per gun). Fast clips can play
-under Speed Cola (`scripted_reload_fast=perk`). Enhanced only for now. See docs/CONFIG_REFERENCE.md section 14.
+under Speed Cola (`scripted_reload_fast=perk`). Retail installs it but it hasn't been played there yet. See
+docs/CONFIG_REFERENCE.md section 14.
 
 ### Sprint pose over a rechamber
 `sprint_layer=<weapon>,<sprint additive>`: a bolt cycled mid-sprint keeps the sprint pose, as in MW2019 (BO3 plays
-the bare rechamber). `tools/gen_sprint_additive.py` makes the additive from the port's idle and sprint loop. Enhanced
-only for now. See docs/CONFIG_REFERENCE.md section 15.
+the bare rechamber). `tools/gen_sprint_additive.py` makes the additive from the port's idle and sprint loop. Retail
+installs it but it hasn't been played there yet. See docs/CONFIG_REFERENCE.md section 15.
 
 ### Gestures
 `gesture=<name>,<xanim>` and CSC `SetDvar( "wt_gesture", "play <name>" )`: the left arm plays any xanim as an
 override (MW2019's rules for when gestures may play and what interrupts them), with the `_rhand` additive on the gun.
 `gesture_offhand=<grenade>,pull=..,cook=..,throw=..[,model=..]` throws that grenade MW-style, the gun kept in the right
-hand. `gesture_slide=<weapon|*>,in=..,loop=..,out=..` plays MW's slide gesture (with `slide_enable=1`). Enhanced only
-for now. See docs/CONFIG_REFERENCE.md section 16.
+hand. `gesture_slide=<weapon|*>,in=..,loop=..,out=..` plays MW's slide gesture (with `slide_enable=1`). Retail installs
+it and has played a script gesture; grenades and slides there are untested. See docs/CONFIG_REFERENCE.md section 16.
 
 ### MW slide
 `slide_enable=1` turns on MW2019 slide movement for the whole map, with the slide gesture animations. Off by default.

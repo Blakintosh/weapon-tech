@@ -1,10 +1,12 @@
-// Viewmodel XAnim tree nodes past the engine's 197 (docs/research/SCRIPTED_RELOAD.md, Option B). Enhanced only.
+// Viewmodel XAnim tree nodes past the engine's 197 (docs/research/SCRIPTED_RELOAD.md, Option B). Both supported exes.
 // Nothing is patched unless a feature asks for nodes before the DLL installs (VnRequire; today: scripted_reload=), or
 // vmnodes_extra=<K> is in the cfg.
 //
 // How the tree gets bigger: the viewmodel XAnim_s is allocated once, on the first tree build after the DLL loads
 // (0x1404EC9D0: vm+0x330 is null -> alloc 0x12A0 = 0x28 + 0x18 * 197, memset, [+4] = 197). The three immediates are
-// patched to 0x28 + 0x18 * (197 + K) and 197 + K. The build itself (0x1404EC2D0) only writes entries 0..196 and sets
+// patched to 0x28 + 0x18 * (197 + K) and 197 + K. Retail has no size immediates: its tree build (0x140444C80) passes the
+// count to XAnimCreateAnims (0x1422C7790, mov edx, 0C5h at 0x140444D2D), which computes the size, memsets and sets [+4]
+// itself, so only that count is patched there (the helper's other 5 callers are untouched). The build itself (0x1404EC2D0) only writes entries 0..196 and sets
 // the root's child count to 196; entries past 196 keep what we put there. The XAnimTree is a 28-byte pool record
 // ({XAnim_s*, root info, owner}) with no per-node arrays, and infos come from the global pool. 197 stays an inert
 // dummy: it is 0x1427CC980's "no node" value (0x1404EA153 cmp eax, 0C5h). The XAnim_s lives for the process (kept
@@ -24,7 +26,7 @@
 
 namespace
 {
-	uintptr_t kVnAllocImm = 0x4ECA7D;   // mov ecx, 12A0h (alloc size)
+	uintptr_t kVnAllocImm = 0x4ECA7D;   // mov ecx, 12A0h (alloc size); 0 on retail (the count's callee computes it)
 	uintptr_t kVnMemsetImm = 0x4ECA8A;  // mov r8d, 12A0h (memset size; insn at 0x4ECA88)
 	uintptr_t kVnCountImm = 0x4ECAA5;   // mov dword [r12+4], 0C5h (XAnim_s count; insn at 0x4ECAA0)
 	uintptr_t kVnXAnimCreate = 0x23FD840;  // (xa, node, name): entry +0x00 = 1, +0x10 = DB_FindXAssetHeader(xanim, name)
@@ -206,17 +208,19 @@ namespace
 			g_vnExtra = g_vnCfgExtra;
 		if (!g_vnExtra || g_vnGrown || WtDebugSkip("vmnodes"))
 			return;
-		if (IsRetailExe() || !WtExeSupported())
+		if (!WtExeSupported())
 		{
-			Log("vmnodes: Enhanced only for now; not installed (features that need extra viewmodel nodes stay off)");
+			Log("vmnodes: unknown exe; not installed (features that need extra viewmodel nodes stay off)");
 			return;
 		}
+		const bool sizes = kVnAllocImm != 0;  // retail: the count alone (its callee sizes the allocation)
 		static const uint8_t kAlloc[] = {0xB9, 0xA0, 0x12, 0x00, 0x00}, kMemset[] = {0x41, 0xB8, 0xA0, 0x12, 0x00, 0x00},
-		                     kCount[] = {0x41, 0xC7, 0x44, 0x24, 0x04, 0xC5, 0x00, 0x00, 0x00};
-		if (!CodeMatches(kVnAllocImm - 1, kAlloc, sizeof(kAlloc)) || !CodeMatches(kVnMemsetImm - 2, kMemset, sizeof(kMemset)) ||
-		    !CodeMatches(kVnCountImm - 5, kCount, sizeof(kCount)))
+		                     kCount[] = {0x41, 0xC7, 0x44, 0x24, 0x04, 0xC5, 0x00, 0x00, 0x00}, kCountEdx[] = {0xBA, 0xC5, 0x00, 0x00, 0x00};
+		if (sizes ? !CodeMatches(kVnAllocImm - 1, kAlloc, sizeof(kAlloc)) || !CodeMatches(kVnMemsetImm - 2, kMemset, sizeof(kMemset)) ||
+		                !CodeMatches(kVnCountImm - 5, kCount, sizeof(kCount))
+		          : !CodeMatches(kVnCountImm - 1, kCountEdx, sizeof(kCountEdx)))
 		{
-			Log("vmnodes: the XAnim_s allocation in the tree build differs from the Enhanced exe; not installed");
+			Log("vmnodes: the XAnim_s allocation in the tree build isn't the expected code; not installed");
 			return;
 		}
 		// The rate hook first: without it a hub would hand the rate read its flags word as parts.
@@ -233,8 +237,8 @@ namespace
 		}
 		const uint32_t count = static_cast<uint32_t>(VnTotal()), bytes = 0x28 + 0x18 * count;
 		const uint8_t *b = reinterpret_cast<const uint8_t *>(&bytes), *c = reinterpret_cast<const uint8_t *>(&count);
-		const bool ok = PatchBytes(kVnAllocImm, {0xA0, 0x12, 0x00, 0x00}, {b[0], b[1], b[2], b[3]}, "vmnodes: XAnim_s alloc size") &&
-		                PatchBytes(kVnMemsetImm, {0xA0, 0x12, 0x00, 0x00}, {b[0], b[1], b[2], b[3]}, "vmnodes: XAnim_s memset size") &&
+		const bool ok = (!sizes || (PatchBytes(kVnAllocImm, {0xA0, 0x12, 0x00, 0x00}, {b[0], b[1], b[2], b[3]}, "vmnodes: XAnim_s alloc size") &&
+		                             PatchBytes(kVnMemsetImm, {0xA0, 0x12, 0x00, 0x00}, {b[0], b[1], b[2], b[3]}, "vmnodes: XAnim_s memset size"))) &&
 		                PatchBytes(kVnCountImm, {0xC5, 0x00, 0x00, 0x00}, {c[0], c[1], c[2], c[3]}, "vmnodes: XAnim_s count");
 		if (!ok)
 		{

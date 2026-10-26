@@ -1,5 +1,5 @@
 // Scripted reloads (MW2019+ count reloads): a magazine reload plays the clip chosen by its round count, e.g. a 5-round
-// Mosin at 2 rounds plays reload_3. Enhanced only (the extra viewmodel nodes, bo3_vmnodes.h). Research and design:
+// Mosin at 2 rounds plays reload_3. Both supported exes (the extra viewmodel nodes, bo3_vmnodes.h). Research and design:
 // docs/research/SCRIPTED_RELOAD.md. Included by weapon_tech.h after bo3_vmnodes.h.
 //
 // Choosing the clip (BG and the viewmodel make the same choice from the same ps): missing = clipSize - clip,
@@ -46,7 +46,7 @@
 //                               (default off: which perk picks which clips is the map's call, so a map's cfg turns it on)
 //   scripted_reload_enable=0    off switch (default 1)
 //   scripted_reload_debug=1     begin / bind lines and a 1 Hz trace while reloading (begin lines: perf_hotlog=1)
-// A gun with no lines of its own takes its wop_alias source's (own lines win). Not yet: retail.
+// A gun with no lines of its own takes its wop_alias source's (own lines win).
 #pragma once
 
 namespace

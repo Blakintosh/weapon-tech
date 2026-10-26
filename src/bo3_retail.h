@@ -135,6 +135,56 @@ namespace
 		kCallSkelCalcBone = 0x1ABB5C;
 		kCallSkelCalcPose = 0x99DA09;
 
+		// ---- viewmodel nodes (bo3_vmnodes.h): the tree build's count into XAnimCreateAnims 0x22C7790 -----------------------
+		kVnAllocImm = kVnMemsetImm = 0;    // no size immediates: the callee computes size and memset from the count
+		kVnCountImm = 0x444D2E;            // mov edx, 0C5h at 0x444D2D, then call 0x22C7790 (in the tree build 0x444C80)
+		kVnXAnimCreate = 0x22C7720;
+		kVnFindAsset = 0x1420EF0;
+		kVnRate = 0x44F210;                // base rate split out into 0x44D660 (reads entry +0x10 the same way)
+		kVnRateCalls[0] = 0x45B9E6;        // in 0x45A170
+		kVnRateCalls[1] = 0x45A147;        // in 0x45A0B0 (inline in CG_UpdateViewWeaponAnim on Enhanced)
+		kVnRateCalls[2] = 0x44B53D;        // in CG_UpdateViewModelAnims 0x449B40
+
+		// ---- scripted reloads (bo3_screload.h; the reload-begin sites are segreload's kSrLoopSites) ----------------------
+		kSrlClipSize = 0x266D8A0;
+		kSrlAmmoWeapon = 0x266E0D0;        // not its neighbour 0x266E030 (kClipSlotWeapon)
+		kSrlPerkMods = 0x2678200;
+		kSrlDelayDone = 0x266A220;         // reads pm on retail (byte [pm+2ACh]): the hook passes it through
+		kSrlDelayDoneSites[0] = 0x266590D; // in StartDone 0x26658C0
+		kSrlDelayDoneSites[1] = 0x2665631; // in LoopDone 0x26655C0
+		kSrlNeedsRechamber = 0x2658A00;
+
+		// ---- gestures (bo3_gestures.h) -------------------------------------------------------------------------------------
+		kGesSLGetStringOfSize = 0x12D8830;
+		kGesSLFree = 0x12D7800;
+		kGesRebind = 0x22CBBA0;            // plain code
+		kGesRebindSites[0] = 0x22BE26D;    // jne rel32 in DObjSetTree 0x22BE260 (Enhanced's two inlined copies call it here)
+		kGesRebindSites[1] = 0x22BCE6A;    // call, DObj init
+		kGesRebindSiteCount = 2;
+		kGesSetDvarFn = 0x435EC0;          // CSC builtin table entry 0x325F450 (hash 0x6C1294B8)
+		{
+			static const uint8_t first[] = {0x40, 0x57, 0x48, 0x81, 0xEC, 0x40, 0x08, 0x00, 0x00};  // push rdi; sub rsp, 840h
+			memcpy(kGesSetDvarFirst, first, sizeof(first));
+			kGesSetDvarLen = sizeof(first);
+		}
+		kGesScrGetConstString = 0x12EB210;
+		kGesNumParams = 0x512D2B8;         // scrVmPub 0x5124840 + 0x8A40 + 0x38
+		kGesStackTop = 0x512D2A0;          //                              + 0x20
+		kGesVmWeapon = 0x2657770;          // the same head as Enhanced (F6 41 18 02 74 1B)
+		kGesBgLo = 0x25F5B50, kGesBgHi = 0x2685160;
+		kGesBgLo2 = 0x160000, kGesBgHi2 = 0x168000;  // the two low BG callers (0x160702, 0x167CF6) and no other caller
+		kGesDObjSite = 0x119BFA8;          // in the weapon change 0x119A1D0; r8 (tree) is loaded just before
+		kGesDObjCall = 0x119BFB8;
+		kGesDObjCreate = 0x20F3D40;        // obfuscated: only reached through its call
+		{
+			static const uint8_t args[] = {0x48, 0x8D, 0x4D, 0x90, 0x45, 0x8B, 0xCF, 0x41, 0x0F, 0xB7, 0xD6, 0x44, 0x89, 0x64, 0x24, 0x20};
+			static const uint8_t lea[] = {0x48, 0x8D, 0x4D, 0x90}, cnt[] = {0x41, 0x0F, 0xB7, 0xD6};  // rbp-70h; r14w
+			memcpy(kGesDObjArgs, args, sizeof(args));
+			kGesDObjArgsLen = sizeof(args);
+			memcpy(kGesDObjModelsLea, lea, 4);
+			memcpy(kGesDObjCountLoad, cnt, 4);
+		}
+
 		// ---- slide (bo3_slide.h) ------------------------------------------------------------------------------------------
 		kSlImageSize = kRetailImageSize;
 		kSlUpdate = 0x1692C0;

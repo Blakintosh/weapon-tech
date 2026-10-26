@@ -108,4 +108,11 @@ playing (the slide refused, priority 4 over 5), a grenade mid-slide (replaces th
   gone with its tree, so sounds should come from script.
 - MW's notetrack-driven blend times (`gesture_blend_in` / `_out_*`) aren't read yet: the ported clips don't carry
   them.
-- Enhanced only.
+- Retail: mapped 2026-10-26 (bo3_retail.h). What differs there:
+  - the CSC SetDvar's head is 9 bytes (`push rdi; sub rsp, 840h`);
+  - the bone-map rebind has 2 sites, because Enhanced's two inlined DObjSetTree copies are calls on retail;
+  - the item-model site is 16 bytes (`lea rcx, [rbp-70h]`, count in r14w);
+  - BG_GetViewmodelWeapon has two more BG callers in a low block (0x160702, 0x167CF6), so there is a second BG range.
+
+  It installs, and a script gesture played through to its end. Grenade and slide gestures haven't been played on
+  retail yet, because the test input couldn't reach the window.

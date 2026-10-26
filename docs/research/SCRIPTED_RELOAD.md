@@ -130,7 +130,9 @@ What the spike must still check before committing:
 3. That nothing networked or in BG reads viewmodel node numbers. `0x1427CC980` has three BG callers
    (`0x1427B9C86`, `0x1427CDC67`, `0x1427CDD27`): check what they do with the node. Our nodes would only ever be
    returned by a client-side wrapper.
-4. Retail: the same constants in the Aug-2026 exe (bo3_retail.h pattern).
+4. Retail: done 2026-10-26 (bo3_retail.h). Retail's tree build has no size immediates: it passes the count
+   (`mov edx, 0C5h`) to XAnimCreateAnims, which sizes the allocation, so only that count is patched. It installs
+   there; it hasn't been played in game on retail yet.
 
 **Spike result (2026-10-25, Enhanced, harness zm_repl, `src/bo3_vmnodes.h`): PASS.**
 - **Growing works.** Patching the three immediates at `0x1404ECA7D` / `0x1404ECA8A` / `0x1404ECAA5` gives a 205-entry

@@ -1,6 +1,6 @@
 // Viewmodel gestures (MW2019-style): the left arm plays an arbitrary xanim as an override (it comes off the gun, does
 // something, comes back) while the gun and the right arm keep the weapon's own anims, with an optional right-hand
-// additive on the gun (MW's <clip>_rhand: the dip / sway while the left hand is away). Enhanced only (the extra
+// additive on the gun (MW's <clip>_rhand: the dip / sway while the left hand is away). Both supported exes (the extra
 // viewmodel nodes, bo3_vmnodes.h). Included by weapon_tech.h after bo3_sprintlayer.h. Supersedes the prototype
 // (bo3_gesture.h in the interesting-swanson worktree): same blend model and bone mask, on nodes of our own.
 //
@@ -55,9 +55,12 @@ namespace
 	uintptr_t kGesSLFree = 0x137E030;
 	uintptr_t kGesRebind = 0x23FFB20;  // (DObj*, info): rebuilds the anim->model maps under info
 	uintptr_t kGesRebindSites[4] = {0x23F586D, 0x23F5D2A, 0x2423648, 0x242AAFB};  // call / jne rel32 sites
+	int kGesRebindSiteCount = 4;  // retail: 2 (its other two paths call DObjSetTree, which holds one of them)
 	// CSC SetDvar (builtin table entry 0x1431193B0) and the script argument calls it makes
 	uintptr_t kGesSetDvarFn = 0x4C4C30, kGesScrGetConstString = 0x1391970, kGesNumParams = 0x3F6F5C8, kGesStackTop = 0x3F6F5B0;
-	uint8_t kGesSetDvarFirst[5] = {0x48, 0x89, 0x5C, 0x24, 0x10};  // mov [rsp+10h], rbx
+	// its first whole instructions (at least 5 bytes, position independent), displaced into the trampoline
+	uint8_t kGesSetDvarFirst[16] = {0x48, 0x89, 0x5C, 0x24, 0x10};  // mov [rsp+10h], rbx
+	int kGesSetDvarLen = 5;
 
 	struct GesDef
 	{
@@ -1237,7 +1240,9 @@ namespace
 	// BG_GetViewmodelWeapon (0x1427A79C0), detoured at its entry: while a session is on, the gun for the predicted ps,
 	// except to callers in the BG / pmove code (client prediction must see what the server sees).
 	uintptr_t kGesVmWeapon = 0x27A79C0;
-	uintptr_t kGesBgLo = 0x2740000, kGesBgHi = 0x2800000;
+	// BG's code: callers in here get the real weapon (prediction must match the server). Retail has a second block of BG
+	// callers (0x1400160702 / 0x1400167CF6, a pmove helper and PmoveSingle's callee); 0 / 0 on Enhanced.
+	uintptr_t kGesBgLo = 0x2740000, kGesBgHi = 0x2800000, kGesBgLo2 = 0, kGesBgHi2 = 0;
 	using GesVmWeaponFn = uint64_t (*)(uint8_t *);
 	GesVmWeaponFn g_gesOrigVmWeapon;
 	uint64_t GesVmWeaponHook(uint8_t *ps)
@@ -1246,7 +1251,7 @@ namespace
 		if (g.cfg && ps && ps == g.ps)
 		{
 			const uintptr_t from = reinterpret_cast<uintptr_t>(_ReturnAddress()) - reinterpret_cast<uintptr_t>(g_base);
-			if (from < kGesBgLo || from >= kGesBgHi)
+			if ((from < kGesBgLo || from >= kGesBgHi) && (from < kGesBgLo2 || from >= kGesBgHi2))
 				return g.gun;
 		}
 		return g_gesOrigVmWeapon(ps);
@@ -1291,6 +1296,12 @@ namespace
 	// that appends every configured item model, on its tag (MW: tag_accessory_left), and runs them with the new count.
 	// Their bones are hidden (the DObj's hide bits, the last write of the frame) except while their offhand is out.
 	uintptr_t kGesDObjSite = 0x12138A5, kGesDObjCall = 0x12138B4, kGesDObjCreate = 0x221A5F0;
+	// the plain argument set-up right before the call (displaced into the stub), and how the stub loads the models array
+	// and the count from the same registers / frame
+	uint8_t kGesDObjArgs[16] = {0x45, 0x8B, 0xCC, 0x89, 0x44, 0x24, 0x20, 0x41, 0x0F, 0xB7, 0xD5, 0x48, 0x8D, 0x4D, 0x80};
+	size_t kGesDObjArgsLen = 15;
+	uint8_t kGesDObjModelsLea[4] = {0x48, 0x8D, 0x4D, 0x80};  // lea rcx, [rbp-80h]
+	uint8_t kGesDObjCountLoad[4] = {0x41, 0x0F, 0xB7, 0xD5};  // movzx edx, r13w
 	uint32_t g_gesNewCount;
 	struct GesItem
 	{
@@ -1382,13 +1393,14 @@ namespace
 	}
 	bool GesHookItems()
 	{
-		static const uint8_t kArgs[15] = {0x45, 0x8B, 0xCC, 0x89, 0x44, 0x24, 0x20, 0x41, 0x0F, 0xB7, 0xD5, 0x48, 0x8D, 0x4D, 0x80};
+		const uint8_t *kArgs = kGesDObjArgs;
+		const size_t n = kGesDObjArgsLen;
 		uint8_t *site = At<uint8_t>(kGesDObjSite);
 		const uint8_t *call = At<uint8_t>(kGesDObjCall);
 		int32_t rel = 0;
 		if (FastReadable(call, 5))
 			memcpy(&rel, call + 1, 4);
-		if (!CodeMatches(kGesDObjSite, kArgs, 15) || site + 15 != call || call[0] != 0xE8 || call + 5 + rel != At<uint8_t>(kGesDObjCreate))
+		if (n < 14 || n > sizeof(kGesDObjArgs) || !CodeMatches(kGesDObjSite, kArgs, n) || site + n != call || call[0] != 0xE8 || call + 5 + rel != At<uint8_t>(kGesDObjCreate))
 			return false;
 		auto *stub = static_cast<uint8_t *>(AllocNear(reinterpret_cast<uintptr_t>(site), 0x1000));
 		if (!stub)
@@ -1397,30 +1409,32 @@ namespace
 		auto emit = [&](std::initializer_list<uint8_t> bytes) { for (uint8_t b : bytes) *p++ = b; };
 		emit({0x50, 0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53});  // push rax rcx rdx r8 r9 r10 r11
 		emit({0x48, 0x83, 0xEC, 0x28});                                            // sub rsp, 28h
-		emit({0x48, 0x8D, 0x4D, 0x80});                                            // lea rcx, [rbp-80h]   models
-		emit({0x41, 0x0F, 0xB7, 0xD5});                                            // movzx edx, r13w      count
+		for (uint8_t b : kGesDObjModelsLea)                                         // lea rcx, [rbp-80h]   models
+			*p++ = b;
+		for (uint8_t b : kGesDObjCountLoad)                                         // movzx edx, r13w      count
+			*p++ = b;
 		emit({0x48, 0xB8});                                                        // mov rax, GesInjectModels
 		void *fn = reinterpret_cast<void *>(&GesInjectModels);
 		memcpy(p, &fn, 8), p += 8;
 		emit({0xFF, 0xD0});                                                        // call rax
 		emit({0x48, 0x83, 0xC4, 0x28});                                            // add rsp, 28h
 		emit({0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58, 0x5A, 0x59, 0x58});  // pop r11 r10 r9 r8 rdx rcx rax
-		memcpy(p, kArgs, 15), p += 15;                                             // the displaced argument set-up
+		memcpy(p, kArgs, n), p += n;                                               // the displaced argument set-up
 		emit({0x48, 0xB8});                                                        // mov rax, &g_gesNewCount
 		void *cnt = &g_gesNewCount;
 		memcpy(p, &cnt, 8), p += 8;
 		emit({0x8B, 0x10});                                                        // mov edx, [rax]
 		emit({0xFF, 0x25, 0, 0, 0, 0});                                            // jmp [rip] -> the call
 		memcpy(p, &call, 8);
-		uint8_t jump[15];
+		uint8_t jump[sizeof(kGesDObjArgs)];
 		memset(jump, 0x90, sizeof(jump));
 		jump[0] = 0xFF, jump[1] = 0x25, memset(jump + 2, 0, 4);
 		memcpy(jump + 6, &stub, 8);
 		DWORD old;
-		VirtualProtect(site, 15, PAGE_EXECUTE_READWRITE, &old);
-		memcpy(site, jump, 15);
-		VirtualProtect(site, 15, old, &old);
-		FlushInstructionCache(GetCurrentProcess(), site, 15);
+		VirtualProtect(site, n, PAGE_EXECUTE_READWRITE, &old);
+		memcpy(site, jump, n);
+		VirtualProtect(site, n, old, &old);
+		FlushInstructionCache(GetCurrentProcess(), site, n);
 		return true;
 	}
 	// Every frame, last: each item model's bones hidden unless its offhand session is on and the grenade hasn't left the
@@ -1681,16 +1695,17 @@ namespace
 	{
 		if (!GesturesWanted() || g_gesInstalled || WtDebugSkip("gestures"))
 			return;
-		if (!g_vnGrown || !g_additiveHooked || IsRetailExe())
+		if (!g_vnGrown || !g_additiveHooked)
 		{
-			Log("gestures: need the extra viewmodel nodes and the viewmodel hook on the Enhanced exe (%s); not installed",
-			    IsRetailExe() ? "retail" : !g_vnGrown ? "vmnodes didn't install" : "anim hook not in");
+			Log("gestures: need the extra viewmodel nodes and the viewmodel hook (%s); not installed",
+			    !g_vnGrown ? "vmnodes didn't install" : "anim hook not in");
 			return;
 		}
 		// the rebind wrapper first: without it an ADS swap would show a frame of the gesture on every bone
 		bool sitesOk = true;
-		for (uintptr_t site : kGesRebindSites)
+		for (int i = 0; i < kGesRebindSiteCount; i++)
 		{
+			const uintptr_t site = kGesRebindSites[i];
 			const uint8_t *p = At<uint8_t>(site);
 			const size_t op = p[0] == 0xE8 ? 1 : p[0] == 0x0F && (p[1] & 0xF0) == 0x80 ? 2 : 0;
 			int32_t rel = 0;
@@ -1704,30 +1719,35 @@ namespace
 			return;
 		}
 		g_gesOrigRebind = reinterpret_cast<GesRebindFn>(At<uint8_t>(kGesRebind));
-		for (uintptr_t site : kGesRebindSites)
-			GesRedirect(site, kGesRebind, reinterpret_cast<void *>(&GesRebindHook));
+		for (int i = 0; i < kGesRebindSiteCount; i++)
+			GesRedirect(kGesRebindSites[i], kGesRebind, reinterpret_cast<void *>(&GesRebindHook));
 		// the CSC SetDvar's entry (the script linker copies builtin pointers into the linked CSC, so not the table)
 		uint8_t *fn = At<uint8_t>(kGesSetDvarFn);
-		auto *stub = CodeMatches(kGesSetDvarFn, kGesSetDvarFirst, 5) ? static_cast<uint8_t *>(AllocNear(reinterpret_cast<uintptr_t>(fn), 0x1000)) : nullptr;
+		const int dl = kGesSetDvarLen;
+		auto *stub = dl >= 5 && dl <= 16 && CodeMatches(kGesSetDvarFn, kGesSetDvarFirst, dl)
+		                 ? static_cast<uint8_t *>(AllocNear(reinterpret_cast<uintptr_t>(fn), 0x1000))
+		                 : nullptr;
 		if (stub)
 		{
-			memcpy(stub, kGesSetDvarFirst, 5);  // trampoline: the displaced instruction, then back to fn + 5
-			stub[5] = 0xFF, stub[6] = 0x25, memset(stub + 7, 0, 4);
-			const uint8_t *back = fn + 5;
-			memcpy(stub + 11, &back, 8);
-			uint8_t *jump = stub + 32;
+			memcpy(stub, kGesSetDvarFirst, dl);  // trampoline: the displaced instructions, then back to fn + dl
+			stub[dl] = 0xFF, stub[dl + 1] = 0x25, memset(stub + dl + 2, 0, 4);
+			const uint8_t *back = fn + dl;
+			memcpy(stub + dl + 6, &back, 8);
+			uint8_t *jump = stub + 48;
 			jump[0] = 0xFF, jump[1] = 0x25, memset(jump + 2, 0, 4);
 			void *hook = reinterpret_cast<void *>(&GesSetDvarHook);
 			memcpy(jump + 6, &hook, 8);
 			g_gesOrigSetDvar = reinterpret_cast<GesBuiltin>(stub);
-			uint8_t patch[5] = {0xE9};
+			uint8_t patch[16];
+			memset(patch, 0xCC, sizeof(patch));  // past the jmp: never reached
+			patch[0] = 0xE9;
 			const int32_t rel = static_cast<int32_t>(jump - (fn + 5));
 			memcpy(patch + 1, &rel, 4);
 			DWORD old;
-			VirtualProtect(fn, 5, PAGE_EXECUTE_READWRITE, &old);
-			memcpy(fn, patch, 5);
-			VirtualProtect(fn, 5, old, &old);
-			FlushInstructionCache(GetCurrentProcess(), fn, 5);
+			VirtualProtect(fn, dl, PAGE_EXECUTE_READWRITE, &old);
+			memcpy(fn, patch, dl);
+			VirtualProtect(fn, dl, old, &old);
+			FlushInstructionCache(GetCurrentProcess(), fn, dl);
 		}
 		else
 			Log("gestures: the CSC SetDvar's entry isn't the expected code: no script commands (gestures_test still works)");
