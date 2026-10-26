@@ -199,6 +199,18 @@ namespace
 				Log("mw_layers: holding variant %d: %s", variant, f.gun ? f.gun->weapon : "no mw_sprint / mw_pose line");
 		}
 		g_ikPoseW[0] = g_ikPoseW[1] = -1.0f;
+		if (!f.gun && xa && tree && VnGrownXa(tree))
+		{
+			// a gun without lines in a tree our roots were on: they go off (the engine doesn't touch them)
+			const int idx[3] = {g_mwlSprintRootIdx, g_mwlPoseRootIdx[0], g_mwlPoseRootIdx[1]};
+			for (int k = 0; k < 3; k++)
+				if (idx[k] >= 0)
+				{
+					const uint32_t R = VnPoolBase(kVnPoolRoot) + static_cast<uint32_t>(idx[k]);
+					if (MwlInfoF(tree, R, 0x20) > 0)
+						Engine().setGoal(dobj, R, 0.0f, 0.0f, 1.0f, 0, 0, 0);
+				}
+		}
 		if (!f.gun || !xa)
 			return;
 		if (!VnGrownXa(tree))
@@ -253,7 +265,8 @@ namespace
 					f.hold = true, f.holdW = total > f.holdW ? total : f.holdW;
 				if (f.hold)
 				{
-					bool way = playing == 1;
+					// the way back: weapon states 58 (idle) and 59 (sprint in), or those nodes playing
+					bool way = playing == 1 || state == 58 || state == 59;
 					for (int k = 0; k < 2; k++)
 						way = way || playing == static_cast<int>(kMwlSprintNodes[0][k]) || playing == static_cast<int>(kMwlSprintNodes[1][k]);
 					if (!sprinting || (!rech && !way) || (!rech && sw[1] >= 0.999f))

@@ -520,6 +520,8 @@ namespace
 		float appliedWrist[8]; // the wrist's mat as we wrote it (a rebuilt skeleton has another)
 		float slip;            // pre-IK wrist -> target distance (debug)
 		float calAdd;          // the additive weight the calibration was taken at
+		const void *calFor;    // the held gun's IkWeapon and the hand's wrist / locator bones it was taken for: kept across
+		int16_t calW, calT;    // a rig rebuild (a reload's mag model) while these match
 	};
 	IkHandState g_ikHand[2];
 	char g_ikHeldTag[2][48] = {"tag_ik_loc_le", "tag_ik_loc_ri"};  // the held gun's IK targets (ik_tag=)
@@ -539,6 +541,8 @@ namespace
 		if (g_ikExtraAddRootCount < 8)
 			g_ikExtraAddRoots[g_ikExtraAddRootCount++] = node;
 	}
+	std::atomic<int> g_ikSkelCalls, g_ikSkelHits, g_ikSkelNoCalc[2], g_ikSkelSolved[2], g_ikSkelFar[2];  // ik_debug trace counters (skel hook)
+	const void *g_ikCalFor;  // the held gun's IkWeapon (IkFrame), stamped on a calibration
 	std::atomic<void *> g_ikDObj{nullptr};  // the viewmodel DObj while the held weapon has IK on (else null)
 	float g_ikAddW;                          // the strongest additive root weight this frame
 	bool g_ikOrient = true;
@@ -707,8 +711,14 @@ namespace
 		Log("ik: rig for DObj %p, %d bones: left %s (%d arm bones, wrist %d, loc %d), right %s (%d, wrist %d, loc %d)", dobj,
 		    numBones, r.hand[0].ok ? "ok" : "off", r.hand[0].n, r.hand[0].w, r.hand[0].t, r.hand[1].ok ? "ok" : "off", r.hand[1].n,
 		    r.hand[1].w, r.hand[1].t);
-		for (IkHandState &s : g_ikHand)
-			s.calibrated = false, s.appliedObj = nullptr, s.hint = {0, 0, 0};
+		for (int h = 0; h < 2; h++)
+		{
+			IkHandState &s = g_ikHand[h];
+			// (the held gun is checked each frame in IkFrame)
+			if (!r.hand[h].ok || s.calW != r.hand[h].w || s.calT != r.hand[h].t)
+				s.calibrated = false;
+			s.appliedObj = nullptr, s.hint = {0, 0, 0};
+		}
 		g_ikRig.store(&r, std::memory_order_release);
 		return &r;
 	}
@@ -1007,6 +1017,9 @@ namespace
 				s.weight = 0;
 			return;
 		}
+		for (IkHandState &s : g_ikHand)
+			if (s.calibrated && s.calFor != w)
+				s.calibrated = false;  // another gun: its own wrist-to-locator relation
 		IkRig *rig = IkRigFor(static_cast<uint8_t *>(dobj));
 		const double now = GameNow();
 		static double s_last = -1;
@@ -1040,6 +1053,7 @@ namespace
 		g_ikAddW = add;
 		g_ikOrient = w->orient;
 		g_ikApply = g_ikEnable;
+		g_ikCalFor = w;
 		g_ikDObj.store(dobj, std::memory_order_release);
 
 		static double s_trace;
@@ -1049,10 +1063,14 @@ namespace
 			Log("ik: %s%s weight L %.2f R %.2f, additive %.2f | pre-IK slip L %.2f R %.2f | calibrated L %d (at add %.2f) R %d (at add %.2f)",
 			    w->weapon, g_ikEnable ? "" : " (measuring only, ik_enable 0)", g_ikHand[0].weight, g_ikHand[1].weight, add, g_ikHand[0].slip, g_ikHand[1].slip, g_ikHand[0].calibrated,
 			    g_ikHand[0].calAdd, g_ikHand[1].calibrated, g_ikHand[1].calAdd);
+			Log("ik:   skel builds %d (viewmodel %d): hand chain not calculated L %d R %d, solved L %d R %d, locator far (left alone) L %d R %d",
+			    g_ikSkelCalls.exchange(0), g_ikSkelHits.exchange(0), g_ikSkelNoCalc[0].exchange(0), g_ikSkelNoCalc[1].exchange(0),
+			    g_ikSkelSolved[0].exchange(0), g_ikSkelSolved[1].exchange(0), g_ikSkelFar[0].exchange(0), g_ikSkelFar[1].exchange(0));
 		}
 	}
 
 	// ---- the skel hook ------------------------------------------------------------------------------------------------------------
+	constexpr float kIkMaxCalDist = 12.0f;  // inches: the IW8 rigs hold the wrist ~0.35 from tag_ik_loc
 	inline bool IkCalculated(const uint8_t *dobj, int b)
 	{
 		return (reinterpret_cast<const uint32_t *>(dobj + kDObjSkelBits)[b >> 5] & (0x80000000u >> (b & 31))) != 0;
@@ -1101,7 +1119,24 @@ namespace
 			const IkHandRig &r = rig->hand[h];
 			IkHandState &st = g_ikHand[h];
 			if (!r.ok || !IkCalculated(obj, r.s) || !IkCalculated(obj, r.e) || !IkCalculated(obj, r.w) || !IkCalculated(obj, r.t))
+			{
+				if (g_ikDebug && r.ok)
+				{
+					g_ikSkelNoCalc[h].fetch_add(1, std::memory_order_relaxed);
+					static int s_dumps;
+					if (s_dumps < 6)
+					{
+						s_dumps++;
+						const uint32_t *bits = reinterpret_cast<const uint32_t *>(obj + kDObjSkelBits);
+						Log("ik:   %s hand chain: shoulder %d:%d elbow %d:%d wrist %d:%d loc %d:%d; bits %08X %08X %08X %08X", h ? "right" : "left",
+						    r.s, IkCalculated(obj, r.s), r.e, IkCalculated(obj, r.e), r.w, IkCalculated(obj, r.w), r.t, IkCalculated(obj, r.t),
+						    bits[0], bits[1], bits[2], bits[3]);
+					}
+				}
 				continue;
+			}
+			if (g_ikDebug)
+				g_ikSkelSolved[h].fetch_add(1, std::memory_order_relaxed);
 			float *mw = mats + 8 * r.w;
 			if (st.appliedObj == obj && st.appliedStamp == stamp && memcmp(st.appliedWrist, mw, sizeof(st.appliedWrist)) == 0)
 				continue;  // done for this skeleton
@@ -1113,7 +1148,15 @@ namespace
 			// little: an additive fading in from its reference frame).
 			// (a hand's pose layer counts as base, but only fully on: a fade changes the relation frame by frame)
 			const bool poseSettled = g_ikPoseW[h] < 0 || g_ikPoseW[h] >= 0.999f;
-			if (weight >= 0.999f && poseSettled && (add <= 1e-3f || (!st.calibrated && add <= 0.05f)))
+			// (a wrist far from its locator is a frame whose locator isn't built yet, a switch's first frames: never taken)
+			const bool sane = IkLen(W - L) < kIkMaxCalDist;
+			if (weight >= 0.999f && poseSettled && (add <= 1e-3f || (!st.calibrated && add <= 0.05f)) && !sane && g_ikDebug)
+			{
+				static int s_rejects;
+				if (s_rejects++ < 20)
+					Log("ik: %s hand: not calibrated on a frame with the wrist %.1f from its locator", h ? "right" : "left", IkLen(W - L));
+			}
+			if (weight >= 0.999f && poseSettled && sane && (add <= 1e-3f || (!st.calibrated && add <= 0.05f)))
 			{
 				{
 					st.offPos = IkRot(IkConj(qL), W - L);
@@ -1122,6 +1165,8 @@ namespace
 						Log("ik: %s hand calibrated at additive %.2f: wrist %.3f from tag_ik_loc", h ? "right" : "left", add, IkLen(W - L));
 					st.calibrated = true;
 					st.calAdd = add;
+					st.calFor = g_ikCalFor;
+					st.calW = r.w, st.calT = r.t;
 				}
 			}
 			st.appliedObj = obj;
@@ -1137,6 +1182,12 @@ namespace
 			st.slip = IkLen(T - W);  // measured even when IK doesn't apply (ik_enable=0 with ik_debug=1: the A/B)
 			if (!g_ikApply || weight <= 1e-3f || (add <= 1e-3f && !g_ikAlways))
 				continue;
+			if (st.slip > kIkMaxCalDist)
+			{
+				if (g_ikDebug)
+					g_ikSkelFar[h].fetch_add(1, std::memory_order_relaxed);
+				continue;  // a pass whose locator isn't in the wrist's space (see the calibration): leave it as built
+			}
 			const IkV3 Tb = W + (T - W) * weight;
 			const IkQ qTb = IkNlerp(qW, qT, weight);
 			IkDeltas k;
@@ -1170,7 +1221,20 @@ namespace
 	DObjCalcSkelFn g_ikCalcSkel;
 	uint64_t IkCalcSkelHook(void *obj, uint32_t *partBits, float *origin)
 	{
+		// A pass builds only the bones it asks for, and nothing asks for tag_ik_loc_* (no mesh or effect hangs off them):
+		// the IK'd viewmodel's passes ask for the hands' chains and targets too. Set in the caller's own bits (same bit
+		// order as the calculated bits, +0xC8): a substituted copy loses what the engine writes back into them, and the
+		// next gun's viewmodel came up without its models.
+		if (partBits && obj == g_ikDObj.load(std::memory_order_relaxed))
+			if (const IkRig *rig = g_ikRig.load(std::memory_order_acquire); rig && rig->dobj == obj && rig->numBones > 0)
+				for (const IkHandRig &hr : rig->hand)
+					if (hr.ok)
+						for (int b : {static_cast<int>(hr.s), static_cast<int>(hr.e), static_cast<int>(hr.w), static_cast<int>(hr.t)})
+							if (b >= 0 && b < rig->numBones)
+								partBits[b >> 5] |= 0x80000000u >> (b & 31);
 		const uint64_t r = g_ikCalcSkel(obj, partBits, origin);
+		if (g_ikDebug)
+			g_ikSkelCalls.fetch_add(1, std::memory_order_relaxed), g_ikSkelHits.fetch_add(obj == g_ikDObj.load(std::memory_order_relaxed), std::memory_order_relaxed);
 		if (obj == g_ikDObj.load(std::memory_order_relaxed))
 		{
 			PerfScope t(kPtIkSkel);
