@@ -305,6 +305,7 @@ namespace
 	bool VmNodesConfigured();
 	void (*g_vnVmFrame)(uint8_t *ps, uint8_t *vm, double now);  // set by InstallScriptedReload
 	void (*g_slyVmFrame)(uint8_t *ps, uint8_t *vm, double now);  // set by InstallSprintLayer (bo3_sprintlayer.h)
+	void (*g_mwlVmFrame)(uint8_t *ps, uint8_t *vm, double now);  // set by InstallMwLayers (bo3_mwlayers.h)
 	bool ParseAnimDebugLine(const char *line, bool &known);  // bo3_animdebug.h (live: anim_debug=)
 	void GesturesVmFrame(uint8_t *ps, uint8_t *vm, double now);  // bo3_gestures.h
 	void (*g_beforeAnimExtra)(uint8_t *ps, uint8_t *vm, int lc);  // bo3_gestures.h: before CG_UpdateViewWeaponAnim (after inspect)
@@ -2435,6 +2436,8 @@ namespace
 					g_vnVmFrame(ps, vm, game);  // scripted reload hubs (bo3_screload.h)
 				if (g_slyVmFrame)
 					g_slyVmFrame(ps, vm, game);  // the sprint pose over a rechamber (bo3_sprintlayer.h)
+				if (g_mwlVmFrame)
+					g_mwlVmFrame(ps, vm, game);  // MW additive sprints and hand poses (bo3_mwlayers.h); before IkFrame
 				GesturesVmFrame(ps, vm, game);  // gestures (bo3_gestures.h; off unless configured)
 			}
 			if (!otherTree)
