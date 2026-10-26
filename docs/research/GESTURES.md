@@ -69,6 +69,8 @@ A `then` queue is our addition. Verified in the harness:
 **Offhand.** The gameplay is BO3's; only the viewmodel shows MW's.
 - **States** (traced): 4 quick drop → 37 / 38 prepare (400 ms) → 42 hold → 39 throw (370; release at weaponDelay
   190) → 43 → 46 → 0 → 1 quick raise → 0. Sometimes there is an extra 0 → 1 → 46 → 0 → 1 → 0 at the end.
+  A weapon switch's drop is also state 4: an offhand's quick drop is told apart by bit 0x20000 of the dword at
+  ps+0x18, set on every throw and clear on every switch (traced). Without that check a switch started a session.
 - **The session:** right before `CG_UpdateViewWeaponAnim` the predicted ps reads READY with the gun and its last idle
   anim; it is put back at the very end of the viewmodel hook. `BG_GetViewmodelWeapon` (detoured) returns the gun to
   non-BG callers of that ps.

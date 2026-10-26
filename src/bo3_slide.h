@@ -1171,7 +1171,8 @@ namespace
 	void SlPatchVariant(int v, uint8_t *variant, ReadCache &rc, bool summary)
 	{
 		const SlideSettings &s = Sl();
-		if (!s.gesture || !variant || !rc.Readable(variant, kVariantAnims + 8))
+		// slide_gesture=0 turns this layer off, not a gesture_slide= line's slide
+		if ((!s.gesture && !g_slGestureOwns) || !variant || !rc.Readable(variant, kVariantAnims + 8))
 			return;
 		const char *name = *reinterpret_cast<const char *const *>(variant);
 		const char **anims = *reinterpret_cast<const char ***>(variant + kVariantAnims);
@@ -1197,7 +1198,7 @@ namespace
 			const char *a = anims[n];
 			return a && rc.Span(a) >= 2 && a[0] && a != idle && !(idle && rc.Span(idle) >= 2 && !strcmp(a, idle));
 		};
-		const bool ownSet = idle && own(s.nodes[0]) && own(s.nodes[1]) && own(s.nodes[2]);
+		const bool ownSet = s.gesture && idle && own(s.nodes[0]) && own(s.nodes[1]) && own(s.nodes[2]);
 		const int ges = idle && g_slGestureOwns ? g_slGestureOwns(name) : 0;
 		const bool takes = ges == 2 || (ges == 1 && !ownSet);
 		if (v > 0 && v < 512)
@@ -1229,7 +1230,7 @@ namespace
 	// One pass over the variant table: each variant not seen yet (by pointer).
 	void SlSwapNativeSlots()
 	{
-		if (!Sl().gesture)
+		if (!Sl().gesture && !g_slGestureOwns)
 			return;
 		uint8_t **variants = At<uint8_t *>(kWeaponVariants);
 		ReadCache rc;

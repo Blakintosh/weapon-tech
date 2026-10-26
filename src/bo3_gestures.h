@@ -1025,7 +1025,8 @@ namespace
 		return nullptr;
 	}
 
-	constexpr size_t kGesPsWeapTime = 0x54, kGesPsDelay = 0x58, kGesPsWeapAnim = 0x64, kGesPsOffhand = 0x298;
+	constexpr size_t kGesPsWeapTime = 0x54, kGesPsDelay = 0x58, kGesPsWeapAnim = 0x64, kGesPsOffhand = 0x298, kGesPsFlags = 0x18;
+	constexpr uint32_t kGesPsfOffhandDrop = 0x20000;
 	struct GesOffRun
 	{
 		const GesOffhand *cfg = nullptr;   // non-null: a session is on
@@ -1084,6 +1085,9 @@ namespace
 			d.rate = d.rate < 0.25f ? 0.25f : d.rate > 4.0f ? 4.0f : d.rate;
 		}
 		GesRun &r = g_gesRun;
+		// MW's PRIORITY_BLEND_OUT_LIST: a slide gesture (priority 5) gives way to a thrown offhand over 100 ms
+		if (r.cur >= 0 && r.s[r.cur].phase != kGesFree && r.s[r.cur].target > 0 && r.s[r.cur].d.priority == 5)
+			d.blend = 0.1f;
 		r.queued = 0;
 		GesPlay(r, d, g_gesOffRun.ps);
 	}
@@ -1120,7 +1124,10 @@ namespace
 		{
 			if (state == 0 && (held & 0x1FF))
 				g.idleAnim = anim, g.gun = held, g.haveIdle = true;
-			const bool begins = state == 4 || state == 37 || state == 38;
+			// State 4 is also a weapon switch's drop: an offhand's quick drop sets bit 0x20000 of the dword at ps+0x18 (traced over
+			// quick and held throws and switches; it is clear on every switch)
+			const bool quickDrop = state == 4 && (*reinterpret_cast<uint32_t *>(ps + kGesPsFlags) & kGesPsfOffhandDrop);
+			const bool begins = quickDrop || state == 37 || state == 38;
 			void *dobj = *reinterpret_cast<void **>(vm + kVmDObj);
 			void *tree = dobj ? *reinterpret_cast<void **>(dobj) : nullptr;
 			if (!begins || !g.haveIdle || !(g.gun & 0x1FF) || Engine().isDualWield(g.gun) || !VnGrownXa(tree))
@@ -1745,7 +1752,12 @@ namespace
 		}
 		g_gesInstalled = true;
 		if (g_gesSlideCount)
+		{
 			g_slGestureOwns = &GesOwnsSlide;
+			if (!g_slEnable)
+				Log("gestures: %d gesture_slide= line(s) but slide_enable is not 1: no slide gestures (bo3_slide.h decides who "
+				    "plays a gun's slide and swaps BO3's own slide anims; it needs slide_enable=1)", g_gesSlideCount);
+		}
 		Log("gestures: installed: hub %u over %u..%u, rhand root %u over %u..%u; %d gesture(s), mask %s, blend %.2f, script %s",
 		    g_ges.hub, GesLeaf(0), GesLeaf(g_ges.slots - 1), GesRhRoot(), GesRhLeaf(0), GesRhLeaf(g_ges.slots - 1), g_gesDefCount, g_ges.mask,
 		    g_ges.blend, stub ? "SetDvar(\"wt_gesture\", ...)" : "off");

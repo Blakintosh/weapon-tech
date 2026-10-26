@@ -452,7 +452,7 @@ loose file (the slide code has its own watcher, 0.5 s). Unknown `slide_*` keys a
 | `slide_camera=` | `0\|1` | 0 | IW8 camera: pitch eased to `cameraPitchOffset` over `cameraRotateTimeMs` (0 = BO3's 10 degrees / 500 ms). |
 | `slide_view=` | `0\|1` | 0 | IW8 view angle offsets blended `viewBlendIn/Out` (0 = BO3's -8 / -7 and roll bounce). |
 | `slide_snap_round=` | `0\|1` | 1 | While sliding, BO3's per-step velocity truncation becomes round-to-nearest. 0 keeps BO3's truncation, which drains roughly 150-300 u/s^2 at high frame rates. |
-| `slide_gesture=` | `0\|1` | 1 | The viewmodel gesture layer (only with `slide_enable=1`). The gesture xanims (in / loop / out; frame 0 = the gun's idle as the additive reference) sit in the juke slots under additive root 184. A gun takes part when those leaves hold real anims. |
+| `slide_gesture=` | `0|1` | 1 | The viewmodel gesture layer (only with `slide_enable=1`). 0 turns this layer off but not `gesture_slide=` (section 16), which then covers every gun its lines name.\|1` | 1 | The viewmodel gesture layer (only with `slide_enable=1`). The gesture xanims (in / loop / out; frame 0 = the gun's idle as the additive reference) sit in the juke slots under additive root 184. A gun takes part when those leaves hold real anims. |
 | `slide_gesture_nodes=` | `in,loop,out` | `187,188,191` | Leaves under root 184. |
 | `slide_gesture_blend=` | `fadeIn,fadeOut,crossfade` (s) | `0.1,0.15,0.12` | Root fade in, root fade out, leaf crossfade. |
 | `slide_gesture_weight=` | float | 1 | Root weight. |
