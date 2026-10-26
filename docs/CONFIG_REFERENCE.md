@@ -888,6 +888,20 @@ anything is patched.
 Retail draws each cook-off and side piece through one wrapper (the rect and the rotated draw together), and the centre
 through a stretch-pic, so there those calls are redirected instead: 15 sites, against Enhanced's 27.
 
+## 18. Laser end cleanup: `[general]` laser_fix (bo3_laser.h)
+
+**On by default**, Enhanced only. Read at start.
+
+A weapon laser's end effect (the LaserDef's `impactEffect`, the dot where the beam lands) kept drawing at its last spot
+after the gun was put away: BO3 only kills it from the laser's own per-frame update, which stops running once the held
+gun has no laser. weapon_tech kills every laser end whose laser wasn't drawn this frame, right after the view weapon is
+added (research: `docs/research/LASER.md`).
+
+| Key | Values | Default | Effect |
+|---|---|---|---|
+| `laser_fix=` | 0 / 1 | 1 | 0 leaves BO3's behaviour. |
+| `laser_debug=` | 0 / 1 | 0 | Log each laser end killed (slot, entity, the frame it was last drawn). |
+
 ## What installs, by configuration
 
 | Present in the cfg at start | Patched |

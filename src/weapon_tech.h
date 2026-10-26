@@ -50,6 +50,7 @@
 #include "bo3_stencil.h"
 #include "bo3_scopeview.h"
 #include "bo3_ammocap.h"
+#include "bo3_laser.h"
 
 namespace
 {
@@ -219,6 +220,14 @@ namespace
 			{
 				g_wtBadLines++;
 				Log("ammo_cap: bad config line '%s' (ammo_cap=0 or ammo_cap=1)", line);
+				continue;
+			}
+			if (known)
+				continue;
+			if (!ParseLaserLine(line, known))  // laser_fix= / laser_debug= (bo3_laser.h)
+			{
+				g_wtBadLines++;
+				Log("laser: bad config line '%s' (laser_fix=0|1, laser_debug=0|1)", line);
 				continue;
 			}
 			if (known)
@@ -396,6 +405,7 @@ namespace
 		onoff("stencil", g_stencilEnable, -1);
 		onoff("scopeview", g_svEnable && g_svCount, g_svCount);
 		onoff("ammo_cap", g_ammoCapEnable, -1);
+		onoff("laser_fix", g_lzEnable, -1);
 		Log("weapon_tech: features (%s):%s", g_cfgSectioned ? "format v2, [features] applied" : "flat cfg", out);
 	}
 
@@ -670,6 +680,7 @@ namespace
 		InstallSlide();      // MW2019 slide, only with slide_enable=1 (bo3_slide.h)
 		InstallVmFov();      // viewmodel FOV pin, only with vmfov= on (bo3_vmfov.h); after InstallAdditives: chains its gun hook
 		InstallAmmoCap();  // stock past 1023, only with ammo_cap on (bo3_ammocap.h); independent of the weapon hooks
+		InstallLaserFix();  // laser end effects killed once their laser stops drawing (bo3_laser.h); on unless laser_fix=0
 		if (g_svEnable)
 			InstallScopeView();  // scope as a second view, only with scopeview= lines (bo3_scopeview.h)
 		g_wtActive = g_additiveHooked;
