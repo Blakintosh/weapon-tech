@@ -154,6 +154,17 @@ namespace
 		kSrlDelayDoneSites[1] = 0x2665631; // in LoopDone 0x26655C0
 		kSrlNeedsRechamber = 0x2658A00;
 
+		// ---- toggle-ADS kept through a reload (bo3_screload.h): the getter calls before each clear of clientActive+0x7C ---
+		// Retail clears it on the reload button only (down and up, in the button handler 0x12F7xxx and the +usereload /
+		// -usereload handlers); there is no clear in its cgame reload event as there is on Enhanced. leaveads (0x12F7EE5) stays.
+		kSrlClGetter = 0x71BD0;            // obfuscated: only ever jumped to with the engine's return address
+		{
+			static const uintptr_t calls[] = {0x12F73FD, 0x12F747D, 0x131BB44, 0x131BB94};
+			static const uint32_t at[] = {0x28, 0x25, 5, 5};
+			for (int i = 0; i < kSrlToggleSites; i++)
+				kSrlToggleClearCalls[i] = calls[i], kSrlToggleClearAt[i] = at[i];
+		}
+
 		// ---- gestures (bo3_gestures.h) -------------------------------------------------------------------------------------
 		kGesSLGetStringOfSize = 0x12D8830;
 		kGesSLFree = 0x12D7800;

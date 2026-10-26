@@ -676,6 +676,7 @@ too. A gun with no lines of its own takes its `wop_alias` source's.
 | `scripted_reload=` | `<weapon>,<old\|loaded>,<count>,<xanim>[,<add ms>][,set:<hip\|ads\|fast\|fast_ads>][,empty]` | none | One line per count and set (up to 64 per gun, 32 guns). A second line with the same key, count, set and `empty` flag replaces the first. `empty`: the line applies only when the clip is 0, and then beats the plain line for that count (MW's `reload_empty_N`). Keys are explained below. `<add ms>` is when the rounds are added (`hip` / `fast` lines); without it, a `reload_add` notetrack in the clip is used, else the stock `reloadAddTime / reloadTime` ratio. The xanims must be in the zone (`xanim,<name>`). |
 | `scripted_reload_fallback=` | `<weapon>,<clamp\|stock>` | stock | A count with no line: `clamp` takes the line with the nearest count (in rounds loaded; the larger on a tie), `stock` plays the stock reload. Example: a 12-round PaP whose clips stop at 10. |
 | `scripted_reload_account=` | `0\|1` | 1 | 1: an `old` key counts the rounds the stock can actually supply (below). 0: it matches the clip as it is. |
+| `scripted_reload_toggle_ads=` | `0\|1` | 1 | Keeps toggle-ADS through a reload on guns with `reloadWhileAds`; BO3 cancels it on every gun. Installs with the viewmodel hook, even without `scripted_reload=` lines. Start only. |
 | `scripted_reload_ads_hold=` | `0\|1` | 1 | A gun with `ads` / `fast_ads` lines gets WeaponDef `reloadWhileAds` set, so ADS stays up through its reloads. 0 leaves that to the GDT (`"reloadWhileAds" "1"`). |
 | `scripted_reload_fast=` | `off\|perk\|perk2x` | off | Which perk picks which clips is the map's call. `perk`: the `fast` / `fast_ads` sets play while the fast-reload perk (Speed Cola) is on, at the clip's own speed (MW sleight of hand; BG's 2x perk drain is cancelled for them). `perk2x`: the same, with BO3's 2x on top. |
 | `scripted_reload_enable=` | `0\|1` | 1 | 0 means not installed. |
@@ -730,8 +731,10 @@ Limits:
 - **A bolt gun reloaded with the bolt still to cycle** (an empty Mosin: BG state 14) spends weaponDelay twice: first
   on the bolt (BG's own delay is kept), then BG re-arms it from the GDT add (`0x1427B29E0`). That re-arm is redirected
   (2 call sites) to the entry's add minus the bolt delay, so the rounds land at the clip's own add there too.
-- **Toggle ADS:** BO3's client cancels toggle-ADS (`+toggleads_throw`, the default mouse2 bind) when a reload starts,
-  so those players drop out of ADS as before. Hold-ADS (`+speed_throw`) stays up.
+- **Toggle ADS:** BO3's client cancels toggle-ADS (`+toggleads_throw`, the default mouse2 bind) when a reload starts.
+  On a gun with `reloadWhileAds` (any gun with ADS lines here, or set in the GDT) weapon_tech keeps the toggle, so
+  toggle-ADS players stay aimed through the reload as hold-ADS players do (`scripted_reload_toggle_ads=0` restores
+  BO3's cancel). Other guns still drop out of ADS as before.
 - **The DLL has to load before the first spawn.** The XAnim_s is allocated once per process. A DLL hot-loaded into a
   running game logs that the tree can't be grown and the clips don't play; the gameplay times still change.
 - Purpose slots (`bo3_slots.h`) combine with scripted reloads and the sprint layer on one gun. The hubs don't touch

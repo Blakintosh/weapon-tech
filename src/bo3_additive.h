@@ -2402,8 +2402,10 @@ namespace
 	}
 
 	// Runs after CG_UpdateViewWeaponAnim(lc, ps, vm, ..) returns and before the tree advances.
+	uint8_t *g_vmPsLast;  // the predicted playerState of the last viewmodel frame (local client 0)
 	void AfterViewWeaponAnim(uint8_t *ps, uint8_t *vm)
 	{
+		g_vmPsLast = ps;
 		double start = NowSeconds();
 		PerfTimingFrame(start);
 		PerfScope all(kPtAnimHook);

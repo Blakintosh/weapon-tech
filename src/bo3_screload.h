@@ -40,6 +40,8 @@
 //                               (stock, the default); e.g. a 12-round PaP with clips up to 10
 //   scripted_reload_account=0   old keys match the clip as it is, even when the stock can't fill the mag (default 1)
 //   scripted_reload_ads_hold=0  don't set reloadWhileAds for guns with ADS entries (default 1)
+//   scripted_reload_toggle_ads=0  let the reload key cancel toggle-ADS on every gun, as BO3 does (default 1: kept on guns
+//                               with reloadWhileAds; installs with the viewmodel hook, even without scripted_reload= lines)
 //   scripted_reload_fast=perk   the fast / fast_ads sets play while the fast-reload perk (Speed Cola) is on, at the
 //                               clip's own speed (MW sleight of hand: BG's 2x perk drain is cancelled for them)
 //   scripted_reload_fast=perk2x the same, with BO3's 2x on top (the fast clip at double speed)
@@ -79,6 +81,7 @@ namespace
 	};
 	SrlGun g_srlGuns[kSrlMaxGuns];
 	int g_srlGunCount;
+	bool g_srlToggleAds = true, g_srlToggleHooked;
 	bool g_srlEnable = true, g_srlDebug, g_srlHooked, g_srlDelayHooked, g_srlAccount = true, g_srlAdsHold = true, g_srlFastPerk, g_srlFastDouble;
 
 	using SrlLoopBeginFn = uint64_t (*)(int64_t unused, uint8_t *ps, int hand, char *emptyOut);
@@ -124,6 +127,8 @@ namespace
 			return (g_srlDebug = v != 0), true;
 		if (sscanf_s(line, "scripted_reload_account=%d", &v) == 1)
 			return (g_srlAccount = v != 0), true;
+		if (sscanf_s(line, "scripted_reload_toggle_ads=%d", &v) == 1)
+			return (g_srlToggleAds = v != 0), true;
 		if (sscanf_s(line, "scripted_reload_ads_hold=%d", &v) == 1)
 			return (g_srlAdsHold = v != 0), true;
 		if (strncmp(line, "scripted_reload_fast=", 21) == 0)
@@ -589,6 +594,96 @@ namespace
 	}
 
 	// From WeaponTechInit, after InstallSegReload (whose redirects of the same three sites this chains onto).
+	// ---- toggle-ADS through a reload ---------------------------------------------------------------------------------------
+	// BO3 clears the toggle-ADS flag (clientActive+0x7C, flipped by +toggleads_throw in 0x1413AA8D0) when the local
+	// player's reload starts: in the cgame event handler (0x1408541D0, the reload event for the predicted client: found
+	// with a hardware write watch on the flag), and also on the reload button itself, in the +usereload / -usereload
+	// command handlers (0x141397B90 / 0x141397C00) and the button handler's case 14 (0x1413C0020, the controller path).
+	// So a toggle-ADS player drops out of ADS on every reload, whatever the gun. On a gun with reloadWhileAds (WeaponDef+0xE6F) the toggle is kept: the clientActive getter
+	// each clear goes through (it decrypts with its return address, so it can't be called from here) is redirected at
+	// those three calls to a stub that hands back a scratch byte buffer for such a gun (the clear lands there; rax is used
+	// for nothing else) and otherwise jumps on to the getter with the engine's return address.
+	constexpr int kSrlToggleSites = 4;
+	uintptr_t kSrlToggleClearCalls[kSrlToggleSites] = {0x859AA2, 0x1397BB6, 0x1397C26, 0x13C051C};
+	uint32_t kSrlToggleClearAt[kSrlToggleSites] = {5, 5, 5, 0x1D};  // where the clear sits after each call (nothing between writes rax)
+	uintptr_t kSrlClGetter = 0xBF110;
+	alignas(16) uint8_t g_srlToggleScratch[256];
+	bool __fastcall SrlKeepToggle(int lc)
+	{
+		const uint8_t *ps = g_vmPsLast;
+		if (lc != 0 || !ps || !FastReadable(ps + kPsWeapon, 8))
+		{
+			if (g_srlDebug)
+				Log("scripted_reload: reload key: toggle-ADS cleared (client %d, ps %p)", lc, ps);
+			return false;
+		}
+		const uint64_t weapon = *reinterpret_cast<const uint64_t *>(ps + kPsWeapon);
+		const uint8_t *variant = (weapon & 0x1FF) ? At<uint8_t *>(kWeaponVariants)[weapon & 0x1FF] : nullptr;
+		const uint8_t *def = variant && FastReadable(variant + 24, 8) ? *reinterpret_cast<const uint8_t *const *>(variant + 24) : nullptr;
+		const bool keep = def && FastReadable(def + kSrlDefReloadWhileAds, 1) && def[kSrlDefReloadWhileAds];
+		if (g_srlDebug)
+			Log("scripted_reload: reload key: toggle-ADS %s", keep ? "kept (the gun reloads in ADS)" : "cleared (no reloadWhileAds)");
+		return keep;
+	}
+	void InstallToggleAdsKeep()
+	{
+		if (!g_srlToggleAds || g_srlToggleHooked || !g_additiveHooked || WtDebugSkip("screload"))
+			return;
+		// every site must be the getter's call followed by the clear (mov byte [rax+7Ch], 0) before any is patched
+		static const uint8_t kClear[4] = {0xC6, 0x40, 0x7C, 0x00};
+		for (int i = 0; i < kSrlToggleSites; i++)
+		{
+			const uint8_t *s = At<uint8_t>(kSrlToggleClearCalls[i]);
+			int32_t r = 0;
+			if (!FastReadable(s, kSrlToggleClearAt[i] + 4) || s[0] != 0xE8)
+				goto bad;
+			memcpy(&r, s + 1, 4);
+			if (s + 5 + r != At<uint8_t>(kSrlClGetter) || memcmp(s + kSrlToggleClearAt[i], kClear, 4) != 0)
+				goto bad;
+		}
+		{
+			uint8_t *site = At<uint8_t>(kSrlToggleClearCalls[0]);
+			auto *stub = static_cast<uint8_t *>(AllocNear(reinterpret_cast<uintptr_t>(site), 0x1000));
+			if (!stub)
+				goto bad;
+			uint8_t *p = stub;
+			auto emit = [&](std::initializer_list<uint8_t> bytes) { for (uint8_t b : bytes) *p++ = b; };
+			auto emit8 = [&](const void *v) { memcpy(p, &v, 8), p += 8; };
+			emit({0x51, 0x52, 0x41, 0x50, 0x41, 0x51});  // push rcx rdx r8 r9 (16-aligned with the sub below)
+			emit({0x48, 0x83, 0xEC, 0x28});              // sub rsp, 28h
+			emit({0x48, 0xB8});                          // mov rax, SrlKeepToggle   (ecx = local client, as the getter's)
+			emit8(reinterpret_cast<void *>(&SrlKeepToggle));
+			emit({0xFF, 0xD0});                          // call rax
+			emit({0x48, 0x83, 0xC4, 0x28});              // add rsp, 28h
+			emit({0x41, 0x59, 0x41, 0x58, 0x5A, 0x59});  // pop r9 r8 rdx rcx
+			emit({0x84, 0xC0});                          // test al, al
+			emit({0x74, 0x0B});                          // jz +11 -> the getter
+			emit({0x48, 0xB8});                          // mov rax, scratch
+			emit8(g_srlToggleScratch);
+			emit({0xC3});                                // ret (to the engine, right after its call)
+			emit({0xFF, 0x25, 0, 0, 0, 0});              // jmp [rip] -> the getter, the engine's return address untouched
+			emit8(At<uint8_t>(kSrlClGetter));
+			for (uintptr_t rva : kSrlToggleClearCalls)
+			{
+				uint8_t *at = At<uint8_t>(rva);
+				const int64_t d = stub - (at + 5);
+				if (d < INT32_MIN || d > INT32_MAX)
+					continue;  // AllocNear is near the first site; the four sit within 12 MB of each other
+				const int32_t nrel = static_cast<int32_t>(d);
+				DWORD old;
+				VirtualProtect(at + 1, 4, PAGE_EXECUTE_READWRITE, &old);
+				memcpy(at + 1, &nrel, 4);
+				VirtualProtect(at + 1, 4, old, &old);
+				FlushInstructionCache(GetCurrentProcess(), at, 5);
+			}
+		}
+		g_srlToggleHooked = true;
+		Log("scripted_reload: toggle-ADS survives the reload key on guns with reloadWhileAds");
+		return;
+	bad:
+		Log("scripted_reload: the reload key's toggle-ADS clear isn't the expected code; BO3's cancel stays");
+	}
+
 	void InstallScriptedReload()
 	{
 		if (!g_srlGunCount || g_srlHooked || WtDebugSkip("screload"))

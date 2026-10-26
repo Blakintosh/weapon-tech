@@ -386,6 +386,19 @@ for walk / jog, extended to MW's two-root model:
    - A gun with ADS lines gets WeaponDef `reloadWhileAds` (+0xE6F) set.
    - Found: the button-driven ADS intent (`0x1427A8CB0`, pm_flags 0x400000) has no reload rule, but **BO3's client
      cancels toggle-ADS when a reload starts**, so only hold-ADS players stay aimed.
+   - **Fixed 2026-10-26** (`scripted_reload_toggle_ads`, default on).
+     - **The flag:** the toggle is clientActive+0x7C, flipped by `+toggleads_throw` in `0x1413AA8D0`. I found it by
+       diffing client-struct snapshots taken in hip, in toggled ADS, and during a reload.
+     - **Who clears it on Enhanced:** the cgame reload event for the local player (`0x140859AA2`, in `0x1408541D0`;
+       found with an in-process hardware write watch on the flag), and the reload button's command and button handlers
+       (`0x141397BB6`, `0x141397C26`, `0x1413C051C`).
+     - **Retail** clears it on the reload button only, down and up (`0x12F73FD`, `0x12F747D`, `0x131BB44`,
+       `0x131BB94`).
+     - **The fix:** each clear goes through the clientActive getter, which decrypts with its return address. Those
+       calls go to a stub. For a gun with reloadWhileAds it returns a scratch buffer, so the clear lands there.
+       Otherwise it jumps on to the getter with the engine's return address.
+     - **Verified on Enhanced in the harness:** the Mosin stays in ADS through the reload (its ADS twin plays), and a
+       pistol still drops out. Retail installs the fix; it hasn't been played there.
 5. ~~Additive sprint over rechamber~~ **Done 2026-10-25** (`src/bo3_sprintlayer.h`, CONFIG_REFERENCE section 15).
    - No re-port: `tools/gen_sprint_additive.py` makes the additive from the port's idle and baked sprint loop
      (frame 0 = idle, so the linker's delta is sprint - idle = MW's offset + cycle). It plays on an additive root at 198

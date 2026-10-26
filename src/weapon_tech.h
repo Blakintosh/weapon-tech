@@ -660,6 +660,7 @@ namespace
 		InstallVmNodes();    // extra viewmodel nodes, only when a feature asks (bo3_vmnodes.h); before the first tree build
 		InstallAdditives();
 		InstallSegReload();  // independent of the viewmodel hook (bo3_segreload.h)
+		InstallToggleAdsKeep();   // toggle-ADS kept through a reload on reloadWhileAds guns (bo3_screload.h)
 		InstallScriptedReload();  // count reloads (bo3_screload.h); after segreload, whose call sites it chains onto
 		InstallSprintLayer();     // the sprint pose over a rechamber (bo3_sprintlayer.h)
 		InstallGestures();        // left-hand gestures (bo3_gestures.h)
