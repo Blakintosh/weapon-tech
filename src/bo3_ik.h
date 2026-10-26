@@ -190,10 +190,13 @@ namespace
 		uint8_t type[8];
 		float t[8];
 	};
+	// By time; on a shared frame the start sorts first, so the END marker is the one in force (bo7 puts ik_out_start and
+	// ik_out_end both on frame 0 for "off from the start"; AutoPort's IkRig.WeightKeysFromNotes reads it the same way).
 	void IkSortMarkers(IkMarkers &m)
 	{
+		auto before = [&](int a, int b) { return m.t[a] < m.t[b] || (m.t[a] == m.t[b] && (m.type[a] & 1) < (m.type[b] & 1)); };
 		for (int i = 1; i < m.n; i++)
-			for (int j = i; j > 0 && m.t[j] < m.t[j - 1]; j--)
+			for (int j = i; j > 0 && before(j, j - 1); j--)
 			{
 				std::swap(m.t[j], m.t[j - 1]);
 				std::swap(m.type[j], m.type[j - 1]);
@@ -302,6 +305,27 @@ namespace
 	int g_ikAliasCount;
 	IkNotesCfg g_ikNotesCfg[kIkMaxNotesCfg];
 	int g_ikNotesCfgCount;
+	// ik_tag=<weapon>,<l|r>,<tag>: the hand's IK target on that gun in place of tag_ik_loc_le / _ri (IW8 picks one per
+	// variant from its attachments: _foregrip, _shotgun, _launcher, ... XAnimIKAttachTargetToWeapon; AutoPort writes it)
+	struct IkTagCfg
+	{
+		char weapon[64], tag[48];
+		int hand;
+	};
+	constexpr int kIkMaxTags = 128;
+	IkTagCfg g_ikTags[kIkMaxTags];
+	int g_ikTagCount;
+	bool g_ikFingersFallback = true;  // a hand without ik_* notes in a clip takes its fingers_* window (MW4 rechambers)
+	// mw_pose_baked= clips: a port's attachment clip that already has the pose in it (no base clip to swap to); the pose
+	// layers are off (0) while it plays.
+	constexpr int kIkMaxPoseBaked = 1024;
+	char g_ikPoseBaked[kIkMaxPoseBaked][64];
+	int g_ikPoseBakedCount;
+	void IkAddPoseBaked(const char *xanim)
+	{
+		if (g_ikPoseBakedCount < kIkMaxPoseBaked && xanim[0])
+			strcpy_s(g_ikPoseBaked[g_ikPoseBakedCount++], xanim);
+	}
 	bool g_ikEnable, g_ikDebug, g_ikAlways;
 	float g_ikBlend;
 	unsigned g_ikCfgGen = 1;  // bumped on every (re)load: the held weapon and the note cache are looked up again
@@ -309,7 +333,8 @@ namespace
 
 	void IkResetConfig()
 	{
-		g_ikWeaponCount = g_ikAliasCount = g_ikNotesCfgCount = 0;
+		g_ikWeaponCount = g_ikAliasCount = g_ikNotesCfgCount = g_ikTagCount = g_ikPoseBakedCount = 0;
+		g_ikFingersFallback = true;
 		g_ikEnable = g_ikDebug = g_ikAlways = false;
 		g_ikBlend = 0;
 		g_ikCfgGen++;
@@ -368,6 +393,22 @@ namespace
 			return g_ikAlways = v != 0, true;
 		if (sscanf_s(line, "ik_blend=%f", &g_ikBlend) == 1)
 			return g_ikBlend = IkClamp(g_ikBlend, 0.0f, 2.0f), true;
+		if (sscanf_s(line, "ik_fingers_fallback=%d", &v) == 1)
+			return g_ikFingersFallback = v != 0, true;
+		if (strncmp(line, "ik_tag=", 7) == 0)
+		{
+			strncpy_s(buf, line + 7, _TRUNCATE);
+			buf[strcspn(buf, "#")] = 0;
+			char *f[4];
+			if (IkSplit(buf, f, 4) != 3 || !f[0][0] || strlen(f[0]) >= 64 || !f[2][0] || strlen(f[2]) >= 48 ||
+			    (strcmp(f[1], "l") != 0 && strcmp(f[1], "r") != 0) || g_ikTagCount >= kIkMaxTags)
+				return false;
+			IkTagCfg &t = g_ikTags[g_ikTagCount++];
+			strcpy_s(t.weapon, f[0]);
+			strcpy_s(t.tag, f[2]);
+			t.hand = f[1][0] == 'r';
+			return true;
+		}
 		if (strncmp(line, "ik=", 3) == 0)
 		{
 			strncpy_s(buf, line + 3, _TRUNCATE);
@@ -459,6 +500,7 @@ namespace
 		const void *dobj;
 		uint64_t models;
 		int16_t numBones;
+		uint32_t tagId[2];  // the targets it was built for (ik_tag=)
 		IkHandRig hand[2];
 	};
 	IkRig g_ikRigs[2];  // double buffered: the skel hook may be reading one on another thread while the other is built
@@ -480,6 +522,23 @@ namespace
 		float calAdd;          // the additive weight the calibration was taken at
 	};
 	IkHandState g_ikHand[2];
+	char g_ikHeldTag[2][48] = {"tag_ik_loc_le", "tag_ik_loc_ri"};  // the held gun's IK targets (ik_tag=)
+	uint32_t g_ikHeldTagId[2];
+	// Layers of other features the IK has to know about (bo3_mwlayers.h, bo3_sprintlayer.h, bo3_gestures.h):
+	//   g_ikPoseW[h]   the hand's pose layer weight this frame, -1 = the gun has none. It is part of the base for the
+	//                  calibration, which is only taken while it is fully on (a fade changes the wrist-to-locator relation)
+	//   extra roots    additive roots of ours that move the arms or the gun: like 182/184/193/195, no calibration under them
+	float g_ikPoseW[2] = {-1.0f, -1.0f};
+	uint32_t g_ikExtraAddRoots[8];
+	int g_ikExtraAddRootCount;
+	void IkAddAdditiveRoot(uint32_t node)
+	{
+		for (int i = 0; i < g_ikExtraAddRootCount; i++)
+			if (g_ikExtraAddRoots[i] == node)
+				return;
+		if (g_ikExtraAddRootCount < 8)
+			g_ikExtraAddRoots[g_ikExtraAddRootCount++] = node;
+	}
 	std::atomic<void *> g_ikDObj{nullptr};  // the viewmodel DObj while the held weapon has IK on (else null)
 	float g_ikAddW;                          // the strongest additive root weight this frame
 	bool g_ikOrient = true;
@@ -556,7 +615,29 @@ namespace
 		r.s = IkBone(dobj, s_names[h][0]);
 		r.e = IkBone(dobj, s_names[h][1]);
 		r.w = IkBone(dobj, s_names[h][2]);
-		r.t = IkBone(dobj, s_names[h][3]);
+		r.t = g_ikHeldTagId[h] ? IkBone(dobj, g_ikHeldTagId[h]) : -1;
+		if (r.t < 0)
+		{
+			if (g_ikHeldTagId[h] && g_ikHeldTagId[h] != s_names[h][3])
+				Log("ik: %s hand: target '%s' isn't in the viewmodel; tag_ik_loc_%s instead", h ? "right" : "left", g_ikHeldTag[h], h ? "ri" : "le");
+			r.t = IkBone(dobj, s_names[h][3]);
+		}
+		if (r.t < 0)
+		{
+			// No plain tag: the viewmodel is an attachment configuration's; IW8's target priority (akimbo, foregrip
+			// (forceForegripIK), shotgun, launcher, robotic) over the tags it has.
+			static const char *const kSuffix[] = {"_akimbo", "_foregrip", "_shotgun", "_launcher", "_robotic"};
+			for (const char *suffix : kSuffix)
+			{
+				char tag[48];
+				snprintf(tag, sizeof(tag), "tag_ik_loc_%s%s", h ? "ri" : "le", suffix);
+				if ((r.t = IkBone(dobj, IkScr(tag))) >= 0)
+				{
+					Log("ik: %s hand: no tag_ik_loc_%s in the viewmodel; %s (IW8's priority)", h ? "right" : "left", h ? "ri" : "le", tag);
+					break;
+				}
+			}
+		}
 		if (r.s < 0 || r.e < 0 || r.w < 0 || r.t < 0)
 		{
 			Log("ik: %s hand: %s%s%s%s not in the viewmodel; this hand is off", h ? "right" : "left", r.s < 0 ? kNames[h][0] : "",
@@ -608,13 +689,15 @@ namespace
 		const uint64_t models = *reinterpret_cast<uint64_t *>(dobj + kDObjModels);
 		const int16_t numBones = *reinterpret_cast<int16_t *>(dobj + kDObjNumBones);
 		IkRig *cur = g_ikRig.load(std::memory_order_acquire);
-		if (cur && cur->dobj == dobj && cur->models == models && cur->numBones == numBones)
+		if (cur && cur->dobj == dobj && cur->models == models && cur->numBones == numBones && cur->tagId[0] == g_ikHeldTagId[0] &&
+		    cur->tagId[1] == g_ikHeldTagId[1])
 			return cur;
 		IkRig &r = g_ikRigs[cur == &g_ikRigs[0] ? 1 : 0];
 		memset(&r, 0, sizeof(r));
 		r.dobj = dobj;
 		r.models = models;
 		r.numBones = numBones;
+		r.tagId[0] = g_ikHeldTagId[0], r.tagId[1] = g_ikHeldTagId[1];
 		static int16_t parent[kIkMaxBones];
 		if (numBones <= 0 || numBones > kIkMaxBones || !IkBuildParents(dobj, numBones, parent))
 			Log("ik: viewmodel DObj %p (%d bones): couldn't read its models; IK off for it", dobj, numBones);
@@ -635,7 +718,9 @@ namespace
 	{
 		const uint8_t *parts;
 		unsigned gen, perfGen;
-		IkMarkers m[2];
+		IkMarkers m[2];  // ik_* per hand
+		IkMarkers f[2];  // fingers_* per hand (pose layer weights; the IK falls back to them)
+		bool poseBaked;  // an mw_pose_baked= clip: pose layer weight 0
 	};
 	IkNoteEntry g_ikNoteCache[256];
 
@@ -647,7 +732,8 @@ namespace
 		e.parts = parts;
 		e.gen = g_ikCfgGen;
 		e.perfGen = g_perfGen;
-		e.m[0].n = e.m[1].n = 0;
+		e.m[0].n = e.m[1].n = e.f[0].n = e.f[1].n = 0;
+		e.poseBaked = false;
 		if (!parts || !FastReadable(parts, kPartsNotifyCount + 1))
 			return e;
 		const char *name = *reinterpret_cast<const char *const *>(parts);
@@ -655,6 +741,9 @@ namespace
 		const size_t span = name ? rc.Span(name) : 0;
 		const bool nameOk = span && strnlen(name, span) < span;
 		bool fromCfg = false;
+		if (nameOk)
+			for (int i = 0; i < g_ikPoseBakedCount && !e.poseBaked; i++)
+				e.poseBaked = _stricmp(g_ikPoseBaked[i], name) == 0;
 		if (nameOk)
 			for (int i = 0; i < g_ikNotesCfgCount; i++)
 				if (_stricmp(g_ikNotesCfg[i].xanim, name) == 0)
@@ -664,19 +753,22 @@ namespace
 				}
 		int found = 0, count = 0;
 		bool notesOk = false;
-		if (!fromCfg)
 		{
-			static uint32_t s_ids[2][4];
-			static char s_names[2][4][32];
-			if (!s_ids[0][0])
+			// ik_* (family 0) and fingers_* (family 1) notes, [family][hand][in_start, in_end, out_start, out_end]. An ik_notes=
+			// line replaces the clip's IK notes; its fingers notes are always read.
+			static uint32_t s_ids[2][2][4];
+			static char s_names[2][2][4][40];
+			if (!s_ids[0][0][0])
 			{
-				static const char *const kPre[4] = {"ik_in_start_", "ik_in_end_", "ik_out_start_", "ik_out_end_"};
-				for (int h = 0; h < 2; h++)
-					for (int k = 0; k < 4; k++)
-					{
-						snprintf(s_names[h][k], sizeof(s_names[h][k]), "%s%s", kPre[k], h ? "right_hand" : "left_hand");
-						s_ids[h][k] = IkScr(s_names[h][k]);
-					}
+				static const char *const kFam[2] = {"ik", "fingers"};
+				static const char *const kPre[4] = {"_in_start_", "_in_end_", "_out_start_", "_out_end_"};
+				for (int fam = 0; fam < 2; fam++)
+					for (int h = 0; h < 2; h++)
+						for (int k = 0; k < 4; k++)
+						{
+							snprintf(s_names[fam][h][k], sizeof(s_names[fam][h][k]), "%s%s%s", kFam[fam], kPre[k], h ? "right_hand" : "left_hand");
+							s_ids[fam][h][k] = IkScr(s_names[fam][h][k]);
+						}
 			}
 			// The engine's viewmodel notetrack handler (0x1402FE520) takes the note's name from +8 ("end" / "loop_end"
 			// are compared there); +0 and +0xC are the other scr strings of the entry. All three are matched, by id and,
@@ -691,18 +783,20 @@ namespace
 					for (size_t field : {size_t(8), size_t(0), size_t(12)})
 					{
 						const uint32_t id = *reinterpret_cast<const uint32_t *>(notes + 16 * i + field);
-						int hit = -1;
-						for (int hk = 0; hk < 8 && hit < 0; hk++)
-							if (id && id == s_ids[hk >> 2][hk & 3])
+						int hit = -1;  // fam << 3 | hand << 2 | type
+						for (int hk = 0; hk < 16 && hit < 0; hk++)
+							if (id && id == s_ids[hk >> 3][(hk >> 2) & 1][hk & 3])
 								hit = hk;
 						if (hit < 0 && id)
 							if (const char *txt = IkScrText(id))
-								for (int hk = 0; hk < 8 && hit < 0; hk++)
-									if (_stricmp(txt, s_names[hk >> 2][hk & 3]) == 0)
+								for (int hk = 0; hk < 16 && hit < 0; hk++)
+									if (_stricmp(txt, s_names[hk >> 3][(hk >> 2) & 1][hk & 3]) == 0)
 										hit = hk;
 						if (hit < 0)
 							continue;
-						IkMarkers &m = e.m[hit >> 2];
+						if ((hit >> 3) == 0 && fromCfg)
+							break;
+						IkMarkers &m = (hit >> 3) ? e.f[(hit >> 2) & 1] : e.m[(hit >> 2) & 1];
 						if (m.n < 8 && t >= 0 && t <= 1)
 						{
 							m.type[m.n] = static_cast<uint8_t>(hit & 3);
@@ -712,8 +806,12 @@ namespace
 						break;
 					}
 				}
-			IkSortMarkers(e.m[0]);
-			IkSortMarkers(e.m[1]);
+			for (int h = 0; h < 2; h++)
+			{
+				if (!fromCfg)
+					IkSortMarkers(e.m[h]);
+				IkSortMarkers(e.f[h]);
+			}
 		}
 		static int s_logs;
 		if ((g_ikDebug || found || fromCfg) && s_logs < 200)
@@ -755,7 +853,19 @@ namespace
 
 	// The IK weight per hand, IW8 style: every weighted leaf of the base (non-additive) part of the tree, its notes'
 	// weight at its time, averaged by the leaf's weight.
-	void IkAccumulate(void *tree, uint32_t idx, float w, int depth, int &visits, const IkWeapon &cfg, float sum[2], float wsum[2])
+	// fam 0: the IK weight (ik_* notes; a hand with none in a clip takes its fingers_* window when ik_fingers_fallback is on,
+	// as AutoPort's IkRig does for MW4 rechambers, else dflt). fam 1: the pose layer weight (fingers_* notes; none = 1).
+	// The ADS up / down leaves (nodes 173..175): BO3 holds one at weight 1 (ads_down at its end at the hip) beside every
+	// base anim, and it carries no notes; so it is left out of the IK and fingers averages, which would halve otherwise.
+	uint32_t g_ikSkipInfo[3];
+	void IkSkipAdsLeaves(void *tree)
+	{
+		for (int k = 0; k < 3; k++)
+			g_ikSkipInfo[k] = tree ? XGetInfo(tree, 173u + k) : 0;
+	}
+	float g_ikBakedW[2];
+	bool g_ikLeafDump;  // one IkAccumulate pass logs its leaves (mw_layers_debug trace)  // IkFingerWeights: the weight of mw_pose_baked leaves (IkAccumulate fam 1)
+	void IkAccumulate(void *tree, uint32_t idx, float w, int depth, int &visits, float dflt, float sum[2], float wsum[2], int fam = 0)
 	{
 		if (!idx || depth > 12 || ++visits > 256)
 			return;
@@ -765,11 +875,25 @@ namespace
 			return;
 		if (*reinterpret_cast<const uint32_t *>(info + kInfoLeaf))  // leaf
 		{
+			if (idx == g_ikSkipInfo[0] || idx == g_ikSkipInfo[1] || idx == g_ikSkipInfo[2])
+				return;
 			const IkNoteEntry &e = IkNotesFor(*reinterpret_cast<const uint8_t *const *>(info + kInfoParts));
 			const float t = *reinterpret_cast<const float *>(info + kInfoTime);
+			if (g_ikLeafDump)
+			{
+				const char *nm = e.parts ? *reinterpret_cast<const char *const *>(e.parts) : nullptr;
+				Log("ik:   leaf %u '%s' w %.3f t %.3f%s fingers L %.2f R %.2f", idx, nm && FastReadable(nm, 8) ? nm : "?", wt, t,
+				    e.poseBaked ? " (baked)" : "", IkNoteWeight(e.f[0], t, 1.0f), IkNoteWeight(e.f[1], t, 1.0f));
+			}
 			for (int h = 0; h < 2; h++)
 			{
-				sum[h] += wt * IkNoteWeight(e.m[h], t, cfg.notelessWeight);
+				if (fam && e.poseBaked)
+				{
+					g_ikBakedW[h] += wt;  // the clip has the pose in it already
+					continue;
+				}
+				const IkMarkers &mk = fam ? e.f[h] : (e.m[h].n == 0 && g_ikFingersFallback && e.f[h].n > 0) ? e.f[h] : e.m[h];
+				sum[h] += wt * IkNoteWeight(mk, t, dflt);
 				wsum[h] += wt;
 			}
 			return;
@@ -780,9 +904,28 @@ namespace
 			const uint8_t *ci = At<uint8_t>(kXAnimInfo + 0x58 * static_cast<size_t>(c));
 			if (!*reinterpret_cast<const uint32_t *>(ci + kInfoLeaf) && (ci[kInfoParts] & 0x10))
 				continue;  // an additive blend: its anims don't carry IK notes
-			IkAccumulate(tree, c, wt, depth + 1, visits, cfg, sum, wsum);
+			IkAccumulate(tree, c, wt, depth + 1, visits, dflt, sum, wsum, fam);
 			if (visits > 256)
 				break;
+		}
+	}
+
+	// The pose layers' target weight per hand (IW8 BG_CalcFingerPoseWeights): every weighted base leaf's fingers_* curve
+	// at its time, averaged by the leaf's weight; a clip without fingers notes holds the pose (1), as AutoPort bakes it.
+	// baked (optional): the share of the base weight in mw_pose_baked clips (out[] is then over the other clips only).
+	void IkFingerWeights(void *tree, float out[2], float baked[2] = nullptr)
+	{
+		float sum[2] = {}, wsum[2] = {};
+		int visits = 0;
+		g_ikBakedW[0] = g_ikBakedW[1] = 0;
+		IkSkipAdsLeaves(tree);
+		if (tree)
+			IkAccumulate(tree, *reinterpret_cast<const uint32_t *>(static_cast<uint8_t *>(tree) + 8), 1.0f, 0, visits, 1.0f, sum, wsum, 1);
+		for (int h = 0; h < 2; h++)
+		{
+			out[h] = wsum[h] > 0 ? IkClamp(sum[h] / wsum[h], 0.0f, 1.0f) : 1.0f;
+			if (baked)
+				baked[h] = wsum[h] + g_ikBakedW[h] > 0 ? IkClamp(g_ikBakedW[h] / (wsum[h] + g_ikBakedW[h]), 0.0f, 1.0f) : 0.0f;
 		}
 	}
 
@@ -819,7 +962,28 @@ namespace
 					src = g_ikAliases[i].source;
 			look = src;
 		}
-		Log("ik: holding %s: %s", name, s_held ? (s_held->on ? "IK on" : "IK line says 0") : "no ik= line");
+		// The hands' targets: the gun's ik_tag= lines, else its alias source's, else tag_ik_loc_le / _ri
+		static const char *const kDefTag[2] = {"tag_ik_loc_le", "tag_ik_loc_ri"};
+		for (int h = 0; h < 2; h++)
+		{
+			const char *tag = nullptr;
+			look = name;
+			for (int pass = 0; pass < 2 && look && !tag; pass++)
+			{
+				for (int i = 0; i < g_ikTagCount && !tag; i++)
+					if (g_ikTags[i].hand == h && _stricmp(g_ikTags[i].weapon, look) == 0)
+						tag = g_ikTags[i].tag;
+				const char *src = nullptr;
+				for (int i = 0; i < g_ikAliasCount; i++)
+					if (_stricmp(g_ikAliases[i].weapon, look) == 0)
+						src = g_ikAliases[i].source;
+				look = src;
+			}
+			strcpy_s(g_ikHeldTag[h], tag ? tag : kDefTag[h]);
+			g_ikHeldTagId[h] = IkScr(g_ikHeldTag[h]);
+		}
+		Log("ik: holding %s: %s (targets %s / %s)", name, s_held ? (s_held->on ? "IK on" : "IK line says 0") : "no ik= line",
+		    g_ikHeldTag[0], g_ikHeldTag[1]);
 		return s_held;
 	}
 
@@ -851,7 +1015,8 @@ namespace
 
 		float sum[2] = {}, wsum[2] = {};
 		int visits = 0;
-		IkAccumulate(tree, *reinterpret_cast<const uint32_t *>(static_cast<uint8_t *>(tree) + 8), 1.0f, 0, visits, *w, sum, wsum);
+		IkSkipAdsLeaves(tree);
+		IkAccumulate(tree, *reinterpret_cast<const uint32_t *>(static_cast<uint8_t *>(tree) + 8), 1.0f, 0, visits, w->notelessWeight, sum, wsum);
 		for (int h = 0; h < 2; h++)
 		{
 			float target = !w->hand[h] || !rig->hand[h].ok ? 0.0f : wsum[h] > 0 ? sum[h] / wsum[h] : w->notelessWeight;
@@ -868,6 +1033,9 @@ namespace
 		float add = 0;
 		for (uint32_t node : kIkAdditiveRoots)
 			if (uint32_t i = getInfo(tree, node))
+				add = fmaxf(add, *At<float>(kXAnimInfo + 0x58 * static_cast<size_t>(i) + kInfoWeight));
+		for (int k = 0; k < g_ikExtraAddRootCount; k++)  // the additive sprint, sprint_layer, gestures: they move the arms too
+			if (uint32_t i = getInfo(tree, g_ikExtraAddRoots[k]))
 				add = fmaxf(add, *At<float>(kXAnimInfo + 0x58 * static_cast<size_t>(i) + kInfoWeight));
 		g_ikAddW = add;
 		g_ikOrient = w->orient;
@@ -943,7 +1111,9 @@ namespace
 			const float weight = st.weight;
 			// Calibration: the anim's own wrist-to-locator relation, from a frame without additives (the first one may have a
 			// little: an additive fading in from its reference frame).
-			if (weight >= 0.999f && (add <= 1e-3f || (!st.calibrated && add <= 0.05f)))
+			// (a hand's pose layer counts as base, but only fully on: a fade changes the relation frame by frame)
+			const bool poseSettled = g_ikPoseW[h] < 0 || g_ikPoseW[h] >= 0.999f;
+			if (weight >= 0.999f && poseSettled && (add <= 1e-3f || (!st.calibrated && add <= 0.05f)))
 			{
 				{
 					st.offPos = IkRot(IkConj(qL), W - L);
