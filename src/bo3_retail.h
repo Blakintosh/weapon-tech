@@ -185,6 +185,31 @@ namespace
 			memcpy(kGesDObjCountLoad, cnt, 4);
 		}
 
+		// ---- LUI crosshair models (bo3_reticle.h): one wrapper call per quad, a stretch-pic for the centre --------------
+		kRtShouldDraw = 0x6E9C90;
+		kRtShouldDrawSite = 0x6D062A;      // in CG_DrawCrosshair 0x6CEC00 (its other caller, 0x13D6EEA, isn't hooked)
+		kRtCenterAds = 0x6CCBC0;
+		kRtCenterAdsSite = 0x6D59F5;
+		kRtApplyRect = 0x13E4D90;          // no calls inside the crosshair parts on retail
+		kRtRotatedPic = 0x6F00E0;
+		kRtGetSpread = 0x26575E0;
+		kRtModelNodes = 0x16293160;        // not right after the roots table, as it is on Enhanced
+		kRtSetReal = 0x200D5E0;
+		kRtSetString = 0x200D630;
+		kRtCentrePic = 0x1320D60;          // (placement, x, y, z, w, h, horz, vert, s0, t0, s1, t1, color, material, image)
+		kRtCentrePicSite = 0x6D79B4;       // in CG_DrawReticleCenter 0x6D6030
+		kRtQuad = 0x6F0360;                // (placement, x, y, z, w, h, horz, vert, angle, color, material, image)
+		{
+			static const uintptr_t cook[] = {0x6D9662, 0x6D96B1, 0x6D972E, 0x6D9786, 0x6D97F3, 0x6D9854, 0x6D98C4, 0x6D993F};
+			static const uintptr_t sides[] = {0x6DB6C0, 0x6DB72D, 0x6DB790, 0x6DB7F9};  // top, right, bottom, left
+			for (int p = 0; p < kRtParts; p++)
+				kRtApplyCount[p] = kRtRotatedCount[p] = kRtQuadCount[p] = 0;
+			memcpy(kRtQuadSites[kRtCookOff], cook, sizeof(cook));
+			kRtQuadCount[kRtCookOff] = static_cast<int>(std::size(cook));
+			memcpy(kRtQuadSites[kRtSides], sides, sizeof(sides));
+			kRtQuadCount[kRtSides] = static_cast<int>(std::size(sides));
+		}
+
 		// ---- slide (bo3_slide.h) ------------------------------------------------------------------------------------------
 		kSlImageSize = kRetailImageSize;
 		kSlUpdate = 0x1692C0;

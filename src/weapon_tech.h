@@ -44,6 +44,7 @@
 #include "bo3_sprintlayer.h"
 #include "bo3_animdebug.h"
 #include "bo3_gestures.h"
+#include "bo3_reticle.h"
 #include "bo3_retail.h"
 #include "bo3_crashlog.h"
 #include "bo3_stencil.h"
@@ -178,6 +179,14 @@ namespace
 			{
 				g_wtBadLines++;
 				Log("gestures: bad config line '%s'", line);
+				continue;
+			}
+			if (known)
+				continue;
+			if (!ParseReticleLine(line, known))  // reticle_* (bo3_reticle.h)
+			{
+				g_wtBadLines++;
+				Log("reticle: bad config line '%s' (reticle_lui=0|1, reticle_debug=0|1, reticle_test_hide=0|1)", line);
 				continue;
 			}
 			if (known)
@@ -654,6 +663,7 @@ namespace
 		InstallScriptedReload();  // count reloads (bo3_screload.h); after segreload, whose call sites it chains onto
 		InstallSprintLayer();     // the sprint pose over a rechamber (bo3_sprintlayer.h)
 		InstallGestures();        // left-hand gestures (bo3_gestures.h)
+		InstallReticle();         // the engine crosshair as UI models for LUI, only with reticle_lui=1 (bo3_reticle.h)
 		InstallInspect();    // MW-style inspect (bo3_inspect.h)
 		InstallInterrupt();  // IW-style raise / reload / rechamber interrupts (bo3_interrupt.h)
 		InstallSlide();      // MW2019 slide, only with slide_enable=1 (bo3_slide.h)
@@ -665,7 +675,9 @@ namespace
 		if (g_wtSource == CfgSource::File && !g_additiveHooked)
 			Log("weapon_tech: live tuning OFF after all: the anim hook isn't in (no anim-hook feature configured, or it "
 			    "failed: see above; segreload / inspect / interrupt are read once)");
-		Log("weapon_tech: %s", g_wtActive ? "ACTIVE (viewmodel hook in)" : "NOT active (see above)");
+		Log("weapon_tech: %s", g_wtActive    ? "ACTIVE (viewmodel hook in)"
+		                       : g_rtInstalled ? "no viewmodel hook (nothing configured needs it); the crosshair models are on"
+		                                       : "NOT active (see above)");
 		return g_wtActive;
 	}
 }

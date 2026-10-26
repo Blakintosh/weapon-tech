@@ -35,13 +35,10 @@ namespace
 
 	void InspectHudNoteLuaThread() { g_insHudLuaThread = GetCurrentThreadId(); }
 
-	// Cheap enough for every frame: one u16 read, two compares. lc indexes the controller roots (lc == controller
-	// outside splitscreen, as in reticle_models, which uses controller 0).
-	void InspectHudSync(int lc, bool inspecting, bool hideHud)
+	// The controller root table (shared with bo3_reticle.h): checked once, since a wrong address faults on every frame.
+	bool InspectHudRootsOk()
 	{
-		if (lc < 0 || lc >= 4)
-			return;
-		static int s_ok = -1;  // a wrong table address faults here on every frame: check it once
+		static int s_ok = -1;
 		if (s_ok < 0)
 		{
 			// Readable isn't enough (any .data address passes; a VA mistaken for an RVA got through that way): the constant
@@ -59,12 +56,21 @@ namespace
 				tied = CodeRefers(kInsHudRootsRef[0], 9, kInsHudRoots) && CodeRefers(kInsHudRootsRef[1], 9, kInsHudRoots);
 			s_ok = readable && tied ? 1 : 0;
 			if (!s_ok)
-				Log("inspect hud: the controller root table at +%zx %s; HUD/crosshair hiding OFF", kInsHudRoots,
+				Log("inspect hud: the controller root table at +%zx %s; HUD/crosshair models OFF", kInsHudRoots,
 				    readable ? "doesn't match the code" : "isn't readable");
 			else
 				Log("inspect hud: controller root table +%zx matches the code", kInsHudRoots);
 		}
-		if (!s_ok)
+		return s_ok == 1;
+	}
+
+	// Cheap enough for every frame: one u16 read, two compares. lc indexes the controller roots (lc == controller
+	// outside splitscreen, as in reticle_models, which uses controller 0).
+	void InspectHudSync(int lc, bool inspecting, bool hideHud)
+	{
+		if (lc < 0 || lc >= 4)
+			return;
+		if (!InspectHudRootsOk())
 			return;
 		const uint16_t root = At<uint16_t>(kInsHudRoots)[lc];
 		if (!root)

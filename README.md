@@ -151,6 +151,7 @@ key is in the [config reference](docs/CONFIG_REFERENCE.md).
 | Sprint pose over rechamber | `sprint_layer=` per gun | off | ✅ | ⚠️ | New (retail: installs, not yet played in game) |
 | Gestures, grenade and slide gestures | `gesture=`, `gesture_offhand=`, `gesture_slide=` | off | ✅ | ⚠️ | New (retail: installs, a script gesture played; grenades and slides not yet played in game) |
 | MW slide | `slide_enable=1` (map-wide) | off | ✅ | ✅ | Stable |
+| LUI crosshair models | `reticle_lui=1` | off | ✅ | ✅ | New (moved from T7Overcharged) |
 | Viewmodel FOV pin | `vmfov=mw` (map-wide) | off | ⚠️ | ⚠️ | Experimental |
 | Hand IK | `ik_enable=1` + `ik=` | off | ⚠️ | ⚠️ | Experimental |
 | Stencilled scopes | `stencil=1` (map-wide) | off | ✅ | ⚠️ | New |
@@ -232,6 +233,11 @@ docs/CONFIG_REFERENCE.md section 14.
 `sprint_layer=<weapon>,<sprint additive>`: a bolt cycled mid-sprint keeps the sprint pose, as in MW2019 (BO3 plays
 the bare rechamber). `tools/gen_sprint_additive.py` makes the additive from the port's idle and sprint loop. Retail
 installs it but it hasn't been played there yet. See docs/CONFIG_REFERENCE.md section 15.
+
+### LUI crosshair models
+`reticle_lui=1` publishes the engine crosshair as `hudItems.reticle.*` UI models, for a LUI crosshair such as Karelia's
+`WeaponReticle`. The engine's own is hidden only while that widget sets `useLUI`. This moved from T7Overcharged's
+`reticle_models`, with the same model names, and now runs on retail too. See docs/CONFIG_REFERENCE.md section 17.
 
 ### Gestures
 `gesture=<name>,<xanim>` and CSC `SetDvar( "wt_gesture", "play <name>" )`: the left arm plays any xanim as an

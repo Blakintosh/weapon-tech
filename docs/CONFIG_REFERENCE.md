@@ -847,6 +847,38 @@ Limits:
 - The gesture clips' notetracks don't fire (the leaves are timed by the DLL); play sounds from script.
 - MW's notetrack blend times aren't read.
 
+## 17. LUI crosshair models: `reticle_lui=` (bo3_reticle.h)
+
+**New, opt-in.** Publishes the engine's crosshair every frame as UI models under `hudItems.reticle.*`, so the map's LUI
+can draw its own, such as Karelia's `WeaponReticle` widget with its MW-style side pieces. The engine crosshair is only
+hidden while LUI sets `hudItems.reticle.useLUI` (the widget does, for as long as it exists). Publishing alone changes
+nothing on screen.
+
+This moved here from T7Overcharged's `reticle_models` component, which was Enhanced only. The model names are the
+same, so the map's widgets work unchanged. Both supported exes. Tested on both: Enhanced in the harness, retail on zm_repl (the published values match on both, and the hide works on both).
+
+| Key | Format | Default | Notes |
+|---|---|---|---|
+| `reticle_lui=` | `0\|1` | 0 | Install it. Start only. |
+| `reticle_debug=` | `0\|1` | 0 | A short trace: what the engine drew, the published layout, the viewport. |
+| `reticle_test_hide=` | `0\|1` | 0 | Testing: hide the engine crosshair as if LUI had set `useLUI`. |
+
+Published (sizes and positions in LUI units, 1280x720, relative to the screen centre):
+- `useLUI` (written by LUI), `visible`, `x`, `y`, `scale` (the ADS shrink, 1 down to 0.5).
+- `centreImage`, `centreSize`, `centreVisible`.
+- `sideImage`, `sideSize`, `sideOffset` (centre to the inner edge), `sideAlpha`, `sideVisible`. The engine draws the
+  side image four times: as-is on top, then turned 90, 180 and 270 degrees clockwise.
+- `spread` (0..1), `spreadDegrees`, `adsFraction`, `cooking`.
+- `weapon`, `fireType`, `weaponClass`, `weaponState`, `aspect`.
+- `isReloading`, `isFiring`, `isRechambering`, `isSwitching`, `isMelee`.
+
+How: the crosshair draw functions can't be wrapped (they decrypt cg with a return-address key). Instead, the helper
+calls inside them are redirected: ScrPlace_ApplyRect, CG_DrawRotatedPic, CG_DrawReticleCenterAds and
+CG_ShouldDrawCrosshair. The call site tells the part apart: centre, cook-off or sides. Every site is checked before
+anything is patched.
+Retail draws each cook-off and side piece through one wrapper (the rect and the rotated draw together), and the centre
+through a stretch-pic, so there those calls are redirected instead: 15 sites, against Enhanced's 27.
+
 ## What installs, by configuration
 
 | Present in the cfg at start | Patched |
@@ -859,6 +891,7 @@ Limits:
 | `ik=` | also the two DObjCalcSkel call redirects (shared with the round guard) |
 | `empty_melee_fix=1` | three byte patches |
 | `segreload_empty=` (and `segreload_enable` not 0) | 8 BG call redirects |
+| `reticle_lui=1` | the helper calls inside the crosshair functions: on Enhanced 13 ScrPlace_ApplyRect, 12 CG_DrawRotatedPic, 1 CG_DrawReticleCenterAds and 1 CG_ShouldDrawCrosshair site (27 in all; retail's list is in bo3_retail.h) |
 | `gesture=` / `gesture_offhand=` / `gestures_enable=1` (Enhanced) | the viewmodel tree growth (as for scripted reloads), the 4 bone-map rebind call redirects (+0x23F586D, +0x23F5D2A, +0x2423648, +0x242AAFB) and a 5-byte jmp at the CSC SetDvar's entry (+0x4C4C30); with `gesture_offhand=` also the hook before CG_UpdateViewWeaponAnim (shared with inspect, +0x4F384A), a 6-byte detour at BG_GetViewmodelWeapon's entry (+0x27A79C0) and, with a `model=`, the 15 bytes before the viewmodel's DObjCreate (+0x12138A5) |
 | `scripted_reload=` (and `scripted_reload_enable` not 0; Enhanced) | 3 BG call redirects (the reload begin, chained onto segreload's), 2 more on the bolt reload's delay re-arm (+0x27B2DCE, +0x27B2FBD), the anim hook, and the viewmodel tree growth: three immediates in the tree build's XAnim_s allocation (+0x4ECA7D, +0x4ECA8A, +0x4ECAA5) and the 3 node-rate call redirects (+0x4DCEC8, +0x4EA851, +0x4F3933) |
 | `inspect_enable=1` plus `inspect=` | a 17-byte jmp at Enhanced +0x4F384A |
@@ -891,7 +924,7 @@ Environment variables of the game process, not cfg keys; for bisecting crashes.
 | Variable | Effect |
 |---|---|
 | `WEAPONTECH_CRASHLOG=1` | access violations are written to `weapon_tech.log` as they happen (exe+RVA, stack) |
-| `WEAPONTECH_SKIP=a,b,...` | leaves install groups out: `melee`, `recoil`, `anim`, `perf`, `ik`, `inspect`, `intmelee`, `interrupt`, `segreload`, `slide`, `vmfov`, `vmnodes`, `screload`, `sprintlayer`, `gestures`, `arxan` |
+| `WEAPONTECH_SKIP=a,b,...` | leaves install groups out: `melee`, `recoil`, `anim`, `perf`, `ik`, `inspect`, `intmelee`, `interrupt`, `segreload`, `slide`, `vmfov`, `vmnodes`, `screload`, `sprintlayer`, `gestures`, `reticle`, `arxan` |
 
 ## Known quirks
 
