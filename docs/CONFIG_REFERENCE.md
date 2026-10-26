@@ -375,6 +375,14 @@ install). The whole sway table is rebuilt on each reload, so a removed line goes
 | `ik_blend=` | seconds, 0-2 | 0 | yes | |
 | `ik_always=` | `0\|1` | 0 | yes | |
 | `ik_debug=` | `0\|1` | 0 | yes | |
+| `ik_tag=` | `<weapon>,<l\|r>,<tag>` | `tag_ik_loc_le` / `tag_ik_loc_ri` | yes | The joint that hand reaches for (MW's targets: `tag_ik_loc_le_foregrip`, `_shotgun`, `_launcher`, `_akimbo`, ...). A tag the viewmodel lacks falls back to the plain one, with a log line. Follows `wop_alias` / `ik_alias` like `ik=`. |
+| `ik_fingers_fallback=` | `0\|1` | 1 | yes | A hand with no `ik_*` notes in a clip takes that clip's `fingers_*` window as its IK window (MW4 rechambers carry only fingers notes, as AutoPort's IK reads them). |
+
+Notes are read per clip from its notetracks: `ik_{in,out}_{start,end}_{left,right}_hand` (MW2019 and MWII use the same
+names). Two markers on one frame: the END wins (bo7 puts `*_out_start` and `*_out_end` on frame 0 to mean "off from the
+start"). The weight per hand is the anim-weighted average over the playing base clips; BO3's ADS up / down leaves
+(nodes 173..175, held at weight 1 even at the hip, no notes) are left out of it. The IK solves after the MW pose layers
+(section 19) and calibrates only while a pose layer is fully on or absent.
 
 ## 6. Segmented-reload empty variants: `[segreload]` (bo3_segreload.h)
 
@@ -901,6 +909,35 @@ added (research: `docs/research/LASER.md`).
 |---|---|---|---|
 | `laser_fix=` | 0 / 1 | 1 | 0 leaves BO3's behaviour. |
 | `laser_debug=` | 0 / 1 | 0 | Log each laser end killed (slot, entity, the frame it was last drawn). |
+
+## 19. MW layers: additive sprints and hand poses: `[mw_layers]` (bo3_mwlayers.h)
+
+Research and design: `docs/research/MW_LAYERS.md`. Needs the viewmodel hook and the grown node tree (bo3_vmnodes.h); it
+claims one additive root for the sprint (3 leaves) and one per hand for the poses. Lines are read at start.
+
+**Sprint.** MW plays `walk_to_sprint` / `sprint_loop` / `sprint_to_walk` as additives on the idle; BO3 plays its sprint
+anims as whole poses, so every gun needs its own baked sprint and loses whatever the idle is doing. With an
+`mw_sprint=` line the gun's `sprintIn/Loop/OutAnim` (and the `*EmptyAnim` twins) point at its idle, and the three
+additives take the engine's own sprint nodes' weights (in 72 / 75, loop 73 / 76, out 74 / 77) each frame: BO3's crossfades
+and timings drive them; in and out also take their node's time, the loop runs its own phase.
+
+**Poses.** MW plays an attachment configuration with the weapon's own clips plus a one-frame pose per hand
+(`pose_l_<attachment>`, `pose_r_<stock>`), weighted by the playing clips' `fingers_*` notes (BG_CalcFingerPoseWeights:
+the anim-weighted average of `fingers_{in,out}_{start,end}_<side>_hand`, no notes = 1), eased over 0.1 s. A reload's
+fingers-out window takes the support hand off the grip and puts it back. With `mw_pose=` lines a configuration no longer
+needs its own clip set.
+
+| Key | Format | Default | Notes |
+|---|---|---|---|
+| `mw_sprint=` | `<weapon>,<in>,<loop>,<out>[,<weight>]` | none | Three `"type" "additive"` xanims: frame 0 the reference (the idle), frames 1..N the clip. A gun without a line takes its `wop_alias` source's. |
+| `mw_pose=` | `<weapon>,<l\|r>,<xanim>[,<weight>]` | none | One additive per hand, 2 frames: frame 0 the unposed idle, frame 1 posed. The last frame is held. |
+| `mw_pose_baked=` | `<xanim>[,<xanim>...]` | none | Clips that already have the pose in them (a port's attachment clip with no base clip to swap to): the pose layers are off while one plays, following the engine's crossfade weight at once (not eased). Several lines add up; keep each under 255 characters. |
+| `mw_pose_blend=` | seconds, 0-2 | 0.1 | The ease time of the fingers weight (IW8's goal time). |
+| `mw_layers_debug=` | `0\|1\|2` | 0 | Bind lines, and a trace at 2 Hz (1; it also lists each base leaf counted) or 20 Hz (2): weapon state, sprint state (11 in / 12 loop / 13 out), the three sprint weights and times, the fingers and baked weights, the pose and root weights, and the rechamber hold. |
+
+Additives for a gun that was ported with baked sprints and pose sets can be derived from its own clips:
+`tools/gen_mw_layers.py sprint|pose` (PyCoD). Dual wield: one sprint additive over both hands' idles
+(`--idle2`), each gun's sprint fields at its own idle (`idleAnim` / `idleAnimLeft`).
 
 ## What installs, by configuration
 
