@@ -392,8 +392,10 @@ for walk / jog, extended to MW's two-root model:
      - **Who clears it on Enhanced:** the cgame reload event for the local player (`0x140859AA2`, in `0x1408541D0`;
        found with an in-process hardware write watch on the flag), and the reload button's command and button handlers
        (`0x141397BB6`, `0x141397C26`, `0x1413C051C`).
-     - **Retail** clears it on the reload button only, down and up (`0x12F73FD`, `0x12F747D`, `0x131BB44`,
-       `0x131BB94`).
+     - **Retail** clears it on the reload button, down and up (`0x12F73FD`, `0x12F747D`, `0x131BB44`, `0x131BB94`).
+       Its cgame reload event clears it too, but through a small setter (`0x141326F80`, called with 0 at
+       `0x14077CA07`) instead of inline. That call is wrapped as an ordinary call site, because the setter is plain
+       code.
      - **The fix:** each clear goes through the clientActive getter, which decrypts with its return address. Those
        calls go to a stub. For a gun with reloadWhileAds it returns a scratch buffer, so the clear lands there.
        Otherwise it jumps on to the getter with the engine's return address.

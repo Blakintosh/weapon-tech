@@ -607,6 +607,9 @@ namespace
 	uintptr_t kSrlToggleClearCalls[kSrlToggleSites] = {0x859AA2, 0x1397BB6, 0x1397C26, 0x13C051C};
 	uint32_t kSrlToggleClearAt[kSrlToggleSites] = {5, 5, 5, 0x1D};  // where the clear sits after each call (nothing between writes rax)
 	uintptr_t kSrlClGetter = 0xBF110;
+	// Retail's cgame reload event clears the flag through a small setter (0x141326F80: (lc, value) -> getter, store) called
+	// at 0x14077CA07 (edx = 0); that call is wrapped as an ordinary call site (0 on Enhanced, whose event clears inline).
+	uintptr_t kSrlToggleSetterCall = 0, kSrlToggleSetter = 0;
 	alignas(16) uint8_t g_srlToggleScratch[256];
 	bool __fastcall SrlKeepToggle(int lc)
 	{
@@ -624,6 +627,14 @@ namespace
 		if (g_srlDebug)
 			Log("scripted_reload: reload key: toggle-ADS %s", keep ? "kept (the gun reloads in ADS)" : "cleared (no reloadWhileAds)");
 		return keep;
+	}
+	using SrlToggleSetFn = void(__fastcall *)(int, uint8_t);
+	SrlToggleSetFn g_srlToggleSet;
+	void __fastcall SrlToggleSetHook(int lc, uint8_t value)
+	{
+		if (!value && SrlKeepToggle(lc))
+			return;
+		g_srlToggleSet(lc, value);
 	}
 	void InstallToggleAdsKeep()
 	{
@@ -676,6 +687,15 @@ namespace
 				VirtualProtect(at + 1, 4, old, &old);
 				FlushInstructionCache(GetCurrentProcess(), at, 5);
 			}
+		}
+		if (kSrlToggleSetterCall)
+		{
+			void *orig = nullptr;
+			if (RedirectCall(kSrlToggleSetterCall, kSrlToggleSetter, reinterpret_cast<void *>(&SrlToggleSetHook), &orig,
+			                 "scripted_reload: the reload event's toggle-ADS clear"))
+				g_srlToggleSet = reinterpret_cast<SrlToggleSetFn>(orig);
+			else
+				Log("scripted_reload: the reload event's toggle-ADS clear isn't the expected call; that one still cancels it");
 		}
 		g_srlToggleHooked = true;
 		Log("scripted_reload: toggle-ADS survives the reload key on guns with reloadWhileAds");

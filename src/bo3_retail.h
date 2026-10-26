@@ -155,8 +155,11 @@ namespace
 		kSrlNeedsRechamber = 0x2658A00;
 
 		// ---- toggle-ADS kept through a reload (bo3_screload.h): the getter calls before each clear of clientActive+0x7C ---
-		// Retail clears it on the reload button only (down and up, in the button handler 0x12F7xxx and the +usereload /
-		// -usereload handlers); there is no clear in its cgame reload event as there is on Enhanced. leaveads (0x12F7EE5) stays.
+		// Retail clears it on the reload button (down and up, in the button handler 0x12F7xxx and the +usereload / -usereload
+		// handlers) and in its cgame reload event, through the setter 0x1326F80 (lc, value) instead of inline as Enhanced
+		// does (the call at 0x77CA07, the same compare-and-test as Enhanced's 0x859A8A). leaveads (0x12F7EE5) stays.
+		kSrlToggleSetterCall = 0x77CA07;
+		kSrlToggleSetter = 0x1326F80;
 		kSrlClGetter = 0x71BD0;            // obfuscated: only ever jumped to with the engine's return address
 		{
 			static const uintptr_t calls[] = {0x12F73FD, 0x12F747D, 0x131BB44, 0x131BB94};
