@@ -368,6 +368,10 @@ namespace
 	using RtCenterAdsFn = int64_t(__fastcall *)(int, uint8_t *, float *, float, float, float);
 	using RtApplyRectFn = void(__fastcall *)(void *, float *, float *, float *, float *, int, int);
 	using RtRotatedPicFn = void(__fastcall *)(void *, float, float, float, float, float, float, const float *, void *, void *);
+	// Every hook does something after calling the original, so the call is never a tail jump: a tail jump would leave the
+	// engine's return address on the original's entry, and anything else hooked there (an older T7Overcharged with
+	// reticle_models) would take the call for the crosshair's own and publish its empty capture over ours.
+	volatile uint32_t g_rtCalls;
 	RtShouldDrawFn g_rtShouldDraw;
 	RtCenterAdsFn g_rtCenterAds;
 	RtApplyRectFn g_rtApplyRect;
@@ -379,7 +383,9 @@ namespace
 		g_rtFrame = {};
 		g_rtFrame.cg = cg, g_rtFrame.ps = ps;
 		g_rtSuppress = g_rtTestHide || RtModelTruthy(g_rtModel.useLui);
-		return g_rtShouldDraw(cg, ps);
+		const bool r = g_rtShouldDraw(cg, ps);
+		g_rtCalls = g_rtCalls + 1;
+		return r;
 	}
 
 	int64_t __fastcall RtCenterAdsHook(int lc, uint8_t *def, float *color, float x, float y, float scale)
@@ -389,7 +395,11 @@ namespace
 			g_rtFrame.centerAdsDrawn = true;
 			g_rtFrame.centerAdsSize = static_cast<float>(RtRead<int>(def, kRtDefCenterSize)) * (1.5f - scale);
 		}
-		return g_rtSuppress ? 0 : g_rtCenterAds(lc, def, color, x, y, scale);
+		if (g_rtSuppress)
+			return 0;
+		const int64_t r = g_rtCenterAds(lc, def, color, x, y, scale);
+		g_rtCalls = g_rtCalls + 1;
+		return r;
 	}
 
 	template <int Part> void __fastcall RtApplyRectHook(void *placement, float *x, float *y, float *w, float *h, int horz, int vert)
@@ -419,6 +429,7 @@ namespace
 		if (g_rtSuppress)
 			return;
 		g_rtRotatedPic(placement, x, y, z, w, h, angle, color, material, image);
+		g_rtCalls = g_rtCalls + 1;
 	}
 
 	// Retail's quad wrapper: (placement, x, y, z, w, h, horz, vert, angle, color, material, image), the rect and the
@@ -446,6 +457,7 @@ namespace
 		if (g_rtSuppress)
 			return;
 		g_rtQuad(placement, x, y, z, w, h, horz, vert, angle, color, material, image);
+		g_rtCalls = g_rtCalls + 1;
 	}
 
 	void __fastcall RtCentrePicHook(void *placement, float x, float y, float z, float w, float h, int horz, int vert, float s0,
@@ -457,6 +469,7 @@ namespace
 		if (g_rtSuppress)
 			return;
 		g_rtCentrePic(placement, x, y, z, w, h, horz, vert, s0, t0, s1, t1, color, material, image);
+		g_rtCalls = g_rtCalls + 1;
 	}
 
 	// Every site must be a call to its helper before anything is patched: a half-hooked crosshair would publish garbage.

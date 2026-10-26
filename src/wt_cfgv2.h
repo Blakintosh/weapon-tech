@@ -120,7 +120,9 @@ static const char *const kWtcFamilies[] = {
     "additive", "slots", "belt_dump", "ammohide", "wop", "cam_shake", "camera_free", "locomotion", "idle_active", "sway",
     "inspect", "empty_lastshot", "empty_melee_fix", "additive_melee_fade", "interrupt", "segreload", "slide", "vmfov",
     "ik", "perf", "cfg_dump", "feature", "stencil", "scopeview", "ammo_cap", "scripted_reload", "sprint_layer", "vmnodes",
-    "anim_debug", "gesture", "gestures", "reticle"};
+    "anim_debug", "gesture_offhand", "gesture_slide", "gestures", "reticle"};
+/* Not "gesture": [slide] has short keys gesture / gesture_nodes / ... (slide_gesture*); a gesture= line in [gestures]
+ * keeps its name through the alias below. */
 
 typedef struct
 {
@@ -140,7 +142,7 @@ static const char *const kWtcAliases[][3] = {
     {"inspect", "hide_hud", "inspect_hidehud"}, {"last_shot", "default", "empty_lastshot"},
     {"empty_melee", "fix", "empty_melee_fix"},  {"empty_melee", "raise", "interrupt_empty_melee"},
     {"empty_melee", "additive_fade", "additive_melee_fade"}, {"vmfov", "mode", "vmfov"},
-    {"additives", "take_jukes_all", "slots_take_jukes"}};
+    {"additives", "take_jukes_all", "slots_take_jukes"}, {"gestures", "gesture", "gesture"}};
 
 /* guns lists: [section] listkey = a, b:p1:p2, ... -> cfgkey=<gun>,... */
 enum { WTC_ONOFF, WTC_MODE, WTC_FIXED0, WTC_BARE };
