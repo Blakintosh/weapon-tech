@@ -793,7 +793,7 @@ design: `docs/research/GESTURES.md`.
 |---|---|---|---|
 | `gesture=` | `<name>,<xanim>[,<opt>=<v>...]` | none | A named gesture. Opts: `blend=<s>` `out=<s>` `rate=<r>` `end=out\|hold\|loop` `mask=left\|right\|none\|<bone>` `rhand=<xanim>\|none` `stop=<states>` `blend_to=<states>` `priority=<n>` `ignore_state=1`. Any of them can also be given on a `play` command. |
 | `gesture_offhand=` | `<offhand weapon>,pull=<xanim>,cook=<xanim>,throw=<xanim>[,cancel=<xanim>][,model=<xmodel>][,tag=<tag>][,release=<0..1>]` | none | That grenade is thrown as a gesture (the name matches with or without `_zm`). `release` is the throw clip's release fraction; by default its release-like notetrack, else 0.35. `model` is the item in the left hand, on `tag` (default: the first of `tag_accessory_left`, `tag_weapon_left`, `j_wrist_le`; clips that drive the item relative to the wrist want `j_wrist_le`). |
-| `gesture_slide=` | `<weapon\|*>,in=<xanim>,loop=<xanim>[,out=<xanim>][,blend=<s>]` | none | The slide plays as a gesture (needs `slide_enable=1`, which also swaps BO3's own slide anims to the idle). A gun's own line wins, then its `wop_alias` source's. A `*` line covers guns with no slide set of their own: a gun whose juke leaves or `slide_gesture_anims=` give it the section 10 layer keeps that layer unless it has its own `gesture_slide=` line. `blend` defaults to 0.1. |
+| `gesture_slide=` | `<weapon\|*>,in=<xanim>,loop=<xanim>[,out=<xanim>][,blend=<s>]` | none | The slide plays as a gesture (needs `slide_enable=1`, which also swaps BO3's own slide anims to the idle). A gun's own line wins, then its `wop_alias` source's. A `*` line covers guns with no slide set of their own: a gun whose juke leaves or `slide_gesture_anims=` give it the section 10 layer keeps that layer unless it has its own `gesture_slide=` line. `blend` defaults to the clips' `gesture_blend_in` note, else `gestures_blend`. |
 | `gestures_enable=` | `0\|1` | 0 | On without any gesture lines (implied by `gesture=`, `gesture_offhand=` and `gesture_slide=`). |
 | `gestures_stop=` | states, `all` or `none` | all | What blocks a start and interrupts a playing gesture (MW's script rule): `reload`, `melee`, `offhand`, `fire`, `ads`, `sprint`, `switch` (raise / drop), `rechamber`. |
 | `gestures_blend=` | seconds | 0.2 | The default blend in and out. |
@@ -802,7 +802,7 @@ design: `docs/research/GESTURES.md`.
 | `gestures_slots=` | 2..4 | 3 | Leaves under the hub: how many gestures can crossfade at once. |
 | `gestures_hub=` | node | 168 | The hub node (the dual-wield left idle; dual-wield guns refuse gestures). |
 | `gestures_test=` | commands | none | Run once, 1 s after the first frame with a gun. |
-| `gestures_debug=` | `0\|1` | 0 | Commands, starts, ends, masks, the offhand states, and a 2 Hz trace. |
+| `gestures_debug=` | `0\|1` | 0 | Commands, starts, ends, masks, the offhand states, each clip's notes, and a 2 Hz trace. On Enhanced it also logs every note the engine fires for a gesture. |
 
 **Commands.** From CSC, `SetDvar( "wt_gesture", "<commands>" )` (separate several with `;`). Without the DLL this just
 sets an unused dvar.
@@ -843,9 +843,15 @@ gesture_offhand=frag_grenade,pull=vm_equip_concussion_grenade_pull,cook=vm_equip
 gesture=cook,vm_equip_concussion_grenade_cook,end=loop
 ```
 
-Limits:
-- The gesture clips' notetracks don't fire (the leaves are timed by the DLL); play sounds from script.
-- MW's notetrack blend times aren't read.
+**Notetracks.** The engine fires a gesture clip's notes as the clip plays, as it does for the gun's anims. A sound note
+(a GDT custom note of type Sound, as on a weapon anim) plays, and so does any other note BO3 handles. MW's gesture notes
+also steer the player (AutoPort's gesture bake keeps them):
+- `gesture_blend_in`: the blend in ends there, unless the gesture or the command gives a `blend=`.
+- `gesture_blend_out_start` / `gesture_blend_out_end`: an out-ending clip fades out between them, unless `out=` is
+  given. A gesture queued behind it (`then`) starts at `gesture_blend_out_start`.
+- `interruptible`: past it, a gesture of any priority may replace this one.
+
+Grenades keep their tuned blends; their throw and cancel fade from the notes.
 
 ## 17. LUI crosshair models: `reticle_lui=` (bo3_reticle.h)
 

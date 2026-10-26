@@ -104,10 +104,26 @@ out), ADS during one (0.2 s fade, the out refused), fire (the rechamber cuts it)
 playing (the slide refused, priority 4 over 5), a grenade mid-slide (replaces the loop; no out after).
 
 **Limits.**
-- The gesture clips' notetracks don't fire, because the leaves run at rate 0. The stock offhand viewmodel's sounds are
-  gone with its tree, so sounds should come from script.
-- MW's notetrack-driven blend times (`gesture_blend_in` / `_out_*`) aren't read yet: the ported clips don't carry
-  them.
+**Notetracks (2026-10-26).**
+- **Why notes never fired:** XAnim fires a leaf's notes in its time update, between the old time (info+0x14) and the
+  new time (+0x10). It only does this for an info whose +0x30 is set, which ours is: that's the bone map. But it only
+  moves a leaf with a non-zero rate, and ours ran at rate 0 with the DLL writing both times every frame.
+- **The fix:** a live leaf now runs at the gesture's rate from the time the DLL writes. XAnim moves it one frame on and
+  fires what it passes; the next frame's write puts it back on the DLL's timeline, so each stretch fires once. The
+  notes go through the engine's own viewmodel notetrack handler (0x1402FE520), which can't be called or wrapped: it
+  decrypts with its return address. Sound custom notes play as on weapon anims. Verified with a debug logger on that
+  call: a stub that logs, then jumps on with the engine's return address intact.
+- **The bake:** AutoPort's gesture bake used to drop every note. It now keeps MW's `gesture_*` notes, `interruptible`
+  and sound notes. `end` / `loop_end` are left to BO3, and the IK and finger timing notes are dropped.
+- **The player:** it reads `gesture_blend_in`, `gesture_blend_out_start` / `_end` and `interruptible` for its blend
+  times and the priority rule.
+- **Verified in the harness:**
+  - the slide-in blends in over 0.07 s from its note;
+  - the slide-out fades between 22 % and 57 %;
+  - the concussion throw fades between 62 % and 74 % and is interruptible at 76 %;
+  - a test Sound custom note on the pull (the Mosin's reload foley) fired at 15.6 %.
+
+  The sound itself wasn't heard: the harness has no audio.
 - Retail: mapped 2026-10-26 (bo3_retail.h). What differs there:
   - the CSC SetDvar's head is 9 bytes (`push rdi; sub rsp, 840h`);
   - the bone-map rebind has 2 sites, because Enhanced's two inlined DObjSetTree copies are calls on retail;

@@ -260,6 +260,9 @@ namespace
 		const uint8_t *parts = nullptr, *rhParts = nullptr;
 		float t = 0, w = 0, target = 0, speed = 0;
 		bool ended = false;
+		// MW's gesture notes, as fractions of the clip (< 0: the clip has none): gesture_blend_out_start / _end, interruptible
+		float outStart = -1, outEnd = -1, interrupt = -1;
+		bool outBegun = false;
 		uint32_t maskId = 0;  // the bone map we made for this slot's info
 		void *maskDobj = nullptr;
 		uint32_t serial = 0;  // per start, for the logs
@@ -586,6 +589,49 @@ namespace
 	// Starts d on a free slot (one whose leaf has no info), else on the weakest one (it is let go first: pending).
 	// Starts d (false when it may not: MW's PlayGestureViewmodel rules). Not while a state of its stop list holds (unless
 	// ignore_state), and not over a gesture of a lower priority number that is still playing (MW CheckPriority).
+	// The fraction of the clip at the first note named `name` (each entry's name scr strings, by text), or -1.
+	float GesNoteTime(const uint8_t *parts, const char *name)
+	{
+		if (!parts || !FastReadable(parts, 0xD0))
+			return -1;
+		const int count = parts[0xC8];
+		const uint8_t *notes = *reinterpret_cast<const uint8_t *const *>(parts + 0xC0);
+		if (!count || !notes || !FastReadable(notes, 16 * static_cast<size_t>(count)))
+			return -1;
+		for (int i = 0; i < count; i++)
+			for (size_t field : {size_t(8), size_t(0), size_t(12)})
+			{
+				const char *t = GesSlText(*reinterpret_cast<const uint32_t *>(notes + 16 * i + field));
+				if (t && FastReadable(t, 1) && !_stricmp(t, name))
+				{
+					const float time = *reinterpret_cast<const float *>(notes + 16 * i + 4);
+					return time < 0 ? 0.0f : time > 1 ? 1.0f : time;
+				}
+			}
+		return -1;
+	}
+
+	// The clip's notetracks (debug): {+0 scr, +4 time, +8 scr name, +0xC scr} at parts+0xC0, count at +0xC8.
+	void GesLogNotes(const char *what, const uint8_t *parts)
+	{
+		if (!parts || !FastReadable(parts, 0xD0))
+			return;
+		const int count = parts[0xC8];
+		const uint8_t *notes = *reinterpret_cast<const uint8_t *const *>(parts + 0xC0);
+		char line[1024];
+		int n = snprintf(line, sizeof(line), "gestures:   '%s' notes (%d):", what, count);
+		if (count && notes && FastReadable(notes, 16 * static_cast<size_t>(count)))
+			for (int i = 0; i < count && n < static_cast<int>(sizeof(line)) - 80; i++)
+			{
+				const char *a = GesSlText(*reinterpret_cast<const uint32_t *>(notes + 16 * i + 8));
+				const char *b = GesSlText(*reinterpret_cast<const uint32_t *>(notes + 16 * i));
+				n += snprintf(line + n, sizeof(line) - n, " %.3f %s%s%s", *reinterpret_cast<const float *>(notes + 16 * i + 4),
+				              a && FastReadable(a, 1) ? a : "?", b && FastReadable(b, 1) && (!a || strcmp(a, b)) ? "/" : "",
+				              b && FastReadable(b, 1) && (!a || strcmp(a, b)) ? b : "");
+			}
+		Log("%s", line);
+	}
+
 	bool GesPlay(GesRun &r, const GesDef &d, uint8_t *ps)
 	{
 		if (!d.ignoreState)
@@ -598,7 +644,8 @@ namespace
 		if (r.cur >= 0)
 		{
 			const GesSlot &c = r.s[r.cur];
-			if (c.phase != kGesFree && c.target > 0 && !c.ended && d.priority > c.d.priority)
+			const bool interruptible = c.interrupt >= 0 && c.t >= c.interrupt;  // MW: past its interruptible note
+			if (c.phase != kGesFree && c.target > 0 && !c.ended && !interruptible && d.priority > c.d.priority)
 			{
 				if (g_ges.debug)
 					Log("gestures: '%s' (priority %d) refused: '%s' (priority %d) plays", d.name, d.priority, c.d.name, c.d.priority);
@@ -635,8 +682,12 @@ namespace
 				if (r.s[i].w < least)
 					least = r.s[i].w, k = i;
 		}
+		// MW's gesture notes: the blend in ends at gesture_blend_in (when the gesture gives no blend of its own), the fade out
+		// runs gesture_blend_out_start .. _end (when it gives no out), and past interruptible anything may replace it
+		const float len = 1.0f / GesFreq(parts) / (d.rate > 0 ? d.rate : 1.0f);
+		const float noteIn = GesNoteTime(parts, "gesture_blend_in");
 		// whatever played fades out over the new one's blend in
-		const float blend = d.blend >= 0 ? d.blend : g_ges.blend;
+		const float blend = d.blend >= 0 ? d.blend : noteIn >= 0 ? noteIn * len : g_ges.blend;
 		for (int i = 0; i < g_ges.slots; i++)
 			if (i != k && r.s[i].phase != kGesFree)
 			{
@@ -648,6 +699,9 @@ namespace
 		s = GesSlot();
 		s.d = d;
 		s.parts = parts, s.rhParts = rh;
+		s.outStart = d.end == kGesEndOut && d.out < 0 ? GesNoteTime(parts, "gesture_blend_out_start") : -1.0f;
+		s.outEnd = s.outStart >= 0 ? GesNoteTime(parts, "gesture_blend_out_end") : -1.0f;
+		s.interrupt = GesNoteTime(parts, "interruptible");
 		s.target = 1;
 		s.speed = blend > 0 ? 1.0f / blend : 1e6f;
 		s.serial = ++r.serial;
@@ -658,6 +712,14 @@ namespace
 			    1.0f / GesFreq(parts), k, pending ? " (its leaf is let go first)" : "", blend, d.rate,
 			    d.end == kGesEndHold ? "hold" : d.end == kGesEndLoop ? "loop" : "out", d.mask[0] ? d.mask : g_ges.mask,
 			    rh ? VnPartsName(rh) : "-");
+		if (g_ges.debug)
+		{
+			GesLogNotes(d.left, parts);
+			if (noteIn >= 0 || s.outStart >= 0 || s.interrupt >= 0)
+				Log("gestures:   #%u from its notes: blend in %s, fade out %.2f..%.2f, interruptible %.2f", s.serial,
+				    d.blend >= 0 ? "(its own)" : noteIn >= 0 ? "gesture_blend_in" : "(default)", s.outStart,
+				    s.outEnd >= 0 ? s.outEnd : s.outStart >= 0 ? 1.0f : -1.0f, s.interrupt);
+		}
 		return true;
 	}
 
@@ -809,6 +871,26 @@ namespace
 			const float step = s.speed * dt;
 			s.w = s.w < s.target ? (s.w + step > s.target ? s.target : s.w + step) : (s.w - step < s.target ? s.target : s.w - step);
 			s.t += dt * s.d.rate * GesFreq(s.parts);
+			if (s.outStart >= 0 && !s.outBegun && s.t >= s.outStart && s.target > 0)
+			{
+				// MW: the fade out runs from gesture_blend_out_start to _end (the clip's end without one); a gesture queued
+				// behind this one starts now, as the arm leaves
+				s.outBegun = true;
+				const float span = ((s.outEnd > s.outStart ? s.outEnd : 1.0f) - s.outStart) / (GesFreq(s.parts) * (s.d.rate > 0 ? s.d.rate : 1.0f));
+				if (g_ges.debug)
+					Log("gestures: #%u '%s' fades out from its notes over %.2f s", s.serial, s.d.name, span);
+				if (k == r.cur && r.queued)
+				{
+					const GesDef next = r.queue[0];
+					memmove(r.queue, r.queue + 1, sizeof(GesDef) * --r.queued);
+					GesPlay(r, next, ps);
+				}
+				else
+				{
+					s.target = 0;
+					s.speed = span > 0 ? 1.0f / span : 1e6f;
+				}
+			}
 			if (s.t >= 1.0f)
 			{
 				if (s.d.end == kGesEndLoop)
@@ -884,7 +966,11 @@ namespace
 			}
 			float lw = share > 0 ? s.w / share : 0.0f;
 			lw = lw < 0.0011f ? 0.0011f : lw;  // under 0.001 the engine frees the info (and our bone map)
-			setGoal(dobj, L, lw, 0.0f, 0.0f, 0, 0, 0);
+			// The leaf runs at the gesture's own rate from the time we write below, so XAnim's own time update moves it one
+			// frame on and fires the clip's notes in between (sound notes play as they do on the gun's anims); each frame's
+			// write puts it back on our timeline. Held or ended: rate 0, nothing more fires.
+			const bool running = !s.ended && s.t < 0.9999f;
+			setGoal(dobj, L, lw, 0.0f, running ? s.d.rate : 0.0f, 0, 0, 0);
 			uint8_t *info = GesInfo(tree, L);
 			if (!info || *reinterpret_cast<const uint8_t *const *>(info + kGesInfoParts) != s.parts)
 			{
@@ -1509,7 +1595,7 @@ namespace
 	struct GesSlide
 	{
 		char weapon[64] = {}, in[96] = {}, loop[96] = {}, out[96] = {};
-		float blend = 0.1f;
+		float blend = -1;  // < 0: the clips' gesture_blend_in, else gestures_blend
 	};
 	GesSlide g_gesSlides[32];
 	int g_gesSlideCount;
@@ -1631,11 +1717,66 @@ namespace
 					GesPlay(r, GesSlideDef(c.out, kGesEndOut, c.blend), ps);
 				}
 				else if (ours)
-					GesStopAll(r, c.blend, "slide end");
+					GesStopAll(r, c.blend >= 0 ? c.blend : g_ges.blend, "slide end");
 				sr.phase = 2;
 			}
 		}
 		sr.was = sliding;
+	}
+
+	// ---- debug: the notes XAnim fires for the gesture leaves -----------------------------------------------------------
+	// The engine's notetrack handler (0x1402FE520) decrypts with its return address, so it can't be wrapped: its one call
+	// (0x140307DF4, in the entity notetrack function 0x140304960; r8 = the note entry, r9 = the anim info) goes through a
+	// stub that logs and then jumps on with the engine's return address still on the stack. Enhanced only (debug).
+	uintptr_t kGesNoteCall = 0x307DF4, kGesNoteHandler = 0x2FE520;
+	void __fastcall GesNoteSeen(const uint8_t *note, const uint8_t *info)
+	{
+		const GesRun &r = g_gesRun;
+		if (!note || !info || !r.tree || !FastReadable(note, 16))
+			return;
+		for (int k = 0; k < g_ges.slots; k++)
+			if (info == GesInfo(r.tree, GesLeaf(k)) && r.s[k].phase == kGesLive)
+			{
+				const char *n = GesSlText(*reinterpret_cast<const uint32_t *>(note + 8));
+				Log("gestures: #%u '%s' note '%s' at %.3f (the engine fired it)", r.s[k].serial, r.s[k].d.name, n && FastReadable(n, 1) ? n : "?",
+				    *reinterpret_cast<const float *>(note + 4));
+				return;
+			}
+	}
+	bool GesHookNoteLog()
+	{
+		uint8_t *site = At<uint8_t>(kGesNoteCall);
+		int32_t rel = 0;
+		if (!FastReadable(site, 5) || site[0] != 0xE8)
+			return false;
+		memcpy(&rel, site + 1, 4);
+		if (site + 5 + rel != At<uint8_t>(kGesNoteHandler))
+			return false;
+		auto *stub = static_cast<uint8_t *>(AllocNear(reinterpret_cast<uintptr_t>(site), 0x1000));
+		if (!stub)
+			return false;
+		uint8_t *p = stub;
+		auto emit = [&](std::initializer_list<uint8_t> bytes) { for (uint8_t b : bytes) *p++ = b; };
+		emit({0x51, 0x52, 0x41, 0x50, 0x41, 0x51});  // push rcx rdx r8 r9 (rsp 16-aligned after these and the sub below)
+		emit({0x48, 0x83, 0xEC, 0x28});              // sub rsp, 28h
+		emit({0x4C, 0x89, 0xC1});                    // mov rcx, r8   the note
+		emit({0x4C, 0x89, 0xCA});                    // mov rdx, r9   the info
+		emit({0x48, 0xB8});                          // mov rax, GesNoteSeen
+		void *fn = reinterpret_cast<void *>(&GesNoteSeen);
+		memcpy(p, &fn, 8), p += 8;
+		emit({0xFF, 0xD0});                          // call rax
+		emit({0x48, 0x83, 0xC4, 0x28});              // add rsp, 28h
+		emit({0x41, 0x59, 0x41, 0x58, 0x5A, 0x59});  // pop r9 r8 rdx rcx
+		emit({0xFF, 0x25, 0, 0, 0, 0});              // jmp [rip] -> the handler, the engine's return address untouched
+		const uint8_t *handler = At<uint8_t>(kGesNoteHandler);
+		memcpy(p, &handler, 8);
+		const int32_t nrel = static_cast<int32_t>(stub - (site + 5));
+		DWORD old;
+		VirtualProtect(site + 1, 4, PAGE_EXECUTE_READWRITE, &old);
+		memcpy(site + 1, &nrel, 4);
+		VirtualProtect(site + 1, 4, old, &old);
+		FlushInstructionCache(GetCurrentProcess(), site, 5);
+		return true;
 	}
 
 	// ---- install ---------------------------------------------------------------------------------------------------------
@@ -1771,6 +1912,8 @@ namespace
 				    "expected code", g_gesOffCount);
 		}
 		g_gesInstalled = true;
+		if (g_ges.debug && !IsRetailExe())
+			Log("gestures: debug: %s", GesHookNoteLog() ? "the notes fired for gesture leaves are logged" : "notetrack call not as expected; notes not logged");
 		if (g_gesSlideCount)
 		{
 			g_slGestureOwns = &GesOwnsSlide;
