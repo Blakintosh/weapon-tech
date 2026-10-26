@@ -384,6 +384,13 @@ start"). The weight per hand is the anim-weighted average over the playing base 
 (nodes 173..175, held at weight 1 even at the hip, no notes) are left out of it. The IK solves after the MW pose layers
 (section 19) and calibrates only while a pose layer is fully on or absent.
 
+BO3 builds only the bones a skeleton pass asks for, and nothing asks for `tag_ik_loc_*`; the IK'd viewmodel's passes
+ask for the arm chains and the targets (before this, IK never solved in Karelia: `ik_debug` showed `calibrated 0`).
+A pass whose locator is more than 12 units from the wrist (a pass in another space) is neither calibrated on nor
+solved. The calibration (taken on a frame with no additive weight, so in Karelia usually ADS) is kept across a rig
+rebuild, such as a reload's mag model, while the gun and its wrist and locator bones are the same. `ik_debug=1` also
+traces the skeleton passes: how many, whether the chain was built, how many were solved or left alone.
+
 ## 6. Segmented-reload empty variants: `[segreload]` (bo3_segreload.h)
 
 **Not live.**
