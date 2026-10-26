@@ -68,6 +68,7 @@ namespace
 		char left[96] = {};
 		char rhand[96] = {};  // "" = <left>_rhand when loaded; "none" = no right-hand additive
 		float blend = -1, out = -1, rate = 1;
+		float blendFallback = -1;  // the blend without a blend= and without a gesture_blend_in note (< 0: gestures_blend)
 		int end = kGesEndOut;
 		char mask[64] = {};
 		uint32_t stop = 0xFFFFFFFF;  // what blocks / interrupts it (0xFFFFFFFF = gestures_stop)
@@ -263,6 +264,7 @@ namespace
 		// MW's gesture notes, as fractions of the clip (< 0: the clip has none): gesture_blend_out_start / _end, interruptible
 		float outStart = -1, outEnd = -1, interrupt = -1;
 		bool outBegun = false;
+		float written = -1;  // the leaf time this slot wrote last frame (< 0: none yet), for the note ranges
 		uint32_t maskId = 0;  // the bone map we made for this slot's info
 		void *maskDobj = nullptr;
 		uint32_t serial = 0;  // per start, for the logs
@@ -687,7 +689,7 @@ namespace
 		const float len = 1.0f / GesFreq(parts) / (d.rate > 0 ? d.rate : 1.0f);
 		const float noteIn = GesNoteTime(parts, "gesture_blend_in");
 		// whatever played fades out over the new one's blend in
-		const float blend = d.blend >= 0 ? d.blend : noteIn >= 0 ? noteIn * len : g_ges.blend;
+		const float blend = d.blend >= 0 ? d.blend : noteIn >= 0 ? noteIn * len : d.blendFallback >= 0 ? d.blendFallback : g_ges.blend;
 		for (int i = 0; i < g_ges.slots; i++)
 			if (i != k && r.s[i].phase != kGesFree)
 			{
@@ -966,10 +968,23 @@ namespace
 			}
 			float lw = share > 0 ? s.w / share : 0.0f;
 			lw = lw < 0.0011f ? 0.0011f : lw;  // under 0.001 the engine frees the info (and our bone map)
-			// The leaf runs at the gesture's own rate from the time we write below, so XAnim's own time update moves it one
-			// frame on and fires the clip's notes in between (sound notes play as they do on the gun's anims); each frame's
-			// write puts it back on our timeline. Held or ended: rate 0, nothing more fires.
-			const bool running = !s.ended && s.t < 0.9999f;
+			// The leaf runs at the gesture's own rate, so XAnim's own time update moves it on and fires the clip's notes it
+			// passes (sound notes play as on the gun's anims). Each frame it starts from where XAnim stopped (its +0x10)
+			// rather than from our time, so the ranges never overlap and a note fires once even when the two clocks differ
+			// (a paused game clock, a timescale): when XAnim is ahead of our timeline the leaf waits at rate 0, and a start,
+			// a loop wrap or a big gap puts it back on our time. Held or ended: rate 0, nothing more fires.
+			float start = s.t < 0.9999f ? s.t : 0.9999f;
+			bool running = !s.ended && s.t < 0.9999f;
+			if (const uint8_t *pre = GesInfo(tree, L); pre && running && s.written >= 0 && s.t >= s.written)
+			{
+				const float reached = *reinterpret_cast<const float *>(pre + 0x10);
+				if (reached >= s.written && reached <= s.t + 0.25f)
+				{
+					start = reached < 0.9999f ? reached : 0.9999f;
+					running = reached < s.t;  // XAnim ahead of us (or level): wait
+				}
+			}
+			s.written = start;
 			setGoal(dobj, L, lw, 0.0f, running ? s.d.rate : 0.0f, 0, 0, 0);
 			uint8_t *info = GesInfo(tree, L);
 			if (!info || *reinterpret_cast<const uint8_t *const *>(info + kGesInfoParts) != s.parts)
@@ -985,7 +1000,7 @@ namespace
 				s = GesSlot();
 				continue;
 			}
-			LocoSetTime(dobj, L, s.t < 0.9999f ? s.t : 0.9999f);
+			LocoSetTime(dobj, L, start);
 			if (s.rhParts)
 			{
 				setGoal(dobj, RL, lw, 0.0f, 0.0f, 0, 0, 0);
@@ -1662,6 +1677,7 @@ namespace
 		strncpy_s(d.name, xanim, _TRUNCATE);
 		strncpy_s(d.left, xanim, _TRUNCATE);
 		d.end = end, d.blend = blend, d.priority = 5;
+		d.blendFallback = 0.1f;  // the slide's own crossfade, as before the notes (the loop has no gesture_blend_in)
 		d.stop = kGesStopAds | kGesStopMelee | kGesStopReload | kGesStopSwitch | kGesStopRechamber;
 		return d;
 	}
@@ -1717,7 +1733,7 @@ namespace
 					GesPlay(r, GesSlideDef(c.out, kGesEndOut, c.blend), ps);
 				}
 				else if (ours)
-					GesStopAll(r, c.blend >= 0 ? c.blend : g_ges.blend, "slide end");
+					GesStopAll(r, c.blend >= 0 ? c.blend : 0.1f, "slide end");
 				sr.phase = 2;
 			}
 		}

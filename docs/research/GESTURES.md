@@ -109,7 +109,11 @@ playing (the slide refused, priority 4 over 5), a grenade mid-slide (replaces th
   new time (+0x10). It only does this for an info whose +0x30 is set, which ours is: that's the bone map. But it only
   moves a leaf with a non-zero rate, and ours ran at rate 0 with the DLL writing both times every frame.
 - **The fix:** a live leaf now runs at the gesture's rate from the time the DLL writes. XAnim moves it one frame on and
-  fires what it passes; the next frame's write puts it back on the DLL's timeline, so each stretch fires once. The
+  fires what it passes.
+- **Each note fires once:** each frame the leaf starts from where XAnim stopped (info+0x10), not from the DLL's time,
+  so the ranges never overlap. When XAnim is ahead of the DLL's timeline the leaf waits at rate 0; a start, a loop wrap
+  or a big gap puts it back on the DLL's time. Without this, a paused game clock (the harness pauses it between
+  commands) re-fired a note on every frame, about eight times per pull. Now it's once. The
   notes go through the engine's own viewmodel notetrack handler (0x1402FE520), which can't be called or wrapped: it
   decrypts with its return address. Sound custom notes play as on weapon anims. Verified with a debug logger on that
   call: a stub that logs, then jumps on with the engine's return address intact.
@@ -123,7 +127,9 @@ playing (the slide refused, priority 4 over 5), a grenade mid-slide (replaces th
   - the concussion throw fades between 62 % and 74 % and is interruptible at 76 %;
   - a test Sound custom note on the pull (the Mosin's reload foley) fired at 15.6 %.
 
-  The sound itself wasn't heard: the harness has no audio.
+  **Audibility:** measured with the harness audio ring (`bo3h audio`, booted with `--sound`). In three pulls the level
+  rose 8–18 dB within 100 ms, about 200 ms after the note fired; three no-note cancels at the same cadence showed
+  no rise. That's a level measurement, not a listen.
 - Retail: mapped 2026-10-26 (bo3_retail.h). What differs there:
   - the CSC SetDvar's head is 9 bytes (`push rdi; sub rsp, 840h`);
   - the bone-map rebind has 2 sites, because Enhanced's two inlined DObjSetTree copies are calls on retail;
