@@ -90,6 +90,16 @@ def sprint_additive(xa, idle_rel, src_rel, name, outdir, idle2_rel=None):
         nf = xanim.Frame(k + 1)
         nf.parts = [part(p) for p in f.parts]
         o.frames.append(nf)
+    # the clip's hand notes, one frame later (frame 0 is the reference): an IW8 sprint takes a hand off the gun with them,
+    # and weapon_tech's IK and pose layers read them off the additive
+    # A hand whose notes run past the clip's last frame has stale ones (an 11-frame sprint in with ik_in at frame 74, left
+    # from the longer clip it was cut from): all of that hand's notes are dropped, so the base clip's weight stands.
+    hand = [n for n in src.notes if n.string.startswith(("ik_", "fingers_"))]
+    last = len(src.frames) - 1
+    stale = {n.string.rsplit("_", 2)[-2] for n in hand if not 0 <= n.frame <= last}
+    o.notes = [xanim.Note(n.frame + 1, n.string) for n in hand if n.string.rsplit("_", 2)[-2] not in stale]
+    if stale:
+        print("%s: %s hand notes past the clip's end: dropped" % (name, "/".join(sorted(stale))))
     write(o, outdir, name, "// gen_mw_layers.py sprint: %s over %s (frame 0 = the idle)\n" % (os.path.basename(src_rel), os.path.basename(idle_rel)))
     missing = [n for n in names if n not in ipose]
     print("%s: %d parts, %d frames (+ the idle reference) at %g fps%s" % (name, len(names), len(src.frames), src.framerate,

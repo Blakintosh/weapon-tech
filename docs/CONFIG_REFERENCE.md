@@ -368,7 +368,7 @@ install). The whole sway table is rebuilt on each reload, so a removed line goes
 
 | Key | Format | Default | Live | Notes |
 |---|---|---|---|---|
-| `ik=` | `<weapon>,<1\|0>[,<l\|r\|lr>[,notelessWeight[,orient]]]` | none | yes, but **the hooks install only if an `ik=` line exists at start** (or the round guard is on, section 1) | The two DObjCalcSkel call sites are redirected whenever an `ik=` line exists or the guard is on, even with `ik_enable=0`. |
+| `ik=` | `<weapon>,<1\|0>[,<l\|r\|lr>[,notelessWeight[,orient]]]` | none | yes, but **the hooks install only if an `ik=` line exists at start** (or the round guard is on, section 1) | The two DObjCalcSkel call sites are redirected whenever an `ik=` line exists or the guard is on, even with `ik_enable=0`.  `<weapon>` `*` is every gun without a line of its own or its alias source's (`guns = *:lr`); `ik=<gun>,0` still turns one gun off. A gun whose viewmodel lacks a hand's locator or arm chain gets that hand left alone. |
 | `ik_enable=` | `0\|1` | **0** | yes; a removed line counts as 0 | Without it, IK only measures (with `ik_debug=1`). |
 | `ik_alias=` | `<weapon>,<source>` | none | yes | |
 | `ik_notes=` | `<xanim>,<l\|r>,<is\|ie\|os\|oe>:<t>,...` | none | yes | Supplies IK in/out markers for an anim that has no `ik_in` / `ik_out` notetracks (is / ie = in start / end, os / oe = out start / end, `<t>` in seconds). |
@@ -388,7 +388,19 @@ BO3 builds only the bones a skeleton pass asks for, and nothing asks for `tag_ik
 ask for the arm chains and the targets (before this, IK never solved in Karelia: `ik_debug` showed `calibrated 0`).
 A pass whose locator is more than 12 units from the wrist (a pass in another space) is neither calibrated on nor
 solved. The calibration (taken on a frame with no additive weight, so in Karelia usually ADS) is kept across a rig
-rebuild, such as a reload's mag model, while the gun and its wrist and locator bones are the same. `ik_debug=1` also
+rebuild, such as a reload's mag model, while the variant and its wrist and locator bones are the same. It is taken
+only:
+
+* after the hand's IK weight has been 1 for 0.15 s on this variant (a switch's first skeleton still holds the
+  outgoing pose; a raise's frame 0 can sit at weight 1 just before its `ik_out`);
+* with the wrist within 4 units of its locator (IW8 rigs hold about 0.35, foregrip / launcher tags 1-3). A
+  hand-ported rig whose locator isn't on the hand (5-12 in Karelia) stays uncalibrated, and IK leaves that hand alone.
+
+The solve's strength fades with the pre-IK slip: full up to 3 units (the drift BO3's per-bone additives put between
+hand and gun, 0.3-2.5 in Karelia's sprints), none from 6 (the clip moves the hand on purpose, such as a pistol's
+support hand in the sprint). An additive clip's own `ik_*` / `fingers_*` notes (the MW sprint's, kept by
+`gen_mw_layers.py` and AutoPort when they fall inside the clip) blend over the base clips' weight, for the IK and the
+pose layers alike. `ik_debug=1` also
 traces the skeleton passes: how many, whether the chain was built, how many were solved or left alone.
 
 ## 6. Segmented-reload empty variants: `[segreload]` (bo3_segreload.h)
