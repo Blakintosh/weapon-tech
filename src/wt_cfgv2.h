@@ -120,7 +120,7 @@ static const char *const kWtcFamilies[] = {
     "additive", "slots", "belt_dump", "ammohide", "wop", "cam_shake", "camera_free", "locomotion", "idle_active", "sway",
     "inspect", "empty_lastshot", "empty_melee_fix", "additive_melee_fade", "interrupt", "segreload", "slide", "vmfov",
     "ik", "perf", "cfg_dump", "feature", "stencil", "scopeview", "ammo_cap", "scripted_reload", "sprint_layer", "vmnodes",
-    "anim_debug", "gesture_offhand", "gesture_slide", "gestures", "reticle"};
+    "anim_debug", "gesture_offhand", "gesture_slide", "gestures", "reticle", "mw"};
 /* Not "gesture": [slide] has short keys gesture / gesture_nodes / ... (slide_gesture*); a gesture= line in [gestures]
  * keeps its name through the alias below. */
 
@@ -134,7 +134,8 @@ static const WtcSection kWtcSections[] = {
     {"kick", "wop"},      {"camera", NULL},        {"locomotion", "locomotion"}, {"inspect", "inspect"},
     {"last_shot", "empty_lastshot"}, {"empty_melee", NULL}, {"interrupts", "interrupt"}, {"segreload", "segreload"},
     {"slide", "slide"},   {"vmfov", "vmfov"},      {"ik", "ik"},              {"scopeview", "scopeview"},
-    {"scripted_reload", "scripted_reload"}, {"sprint_layer", "sprint_layer"}, {"gestures", "gestures"}, {"reticle", "reticle"}};
+    {"scripted_reload", "scripted_reload"}, {"sprint_layer", "sprint_layer"}, {"gestures", "gestures"}, {"reticle", "reticle"},
+    {"mw_layers", "mw"}};
 
 /* Short names that aren't prefix + "_" + key. */
 static const char *const kWtcAliases[][3] = {

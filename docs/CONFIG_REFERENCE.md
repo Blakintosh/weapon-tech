@@ -368,13 +368,43 @@ install). The whole sway table is rebuilt on each reload, so a removed line goes
 
 | Key | Format | Default | Live | Notes |
 |---|---|---|---|---|
-| `ik=` | `<weapon>,<1\|0>[,<l\|r\|lr>[,notelessWeight[,orient]]]` | none | yes, but **the hooks install only if an `ik=` line exists at start** (or the round guard is on, section 1) | The two DObjCalcSkel call sites are redirected whenever an `ik=` line exists or the guard is on, even with `ik_enable=0`. |
+| `ik=` | `<weapon>,<1\|0>[,<l\|r\|lr>[,notelessWeight[,orient]]]` | none | yes, but **the hooks install only if an `ik=` line exists at start** (or the round guard is on, section 1) | The two DObjCalcSkel call sites are redirected whenever an `ik=` line exists or the guard is on, even with `ik_enable=0`.  `<weapon>` `*` is every gun without a line of its own or its alias source's (`guns = *:lr`); `ik=<gun>,0` still turns one gun off. A gun whose viewmodel lacks a hand's locator or arm chain gets that hand left alone. |
 | `ik_enable=` | `0\|1` | **0** | yes; a removed line counts as 0 | Without it, IK only measures (with `ik_debug=1`). |
 | `ik_alias=` | `<weapon>,<source>` | none | yes | |
 | `ik_notes=` | `<xanim>,<l\|r>,<is\|ie\|os\|oe>:<t>,...` | none | yes | Supplies IK in/out markers for an anim that has no `ik_in` / `ik_out` notetracks (is / ie = in start / end, os / oe = out start / end, `<t>` in seconds). |
+| `ik_noteless_busy=` | 0-1 | 0 | yes | The weight of a clip with **no** IK notes for either hand while the hands are busy: raise / drop, reload, melee, offhand (weapon states 1-5, 12-51) and inspect. IW8's clips mark those hand-offs with `ik_out` / `ik_in`; a port whose clips lost them (the warlord shotgun's shell reload) had its hands pinned to the grips through the reload and dragged part-way as they left and came back. On within 0.05 s, off over 0.15 s. Outside those states such a clip takes the `ik=` line's noteless weight as before; clips with notes keep their own curves. |
 | `ik_blend=` | seconds, 0-2 | 0 | yes | |
 | `ik_always=` | `0\|1` | 0 | yes | |
-| `ik_debug=` | `0\|1` | 0 | yes | |
+| `ik_debug=` | `0\|1` | 0 | yes | Also logs every solve that swings the arm (elbow moved over 1.5, shoulder over 12 deg, elbow bend over 20 deg) as `ik: BIG ... solve`, with what it was given; at most 80 lines. |
+| `ik_tag=` | `<weapon>,<l\|r>,<tag>` | `tag_ik_loc_le` / `tag_ik_loc_ri` | yes | The joint that hand reaches for (MW's targets: `tag_ik_loc_le_foregrip`, `_shotgun`, `_launcher`, `_akimbo`, ...). A tag the viewmodel lacks falls back to the plain one, with a log line. Follows `wop_alias` / `ik_alias` like `ik=`. |
+| `ik_fingers_fallback=` | `0\|1` | 1 | yes | A hand with no `ik_*` notes in a clip takes that clip's `fingers_*` window as its IK window (MW4 rechambers carry only fingers notes, as AutoPort's IK reads them). |
+
+Notes are read per clip from its notetracks: `ik_{in,out}_{start,end}_{left,right}_hand` (MW2019 and MWII use the same
+names). Two markers on one frame: the END wins (bo7 puts `*_out_start` and `*_out_end` on frame 0 to mean "off from the
+start"). The weight per hand is the anim-weighted average over the playing base clips; BO3's ADS up / down leaves
+(nodes 173..175, held at weight 1 even at the hip, no notes) are left out of it. The IK solves after the MW pose layers
+(section 19) and calibrates only while a pose layer is fully on or absent.
+
+BO3 builds only the bones a skeleton pass asks for, and nothing asks for `tag_ik_loc_*`; the IK'd viewmodel's passes
+ask for the arm chains and the targets, each with its ancestors as BO3's own requests do (asked for alone, a bone is
+built from whatever its unbuilt parent's slot held in that frame's buffer: the arm broke and jittered on tag-query
+passes, `ik_debug` showed a pre-IK slip of 5 to 2000+). The IK's weight also fades in over the first 0.1 of additive
+weight, so an additive fading in or out (ADS, idle_active, sway) doesn't snap the hand. A pass whose locator is more
+than 12 units from the wrist is still neither calibrated on nor solved. The calibration (taken on a frame with no additive weight, so in Karelia usually ADS) is kept across a rig
+rebuild, such as a reload's mag model, while the variant and its wrist and locator bones are the same. It is taken
+only:
+
+* after the hand's IK weight has been 1 for 0.15 s on this variant (a switch's first skeleton still holds the
+  outgoing pose; a raise's frame 0 can sit at weight 1 just before its `ik_out`);
+* with the wrist within 4 units of its locator (IW8 rigs hold about 0.35, foregrip / launcher tags 1-3). A
+  hand-ported rig whose locator isn't on the hand (5-12 in Karelia) stays uncalibrated, and IK leaves that hand alone.
+
+The solve's strength fades with the pre-IK slip: full up to 3 units (the drift BO3's per-bone additives put between
+hand and gun, 0.3-2.5 in Karelia's sprints), none from 6 (the clip moves the hand on purpose, such as a pistol's
+support hand in the sprint). An additive clip's own `ik_*` / `fingers_*` notes (the MW sprint's, kept by
+`gen_mw_layers.py` and AutoPort when they fall inside the clip) blend over the base clips' weight, for the IK and the
+pose layers alike. `ik_debug=1` also
+traces the skeleton passes: how many, whether the chain was built, how many were solved or left alone.
 
 ## 6. Segmented-reload empty variants: `[segreload]` (bo3_segreload.h)
 
@@ -887,6 +917,49 @@ CG_ShouldDrawCrosshair. The call site tells the part apart: centre, cook-off or 
 anything is patched.
 Retail draws each cook-off and side piece through one wrapper (the rect and the rotated draw together), and the centre
 through a stretch-pic, so there those calls are redirected instead: 15 sites, against Enhanced's 27.
+
+## 18. Laser end cleanup: `[general]` laser_fix (bo3_laser.h)
+
+**On by default**, Enhanced only. Read at start.
+
+A weapon laser's end effect (the LaserDef's `impactEffect`, the dot where the beam lands) kept drawing at its last spot
+after the gun was put away: BO3 only kills it from the laser's own per-frame update, which stops running once the held
+gun has no laser. weapon_tech kills every laser end whose laser wasn't drawn this frame, right after the view weapon is
+added (research: `docs/research/LASER.md`).
+
+| Key | Values | Default | Effect |
+|---|---|---|---|
+| `laser_fix=` | 0 / 1 | 1 | 0 leaves BO3's behaviour. |
+| `laser_debug=` | 0 / 1 | 0 | Log each laser end killed (slot, entity, the frame it was last drawn). |
+
+## 19. MW layers: additive sprints and hand poses: `[mw_layers]` (bo3_mwlayers.h)
+
+Research and design: `docs/research/MW_LAYERS.md`. Needs the viewmodel hook and the grown node tree (bo3_vmnodes.h); it
+claims one additive root for the sprint (3 leaves) and one per hand for the poses. Lines are read at start.
+
+**Sprint.** MW plays `walk_to_sprint` / `sprint_loop` / `sprint_to_walk` as additives on the idle; BO3 plays its sprint
+anims as whole poses, so every gun needs its own baked sprint and loses whatever the idle is doing. With an
+`mw_sprint=` line the gun's `sprintIn/Loop/OutAnim` (and the `*EmptyAnim` twins) point at its idle, and the three
+additives take the engine's own sprint nodes' weights (in 72 / 75, loop 73 / 76, out 74 / 77) each frame: BO3's crossfades
+and timings drive them; in and out also take their node's time, the loop runs its own phase.
+
+**Poses.** MW plays an attachment configuration with the weapon's own clips plus a one-frame pose per hand
+(`pose_l_<attachment>`, `pose_r_<stock>`), weighted by the playing clips' `fingers_*` notes (BG_CalcFingerPoseWeights:
+the anim-weighted average of `fingers_{in,out}_{start,end}_<side>_hand`, no notes = 1), eased over 0.1 s. A reload's
+fingers-out window takes the support hand off the grip and puts it back. With `mw_pose=` lines a configuration no longer
+needs its own clip set.
+
+| Key | Format | Default | Notes |
+|---|---|---|---|
+| `mw_sprint=` | `<weapon>,<in>,<loop>,<out>[,<weight>]` | none | Three `"type" "additive"` xanims: frame 0 the reference (the idle), frames 1..N the clip. A gun without a line takes its `wop_alias` source's. |
+| `mw_pose=` | `<weapon>,<l\|r>,<xanim>[,<weight>]` | none | One additive per hand, 2 frames: frame 0 the unposed idle, frame 1 posed. The last frame is held. |
+| `mw_pose_baked=` | `<xanim>[,<xanim>...]` | none | Clips that already have the pose in them (a port's attachment clip with no base clip to swap to): the pose layers are off while one plays, following the engine's crossfade weight at once (not eased). Several lines add up; keep each under 255 characters. |
+| `mw_pose_blend=` | seconds, 0-2 | 0.1 | The ease time of the fingers weight (IW8's goal time). |
+| `mw_layers_debug=` | `0\|1\|2` | 0 | Bind lines, and a trace at 2 Hz (1; it also lists each base leaf counted) or 20 Hz (2): weapon state, sprint state (11 in / 12 loop / 13 out), the three sprint weights and times, the fingers and baked weights, the pose and root weights, and the rechamber hold. |
+
+Additives for a gun that was ported with baked sprints and pose sets can be derived from its own clips:
+`tools/gen_mw_layers.py sprint|pose` (PyCoD). Dual wield: one sprint additive over both hands' idles
+(`--idle2`), each gun's sprint fields at its own idle (`idleAnim` / `idleAnimLeft`).
 
 ## What installs, by configuration
 

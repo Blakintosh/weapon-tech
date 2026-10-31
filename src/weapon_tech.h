@@ -42,6 +42,7 @@
 #include "bo3_vmnodes.h"
 #include "bo3_screload.h"
 #include "bo3_sprintlayer.h"
+#include "bo3_mwlayers.h"
 #include "bo3_animdebug.h"
 #include "bo3_gestures.h"
 #include "bo3_reticle.h"
@@ -50,6 +51,7 @@
 #include "bo3_stencil.h"
 #include "bo3_scopeview.h"
 #include "bo3_ammocap.h"
+#include "bo3_laser.h"
 
 namespace
 {
@@ -199,6 +201,14 @@ namespace
 			}
 			if (known)
 				continue;
+			if (!ParseMwLayersLine(line, known))  // mw_sprint= / mw_pose= / mw_layers_* (bo3_mwlayers.h)
+			{
+				g_wtBadLines++;
+				Log("mw_layers: bad config line '%s' (mw_sprint=<weapon>,<in>,<loop>,<out>[,<weight>] / mw_pose=<weapon>,<l|r>,<xanim>[,<weight>])", line);
+				continue;
+			}
+			if (known)
+				continue;
 			if (!ParseSprintLayerLine(line, known))  // sprint_layer* (bo3_sprintlayer.h)
 			{
 				g_wtBadLines++;
@@ -219,6 +229,14 @@ namespace
 			{
 				g_wtBadLines++;
 				Log("ammo_cap: bad config line '%s' (ammo_cap=0 or ammo_cap=1)", line);
+				continue;
+			}
+			if (known)
+				continue;
+			if (!ParseLaserLine(line, known))  // laser_fix= / laser_debug= (bo3_laser.h)
+			{
+				g_wtBadLines++;
+				Log("laser: bad config line '%s' (laser_fix=0|1, laser_debug=0|1)", line);
 				continue;
 			}
 			if (known)
@@ -396,6 +414,7 @@ namespace
 		onoff("stencil", g_stencilEnable, -1);
 		onoff("scopeview", g_svEnable && g_svCount, g_svCount);
 		onoff("ammo_cap", g_ammoCapEnable, -1);
+		onoff("laser_fix", g_lzEnable, -1);
 		Log("weapon_tech: features (%s):%s", g_cfgSectioned ? "format v2, [features] applied" : "flat cfg", out);
 	}
 
@@ -663,6 +682,7 @@ namespace
 		InstallToggleAdsKeep();   // toggle-ADS kept through a reload on reloadWhileAds guns (bo3_screload.h)
 		InstallScriptedReload();  // count reloads (bo3_screload.h); after segreload, whose call sites it chains onto
 		InstallSprintLayer();     // the sprint pose over a rechamber (bo3_sprintlayer.h)
+		InstallMwLayers();        // MW additive sprints and hand pose layers (bo3_mwlayers.h)
 		InstallGestures();        // left-hand gestures (bo3_gestures.h)
 		InstallReticle();         // the engine crosshair as UI models for LUI, only with reticle_lui=1 (bo3_reticle.h)
 		InstallInspect();    // MW-style inspect (bo3_inspect.h)
@@ -670,6 +690,7 @@ namespace
 		InstallSlide();      // MW2019 slide, only with slide_enable=1 (bo3_slide.h)
 		InstallVmFov();      // viewmodel FOV pin, only with vmfov= on (bo3_vmfov.h); after InstallAdditives: chains its gun hook
 		InstallAmmoCap();  // stock past 1023, only with ammo_cap on (bo3_ammocap.h); independent of the weapon hooks
+		InstallLaserFix();  // laser end effects killed once their laser stops drawing (bo3_laser.h); on unless laser_fix=0
 		if (g_svEnable)
 			InstallScopeView();  // scope as a second view, only with scopeview= lines (bo3_scopeview.h)
 		g_wtActive = g_additiveHooked;

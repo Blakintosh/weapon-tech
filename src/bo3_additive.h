@@ -305,6 +305,7 @@ namespace
 	bool VmNodesConfigured();
 	void (*g_vnVmFrame)(uint8_t *ps, uint8_t *vm, double now);  // set by InstallScriptedReload
 	void (*g_slyVmFrame)(uint8_t *ps, uint8_t *vm, double now);  // set by InstallSprintLayer (bo3_sprintlayer.h)
+	void (*g_mwlVmFrame)(uint8_t *ps, uint8_t *vm, double now);  // set by InstallMwLayers (bo3_mwlayers.h)
 	bool ParseAnimDebugLine(const char *line, bool &known);  // bo3_animdebug.h (live: anim_debug=)
 	void GesturesVmFrame(uint8_t *ps, uint8_t *vm, double now);  // bo3_gestures.h
 	void (*g_beforeAnimExtra)(uint8_t *ps, uint8_t *vm, int lc);  // bo3_gestures.h: before CG_UpdateViewWeaponAnim (after inspect)
@@ -448,7 +449,7 @@ namespace
 	enum PerfSection
 	{
 		kPtAnimHook, kPtPoll, kPtAdditive, kPtAmmoHide, kPtWop, kPtLoco, kPtGunHook, kPtSway, kPtViewHook, kPtFireHook, kPtTreeBuild,
-		kPtIk, kPtIkSkel, kPtAddCore, kPtSlotsVm, kPtVnVm, kPtSlyVm, kPtGestVm, kPtFrame, kPtSections
+		kPtIk, kPtIkSkel, kPtAddCore, kPtSlotsVm, kPtVnVm, kPtSlyVm, kPtMwlVm, kPtGestVm, kPtFrame, kPtSections
 	};
 	struct PerfTimer
 	{
@@ -462,7 +463,7 @@ namespace
 	                                       {"gun hook (ours)"},         {"  sway"},                  {"view hook (ours)"},
 	                                       {"fire hook (ours)"},        {"tree build hook"},         {"  hand IK"},
 	                                       {"IK skeleton hook (ours)"}, {"    additives"},             {"    slots"},
-	                                       {"    scripted reload"},     {"    sprint_layer"},
+	                                       {"    scripted reload"},     {"    sprint_layer"},          {"    mw_layers"},
 	                                       {"    gestures"},            {"frame time"}};
 	double g_perfUsPerTick = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return 1e6 / static_cast<double>(f.QuadPart); }();
 	int64_t PerfTicks()
@@ -2455,6 +2456,11 @@ namespace
 				{
 					PerfScope t2(kPtSlyVm);
 					g_slyVmFrame(ps, vm, game);  // the sprint pose over a rechamber (bo3_sprintlayer.h)
+				}
+				if (g_mwlVmFrame)
+				{
+					PerfScope t2(kPtMwlVm);
+					g_mwlVmFrame(ps, vm, game);  // MW additive sprints and hand poses (bo3_mwlayers.h); before IkFrame
 				}
 				{
 					PerfScope t2(kPtGestVm);

@@ -677,6 +677,7 @@ namespace
 		VirtualProtect(site, kInsDisplacedLen, old, &old);
 		FlushInstructionCache(GetCurrentProcess(), site, kInsDisplacedLen);
 		g_insHooked = true;
+		g_ikInspectActive = [] { return InspectActive(0); };  // an inspect's hands are busy (bo3_ik.h ik_noteless_busy)
 		Log("%s: hooked before CG_UpdateViewWeaponAnim", who);
 		return true;
 	}

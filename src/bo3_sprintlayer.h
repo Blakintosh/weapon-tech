@@ -260,6 +260,7 @@ namespace
 			return;
 		}
 		g_slyVmFrame = &SlyVmFrame;
+		IkAddAdditiveRoot(SlyRoot());  // the sprint pose moves the arms: no IK calibration under it
 		Log("sprint_layer: on for %d gun(s); additive root %u, leaf %u", g_slyCount, SlyRoot(), SlyLeaf());
 		for (int i = 0; i < g_slyCount; i++)
 			Log("sprint_layer:   %s: %s x %.2f", g_slyGuns[i].weapon, g_slyGuns[i].xanim, g_slyGuns[i].weight);

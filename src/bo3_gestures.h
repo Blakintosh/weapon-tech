@@ -1940,6 +1940,8 @@ namespace
 		Log("gestures: installed: hub %u over %u..%u, rhand root %u over %u..%u; %d gesture(s), mask %s, blend %.2f, script %s",
 		    g_ges.hub, GesLeaf(0), GesLeaf(g_ges.slots - 1), GesRhRoot(), GesRhLeaf(0), GesRhLeaf(g_ges.slots - 1), g_gesDefCount, g_ges.mask,
 		    g_ges.blend, stub ? "SetDvar(\"wt_gesture\", ...)" : "off");
+		IkAddAdditiveRoot(g_ges.hub);  // the left arm override and the rhand root move the arms: no IK calibration under them
+		IkAddAdditiveRoot(GesRhRoot());
 		for (int i = 0; i < g_gesDefCount; i++)
 			Log("gestures:   %s: %s", g_gesDefs[i].name, g_gesDefs[i].left);
 		for (int i = 0; i < g_gesSlideCount; i++)
