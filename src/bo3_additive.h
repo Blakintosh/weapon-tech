@@ -292,6 +292,10 @@ namespace
 	bool LocomotionConfigured();
 	void ApplyLocomotion(uint8_t *ps, uint8_t *vm, double now);
 	void (*g_slideVmFrame)(uint8_t *ps, uint8_t *vm, double now);  // bo3_slide.h sets it when the MW slide is installed
+	void (*g_gestureVmFrame)(uint8_t *ps, uint8_t *vm, double now);  // bo3_gesture.h sets it when gestures are installed
+	bool g_gestureWanted;  // gesture_enable=1: the viewmodel hook is needed (bo3_gesture.h)
+	void (*g_beforeAnimExtra)(uint8_t *ps, uint8_t *vm, int lc);  // bo3_gesture.h: before CG_UpdateViewWeaponAnim (after inspect)
+	void (*g_afterAnimLast)(uint8_t *ps);                         // bo3_gesture.h: the end of the after-hook (puts the ps back)
 	void (*g_slideBeforeTreeBuild)(int variant, uint8_t *def);      // bo3_slide.h too: gesture slot names before a build
 	void (*g_intVmFrame)(uint8_t *ps, uint8_t *vm);  // bo3_interrupt.h sets it with the PM_Weapon hook (state_timer_end rate)
 	// bo3_slots.h (included by weapon_tech.h): purpose slots
@@ -2432,6 +2436,8 @@ namespace
 				if (g_intVmFrame)
 					g_intVmFrame(ps, vm);  // state_timer_end: the reload / raise anim's rate (bo3_interrupt.h)
 			}
+			if (g_gestureVmFrame)
+				g_gestureVmFrame(ps, vm, game);  // left-arm gestures (bo3_gesture.h); leaves another weapon's tree alone itself
 			{
 				PerfScope t(kPtIk);
 				if (otherTree)
@@ -2440,6 +2446,8 @@ namespace
 					IkFrame(ps, vm);
 			}
 		}
+		if (g_afterAnimLast && ps)
+			g_afterAnimLast(ps);
 		double ms = (NowSeconds() - start) * 1000.0;
 		static int s_slowLogged;
 		if (ms > 1.0 && s_slowLogged < 20)
@@ -2821,7 +2829,7 @@ namespace
 			s_swayLogged = true;
 			LogSwayConfig("");
 		}
-		if (!g_additiveCount && !g_ammoHideCount && !g_wopCount && !g_emptyMeleeFix && !loco && !sway && !IkConfigured())
+		if (!g_additiveCount && !g_ammoHideCount && !g_wopCount && !g_emptyMeleeFix && !loco && !sway && !IkConfigured() && !g_gestureWanted)
 			return;
 		if (!WtExeSupported())
 		{
@@ -2834,7 +2842,7 @@ namespace
 			PatchClipEmptyCall(kEmptyRaiseCall, "empty raise: normal/quick raise");
 			PatchClipEmptyCall(kEmptyDropCall, "empty drop: normal/quick drop");
 		}
-		if ((!g_additiveCount && !g_ammoHideCount && !g_wopCount && !loco && !sway && !IkConfigured()) || g_additiveHooked)
+		if ((!g_additiveCount && !g_ammoHideCount && !g_wopCount && !loco && !sway && !IkConfigured() && !g_gestureWanted) || g_additiveHooked)
 			return;
 		// Tie the fixed data RVAs to code that uses them (IDA 2026-10-01; the empty-melee
 		// patches above check their own bytes): lea r12, XAnimInfo; mov rax, [SL table];

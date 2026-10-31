@@ -181,6 +181,20 @@ namespace
 	void SlideViewmodelFrame(uint8_t *ps, uint8_t *vm, double now);
 	SlideSettings g_slParse;  // filled while the cfg is read (start), then published
 	std::atomic<const SlideSettings *> g_sl{nullptr};
+	// MW's slide is a gesture with two halves: the left hand (the per-gun slide additives on 187 / 188 / 191) and
+	// <clip>_rhand, the gun + right hand. The slide publishes its leaves' weights and clocks here every frame and the
+	// gesture module (bo3_gesture.h) plays the _rhand clips on its rhand additive layer when no other gesture owns it.
+	// slide_gesture_rhand=<in>,<loop>,<out> | off (start only; default vm_gesture_default_slide_{in,loop,out}_rhand).
+	struct SlRhandOut
+	{
+		bool active = false;
+		float rootW = 0, leafW[3] = {};
+		double elapsed[3] = {};  // seconds since each leaf started (the loop loops on its own length)
+	} g_slRhand;
+	char g_slRhandNames[3][96] = {"vm_gesture_default_slide_in_rhand", "vm_gesture_default_slide_loop_rhand",
+	                              "vm_gesture_default_slide_out_rhand"};
+	bool g_slRhandOff;
+
 	char g_slOff[32][64];  // slide_gesture_off=
 	int g_slOffCount;
 	// slide_gesture_anims=<weapon>,<in>,<loop>,<out>: the names stay here for the process (variants point at them)
@@ -437,6 +451,18 @@ namespace
 		}
 		if (!strncmp(line, "slide_gesture_anims=", 20))
 			return SlParseAnimLine(line + 20);
+		if (!strncmp(line, "slide_gesture_rhand=", 20))
+		{
+			const char *v = line + 20;
+			if (!strncmp(v, "off", 3))
+				return g_slRhandOff = true, true;
+			char a[96] = {}, b[96] = {}, c[96] = {};
+			if (sscanf_s(v, " %95[^, \t#] , %95[^, \t#] , %95[^, \t#]", a, 96u, b, 96u, c, 96u) != 3)
+				return false;
+			strcpy_s(g_slRhandNames[0], a), strcpy_s(g_slRhandNames[1], b), strcpy_s(g_slRhandNames[2], c);
+			g_slRhandOff = false;
+			return true;
+		}
 		bool k;
 		bool ok = SlParseSetting(g_slParse, line, k);
 		if (!k)
@@ -972,7 +998,7 @@ namespace
 		{
 			line[strcspn(line, "\r\n")] = 0;
 			if (strncmp(line, "slide_", 6) || !strncmp(line, "slide_enable=", 13) || !strncmp(line, "slide_gesture_off=", 18) ||
-			    !strncmp(line, "slide_gesture_anims=", 20))
+			    !strncmp(line, "slide_gesture_anims=", 20) || !strncmp(line, "slide_gesture_rhand=", 20))
 				continue;  // start-only keys
 			bool known;
 			if (!SlParseSetting(s, line, known) || !known)
@@ -1121,6 +1147,7 @@ namespace
 	}
 
 	// ---- viewmodel gesture layer ---------------------------------------------------------------------------------------
+
 	enum SlPhase { kSpIdle, kSpIn, kSpLoop, kSpOut };
 	const char *const kSlPhaseNames[] = {"idle", "in", "loop", "out"};
 
@@ -1271,6 +1298,7 @@ namespace
 	// Per frame, from the viewmodel hook (bo3_additive.h AfterViewWeaponAnim), after the engine's own writes.
 	void SlideViewmodelFrame(uint8_t *ps, uint8_t *vm, double now)
 	{
+		g_slRhand.active = false;
 		if (!g_slHooked)
 			return;
 		const SlideSettings &s = Sl();
@@ -1397,6 +1425,10 @@ namespace
 		}
 		g.writing = true;
 		Engine().setGoal(dobj, kSlRoot, g.rootW, 0.0f, 1.0f, 0, 0, 0);
+		g_slRhand.active = !g_slRhandOff;
+		g_slRhand.rootW = g.rootW;
+		for (int i = 0; i < 3; i++)
+			g_slRhand.leafW[i] = g.leafW[i], g_slRhand.elapsed[i] = g.leafT[i];
 		for (int i = 0; i < 3; i++)
 		{
 			Engine().setGoal(dobj, s.nodes[i], g.leafW[i], 0.0f, 0.0f, 0, 0, 0);

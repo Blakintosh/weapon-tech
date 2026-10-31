@@ -27,6 +27,7 @@ one text file, `weapon_tech.cfg`.
 | **MW slide** | MW2019 slide movement and slide gestures (global opt-in) |
 | **Viewmodel FOV pin** | Keeps the gun the same size on screen whatever the player's FOV (global opt-in) |
 | **Hand IK** *(experimental)* | Keeps the hands on the gun during non-rigid additives |
+| **Gestures** | CSC plays any loaded xanim on the left arm while the gun keeps its own anims (global opt-in) |
 
 ## Quick start
 
@@ -229,6 +230,13 @@ the cfg with `slide_gesture_anims=<weapon>,<in>,<loop>,<out>`.
 ### Hand IK *(experimental)*
 `ik_enable=1` plus `ik=<weapon>,1` keeps the hands on the gun, using IW8's IK notetracks. It has seen little
 in-game testing.
+
+### Gestures
+`gesture_enable=1`, then from CSC `SetDvar( "wt_gesture", "play <xanim>" )` (or `kit/scripts/wt_gesture.csc`): the left
+hand leaves the gun, plays the anim (any loaded xanim; only its left arm is used), and comes back. Commands chain
+(`play a end=hold; then b; then c`), hold, loop and stop. `gesture_grenade=` lines throw a grenade MW-style: the gun stays in the
+right hand while the left arm pulls, cooks and throws, timed to the stock throw. Tested on Enhanced.
+docs/CONFIG_REFERENCE.md, section 13.
 
 ### Stencilled scopes
 `stencil=1` (or `stencil = on` in `[features]`) stops BO3 overriding the stencil on the gun's depth passes, so a scope

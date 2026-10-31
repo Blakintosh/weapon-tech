@@ -134,6 +134,9 @@ namespace
 		kDObjCalcSkel = 0x22C0480;
 		kCallSkelCalcBone = 0x1ABB5C;
 		kCallSkelCalcPose = 0x99DA09;
+		kCallSkelCalcOtherCount = 0;  // the extra DObjCalcSkel callers aren't mapped on retail yet
+		kCallRenderPose = 0;          // nor the render pose call (IK there needs it: not on retail yet)
+		kIkSkelEntryDetour = false;   // retail keeps the call-site redirects
 
 		// ---- slide (bo3_slide.h) ------------------------------------------------------------------------------------------
 		kSlImageSize = kRetailImageSize;
@@ -157,5 +160,8 @@ namespace
 			kSlSites[i].call = slideCalls[i];
 			kSlSites[i].target = slideTargets[i];
 		}
+
+		// ---- gesture (bo3_gesture.h) --------------------------------------------------------------------------------------
+		ApplyRetailGesture();
 	}
 }

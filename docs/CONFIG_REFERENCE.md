@@ -99,7 +99,9 @@ wtFireTimeMs = 80
 | `slide` | on / off | `slide_enable=1` | `slide_enable=0` |
 | `vmfov` | off / mw / <deg> | the mode, as `vmfov=` | `vmfov=off` |
 | `ik` | on / off | `ik_enable=1` | no IK lines at all (no hooks) |
-| `stencil` | on / off | `stencil=1` | `stencil=0` |
+| `stencil` | on / off | `gesture_grenade=` lines | also the hook before CG_UpdateViewWeaponAnim (shared with inspect: a 17-byte jmp at Enhanced +0x4F384A) and a 6-byte detour at BG_GetViewmodelWeapon's entry (Enhanced +0x27A79C0, retail +0x2657E30) |
+| `gesture_enable=1` | the anim hook (as above); a 5-byte jmp at the CSC SetDvar's entry (Enhanced +0x4C4C30, retail +0x435EC0, 9 bytes); the four bone-map rebind call sites (Enhanced +0x23F586D, +0x23F5D2A, +0x2423648, +0x242AAFB; retail +0x22BD52A, +0x22BE92D). At run time the gesture leaves' XAnim_s parts and bone maps are swapped and put back |
+| `stencil=1` | `stencil=0` |
 | `scopeview` | on / off | the `scopeview=` lines | no scope view |
 
 A feature `[features]` doesn't name keeps the old keys' behaviour, so a file without `[features]` works as it always
@@ -458,6 +460,7 @@ loose file (the slide code has its own watcher, 0.5 s). Unknown `slide_*` keys a
 | `slide_gesture_ref=` | `0\|1` | 1 | Frame 0 is the additive reference (played frames start at 1). |
 | `slide_gesture_off=` | `<weapon>` (repeatable, up to 32) | none | No gesture layer (and no native-anim swap) for that weapon. Start only. |
 | `slide_gesture_anims=` | `<weapon>,<in>,<loop>,<out>` (repeatable, up to 256) | none | That weapon's gesture xanims, written into its in / loop / out leaves (`slide_gesture_nodes`) before its viewmodel tree is built, the way `additive=` writes its slot. Use it to give a gun the gesture without filling its GDT juke fields, to reuse another gun's set (an alt mode on the same skeleton, say), or to override the GDT's. `-` for a leaf keeps the GDT's name there. The last line for a weapon wins. Every xanim must be loaded (an `xanim,<name>` line in the zone or one of its zpkgs, or a weapon that names it); a name that isn't loaded leaves the gun without the layer (the log says why). Start only. In `[slide]` it is `gesture_anims = ...`; in `[weapon:<name>]`, `slide_gesture_anims = <in>,<loop>,<out>`. A base gun and its PaP can share one slot-name array, so a line for one can show on both. |
+| `slide_gesture_rhand=` | `<in>,<loop>,<out>` or `off` | `vm_gesture_default_slide_{in,loop,out}_rhand` | MW's slide is a gesture with two halves: the left hand (the per-gun slide additives above) and `_rhand`, the gun and right hand. These clips play as an additive on the gun during the slide, crossfaded and timed like the in / loop / out leaves (the loop loops on its own length), on the gesture module's rhand layer (`gesture_rhand_*`; needs `gesture_enable=1`). A clip that isn't loaded is skipped (logged). Start only. |
 | `slide_native_anims=` | `swap\|keep` | swap | `swap`: for guns with the layer, slots named `*slide_in` / `slide_loop` / `slide_out` / `slide_air_in` / `slide_in_air` are pointed at the gun's idle name, so BO3's own slide anims do not play under the gesture. Applied when a variant is first seen and again right before each of its tree builds, so it holds from the first raise. |
 | `slide_debug=` | `0\|1\|2\|3` | 0 | 1: start / end / jump lines. 2: also a per-frame speed trace while sliding and for 600 ms after. 3: also velocity probes around PM_Accelerate / PM_StepSlideMove and between frames. |
 
@@ -622,6 +625,105 @@ Requirements and costs:
 - **Measured at 720p in zm_repl, full ADS at 50%:** frame GPU time 2.89 ms -> 2.42 ms; the main gbuffer draw
   0.21 -> 0.07 ms.
 - **Sharpness inside the lens** (mean absolute Laplacian): native 7.5, upscaled 4.0, put back 8.4.
+
+## 13. Gestures: `[gesture]` (bo3_gesture.h)
+
+Script-driven left-hand gestures, as in IW games: the left hand comes off the gun, plays any loaded xanim (it can leave
+the screen and hold there), and comes back. Meanwhile the gun and the right arm keep the weapon's own anims (firing,
+ADS and the idle all carry on). Opt-in. Tested on Enhanced; the retail addresses are checked against the retail dump
+but haven't run in game yet.
+
+**From CSC** (no new builtin: the map's CSC links before the UI Lua loads the DLL, so a new builtin wouldn't resolve).
+The DLL takes over the CSC `SetDvar` for one name:
+
+```
+SetDvar( "wt_gesture", "play vm_lh_wave" );
+SetDvar( "wt_gesture", "play vm_lh_off end=hold; then vm_lh_phone end=loop blend=0.3" );
+SetDvar( "wt_gesture", "stop blend=0.25" );
+```
+
+`kit/scripts/wt_gesture.csc` wraps these (`wt_gesture::play`, `queue`, `stop`, `run`). Without the DLL the call just
+sets an unused dvar. A server script can trigger one through a clientfield whose CSC callback calls `wt_gesture::play`.
+
+| Command | Effect |
+|---|---|
+| `play <xanim> [options]` | Start now, crossfading from any gesture that is playing. |
+| `then <xanim> [options]` | Start when the current gesture reaches its end (its last frame for `end=hold` / `out`; a loop never ends). With nothing playing it starts now. |
+| `stop [blend=<s>]` | Fade out (the arm goes back to the gun's anim) and drop the queue. |
+| `list [<text>]` | Log the loaded xanims whose name contains the text, to find names to play. |
+
+Commands can be chained with `;`. Options: `blend=<s>` fade in (default `gesture_blend`), `rate=<r>` (1),
+`end=out|hold|loop` (out: fade out over `out=<s>` at the end; hold: keep the last frame until the next command),
+`mask=left|right|none|<bone>` (default `gesture_mask`).
+
+**Any xanim.** It must be loaded (in the zone, e.g. `xanim,vm_lh_wave`); it doesn't need to be in any weapon's slots.
+By default only the left arm is taken from it (the bones under `j_clavicle_le`, or `j_shoulder_le` without a clavicle).
+So a full viewmodel anim works too: a reload or inspect of another gun gives just its left-arm motion. `mask=none`
+plays every bone the anim has, which moves the whole viewmodel if it is a full export.
+
+| Key | Values | Default | Effect |
+|---|---|---|---|
+| `gesture_enable=` | 0 / 1 | 0 | Installs gestures at load (the anim hook comes with it). |
+| `gesture_nodes=` | `<a>,<b>` | 168,169 | The two viewmodel tree leaves the gestures play on (they crossfade between them). The defaults are dual-wield left-gun slots (idle, and one only the left hand's map returns), which nothing plays on a single gun. Dual-wield guns ignore gesture commands. |
+| `gesture_mask=` | `left` / `right` / `none` / `<bone>` | left | The default mask. A bone name masks to that bone and everything under it. |
+| `gesture_blend=` | seconds | 0.2 | Default fade in and fade out. |
+| `gesture_reload_stop=` | 0 / 1 | 1 | A reload fades the gesture out and drops the queue. |
+| `gesture_debug=` | 0 / 1 / 2 | 0 | 1: log commands, starts, ends, masks and a 2 Hz trace. 2: also every weapon-state change (state, anim, timers, offhand weapon). |
+| `gesture_grenade_model=` | `<offhand>,<xmodel>[,<tag>[,<x y z>[,<pitch yaw roll>]]]` | (none) | Enhanced only. The item shown in the left hand: added to every single-gun viewmodel when it is built, on `<tag>` at that offset (units) and those angles (degrees) in the tag's space, and hidden except from the pull until the throw's release. The default tag is the first of `tag_accessory_left`, `tag_weapon_left` and `j_wrist_le` that the arms have, or give `-`. The xmodel must be in the zone. Read at start. When the gesture xanims animate the item's root bone themselves (AutoPort's gesture port does: `tag_accessory`, wrist-relative), leave the offset and angles at 0, or the placement is applied twice: `frag_grenade,offhand_vm_grenade_concussion,j_wrist_le`. The offset and angles are for items whose anims don't drive their root. |
+| `gesture_grenade=` | `<offhand>,<in>,<loop>,<throw>[,<release>][,<out>]` | (none) | That grenade is thrown with the gun kept in the right hand and these xanims on the left arm (see below). `-` leaves out `in`, `loop` or `out`. `<release>` is the fraction of the throw anim where the grenade leaves the hand (default: a release-like notetrack, else 0.35). Repeatable; the name matches with or without `_zm`. |
+| `gesture_item_joints=` | 0 / 1 | 1 | 1: the gesture xanims drive the item model's joints too (pin, spoon, ring), as an override like the hand's. 0: they keep the model's bind; only the root follows the hand (a fallback). For these joints BO3 adds the model's bind translation to the xanim's, so a clip must store them as offsets from the bind: a clip that stores the bind itself puts them at twice their distance (seen 2026-10-12: the lever stood off the grenade). Read at start. |
+| `gesture_rhand=` | 0 / 1 | 1 | Each gesture's `<xanim>_rhand` clip, when it is loaded, plays as an additive on the gun (MW's right-hand dip / sway while the left hand is away), in sync with the gesture and weighted by its share of the crossfade. The MW slide uses the same layer for its `_rhand` clips (`slide_gesture_rhand=`) whenever no gesture is playing; that needs `gesture_enable=1`. |
+| `gesture_rhand_nodes=` | `<root>,<first leaf>` | 186,170 | The additive layer's tree nodes: a spare juke leaf made an additive root under node 0 (as the slot layers do), over three contiguous leaves the gun never plays (170..172, dual-wield left-gun slots). If a gun's slot / jog lines already use the root, that gun gets no rhand layer (logged). |
+| `gesture_rhand_weight=` | 0..1+ | 1 | Scales the rhand additive. |
+| `gesture_test=` | commands | (none) | Run these commands once, 1 s after the first frame with a gun (testing without a script). |
+
+A weapon switch (or a knife melee / offhand showing another weapon) drops the gesture at once.
+
+**Gesture grenades** (`gesture_grenade=`). The throw itself is stock: BG and the server run the normal offhand states
+and timing. Only the client's viewmodel changes:
+- The gun never drops or raises.
+- The left arm plays `in` while the pin is pulled, timed to end with the prepare state.
+- It plays `loop` while the grenade is cooked (the button held), for as long as it is held.
+- It plays `throw`, timed so `<release>` lands on the frame the server releases the grenade. Then `out` plays, or the
+  arm fades back onto the gun.
+
+Measured on `frag_grenade_zm`, the offhand passes through these states:
+
+| State | What it is | Time |
+|---|---|---|
+| 4 | the gun's quick drop | 150 ms |
+| 37 / 38 | prepare | 400 ms |
+| 42 | hold (cook) | as long as held |
+| 39 | throw; the release is ps+0x58 = 190 ms in | 370 ms |
+| 43 / 46 | end | — |
+| 1 | the gun's quick raise | 600 ms |
+
+How it works:
+- From the quick drop until the gun is ready again, the predicted ps shows the viewmodel update READY, holding the gun
+  on its last idle anim.
+- `BG_GetViewmodelWeapon` is detoured to return the gun, for that ps and for callers outside the BG / pmove code. Client
+  prediction and the server see the real states.
+- The real values are restored for the rest of the frame.
+
+The gun can't fire while the grenade is out, because the offhand uses the gun's own weapon state; sprint keeps the gun
+on its idle; ADS is blocked by the game during the offhand. Dual-wield guns throw the stock way. The grenade's own
+item model is added by `gesture_grenade_model=`, which redirects the code that sets up DObjCreate's arguments in the
+viewmodel build (Enhanced +0x12138A5).
+
+From MW2019 (exported 2026-10-12): the left-hand sets are `vm_equip_<frag|flash_grenade|concussion_grenade>_<pull|cook|throw|cancel>`,
+plus `vm_equip_stim`. These clips have no release notetracks. Release fractions measured from where `tag_accessory_left`
+leaves the hand: frag 0.36, flash about 0.62, concussion 0.43. Each also has a `_rhand` additive (a dip of `tag_weapon`)
+that isn't played yet. The items attach at `tag_accessory_left`.
+
+How it works:
+- **Blending.** The gesture leaves are base children of the tree's root, which XAnimCalc blends normalised per bone.
+  The DLL weights them against the gun's own base weight, so the masked bones follow the gesture (99.9% at full
+  weight) and no other bone is touched.
+- **Masking.** The leaf's bone map (anim bone to model bone) is replaced with one that keeps only the mask's bones.
+  The engine rebuilds the map when it swaps the viewmodel DObj (on ADS), so that rebuild is wrapped and masks again
+  right away.
+- **Timing.** The leaves run at rate 0 and their time is set every frame from the DLL's clock (they pause with the game).
+- **Notetracks.** A gesture's notetracks don't fire. Play any sounds from the script.
 
 ---
 

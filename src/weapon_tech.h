@@ -11,6 +11,7 @@
 //   bo3_slide.h       MW2019 slide (opt-in, slide_enable=1): IW8 slide movement in BG + the MW slide gesture additive layer
 //   bo3_vmfov.h       viewmodel FOV pin (opt-in, vmfov=): gun placement compensated for the world FOV
 //   bo3_slots.h       purpose slots: extra additive roots from spare juke leaves (additive=..,slot:<purpose>,..)
+//   bo3_gesture.h     on-demand left-arm gestures from CSC (opt-in, gesture_enable=1; SetDvar("wt_gesture", ...))
 //   bo3_perf.h        variant resolution from the engine's events (registration + tree build hooks, fallback poll)
 //   bo3_arxan.h       the Arxan neutraliser, once per process (stub_boot.dll carries the same guard)
 //   bo3_assets.h      the rawfile pool, for the cfg baked into the map
@@ -39,6 +40,7 @@
 #include "bo3_slide.h"
 #include "bo3_vmfov.h"
 #include "bo3_slots.h"
+#include "bo3_gesture.h"
 #include "bo3_retail.h"
 #include "bo3_crashlog.h"
 #include "bo3_stencil.h"
@@ -156,6 +158,14 @@ namespace
 			{
 				g_wtBadLines++;
 				Log("scopeview: bad config line '%s'", line);
+				continue;
+			}
+			if (known)
+				continue;
+			if (!ParseGestureLine(line, known))  // gesture_* (bo3_gesture.h)
+			{
+				g_wtBadLines++;
+				Log("gesture: bad config line '%s'", line);
 				continue;
 			}
 			if (known)
@@ -330,6 +340,7 @@ namespace
 		onoff("ik", g_ikEnable || (g_ikWeaponCount && g_ikDebug), g_ikWeaponCount);
 		onoff("stencil", g_stencilEnable, -1);
 		onoff("scopeview", g_svEnable && g_svCount, g_svCount);
+		onoff("gesture", g_gs.enable, -1);
 		Log("weapon_tech: features (%s):%s", g_cfgSectioned ? "format v2, [features] applied" : "flat cfg", out);
 	}
 
@@ -597,6 +608,7 @@ namespace
 		InstallInterrupt();  // IW-style raise / reload / rechamber interrupts (bo3_interrupt.h)
 		InstallSlide();      // MW2019 slide, only with slide_enable=1 (bo3_slide.h)
 		InstallVmFov();      // viewmodel FOV pin, only with vmfov= on (bo3_vmfov.h); after InstallAdditives: chains its gun hook
+		InstallGesture();  // CSC-triggered left-arm gestures, only with gesture_enable=1 (bo3_gesture.h); after InstallAdditives
 		if (g_svEnable)
 			InstallScopeView();  // scope as a second view, only with scopeview= lines (bo3_scopeview.h)
 		g_wtActive = g_additiveHooked;
