@@ -372,9 +372,10 @@ install). The whole sway table is rebuilt on each reload, so a removed line goes
 | `ik_enable=` | `0\|1` | **0** | yes; a removed line counts as 0 | Without it, IK only measures (with `ik_debug=1`). |
 | `ik_alias=` | `<weapon>,<source>` | none | yes | |
 | `ik_notes=` | `<xanim>,<l\|r>,<is\|ie\|os\|oe>:<t>,...` | none | yes | Supplies IK in/out markers for an anim that has no `ik_in` / `ik_out` notetracks (is / ie = in start / end, os / oe = out start / end, `<t>` in seconds). |
+| `ik_noteless_busy=` | 0-1 | 0 | yes | The weight of a clip with **no** IK notes for either hand while the hands are busy: raise / drop, reload, melee, offhand (weapon states 1-5, 12-51) and inspect. IW8's clips mark those hand-offs with `ik_out` / `ik_in`; a port whose clips lost them (the warlord shotgun's shell reload) had its hands pinned to the grips through the reload and dragged part-way as they left and came back. On within 0.05 s, off over 0.15 s. Outside those states such a clip takes the `ik=` line's noteless weight as before; clips with notes keep their own curves. |
 | `ik_blend=` | seconds, 0-2 | 0 | yes | |
 | `ik_always=` | `0\|1` | 0 | yes | |
-| `ik_debug=` | `0\|1` | 0 | yes | |
+| `ik_debug=` | `0\|1` | 0 | yes | Also logs every solve that swings the arm (elbow moved over 1.5, shoulder over 12 deg, elbow bend over 20 deg) as `ik: BIG ... solve`, with what it was given; at most 80 lines. |
 | `ik_tag=` | `<weapon>,<l\|r>,<tag>` | `tag_ik_loc_le` / `tag_ik_loc_ri` | yes | The joint that hand reaches for (MW's targets: `tag_ik_loc_le_foregrip`, `_shotgun`, `_launcher`, `_akimbo`, ...). A tag the viewmodel lacks falls back to the plain one, with a log line. Follows `wop_alias` / `ik_alias` like `ik=`. |
 | `ik_fingers_fallback=` | `0\|1` | 1 | yes | A hand with no `ik_*` notes in a clip takes that clip's `fingers_*` window as its IK window (MW4 rechambers carry only fingers notes, as AutoPort's IK reads them). |
 

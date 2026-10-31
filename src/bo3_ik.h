@@ -36,6 +36,11 @@
 //                                 <weapon> * = every gun with no line of its own (ik=<gun>,0 still turns one off)
 //   ik_alias=<weapon>,<source>    (wop_alias= lines are honoured too) a variant (PaP) takes its source's ik= line
 //   ik_notes=<xanim>,<l|r>,<is|ie|os|oe>:<time 0..1>[,...]   IK notes for an xanim (in/out start/end), in place of its own
+//   ik_noteless_busy=<0..1>       the weight of a clip with no IK notes at all while the hands are busy (raise / drop,
+//                                 reload, melee, offhand, inspect: weapon states 1-5, 12-51); default 0. IW8's clips mark
+//                                 those hand-offs with ik_out / ik_in; a port whose clips lost them had its hands pinned
+//                                 to the grips through a reload (the 3-6 slip fade only half lets go). On within
+//                                 0.05 s, off over 0.15 s. Clips with notes keep their own curves.
 //   ik_blend=<s>                  extra smoothing of the weight (0 = none, IW behaviour)
 //   ik_always=0|1                 1 = solve even with no additive weight (A/B: shows any base-pose mismatch)
 //   ik_debug=0|1                  notes found per anim, rig bones, 2 Hz trace (weights, additive weight, slip)
@@ -328,6 +333,8 @@ namespace
 			strcpy_s(g_ikPoseBaked[g_ikPoseBakedCount++], xanim);
 	}
 	bool g_ikEnable, g_ikDebug, g_ikAlways;
+	float g_ikNotelessBusy;       // ik_noteless_busy
+	bool (*g_ikInspectActive)();  // bo3_inspect.h sets it: an inspect is playing (its hands are busy too)
 	float g_ikBlend;
 	unsigned g_ikCfgGen = 1;  // bumped on every (re)load: the held weapon and the note cache are looked up again
 	bool g_ikConfiguredAtStart, g_ikHooked;
@@ -338,6 +345,7 @@ namespace
 		g_ikFingersFallback = true;
 		g_ikEnable = g_ikDebug = g_ikAlways = false;
 		g_ikBlend = 0;
+		g_ikNotelessBusy = 0;
 		g_ikCfgGen++;
 	}
 
@@ -392,6 +400,8 @@ namespace
 			return g_ikDebug = v != 0, true;
 		if (sscanf_s(line, "ik_always=%d", &v) == 1)
 			return g_ikAlways = v != 0, true;
+		if (sscanf_s(line, "ik_noteless_busy=%f", &g_ikNotelessBusy) == 1)
+			return g_ikNotelessBusy = IkClamp(g_ikNotelessBusy, 0.0f, 1.0f), true;
 		if (sscanf_s(line, "ik_blend=%f", &g_ikBlend) == 1)
 			return g_ikBlend = IkClamp(g_ikBlend, 0.0f, 2.0f), true;
 		if (sscanf_s(line, "ik_fingers_fallback=%d", &v) == 1)
@@ -535,6 +545,7 @@ namespace
 	};
 	IkHandState g_ikHand[2];
 	constexpr double kIkCalSettle = 0.15;  // seconds of full IK weight before a calibration is taken
+	constexpr float kIkBusyIn = 0.05f, kIkBusyOut = 0.15f;  // seconds: the busy-hands rule comes on / goes off (IkFrame)
 	char g_ikHeldTag[2][48] = {"tag_ik_loc_le", "tag_ik_loc_ri"};  // the held gun's IK targets (ik_tag=)
 	uint32_t g_ikHeldTagId[2];
 	// Layers of other features the IK has to know about (bo3_mwlayers.h, bo3_sprintlayer.h, bo3_gestures.h):
@@ -892,6 +903,7 @@ namespace
 			g_ikSkipInfo[k] = tree ? XGetInfo(tree, 173u + k) : 0;
 	}
 	float g_ikBakedW[2];
+	float g_ikNotelessNow = -1.0f;  // IkFrame: the weight of a clip with no IK notes for either hand this frame (fam 0; < 0: dflt)
 	bool g_ikLeafDump;  // one IkAccumulate pass logs its leaves (mw_layers_debug trace)  // IkFingerWeights: the weight of mw_pose_baked leaves (IkAccumulate fam 1)
 	void IkAccumulate(void *tree, uint32_t idx, float w, int depth, int &visits, float dflt, float sum[2], float wsum[2], int fam = 0)
 	{
@@ -921,7 +933,10 @@ namespace
 					continue;
 				}
 				const IkMarkers &mk = fam ? e.f[h] : (e.m[h].n == 0 && g_ikFingersFallback && e.f[h].n > 0) ? e.f[h] : e.m[h];
-				sum[h] += wt * IkNoteWeight(mk, t, dflt);
+				// a clip with no IK notes for either hand (nor a fingers window standing in): the busy-hands rule
+				const bool noteless = !fam && g_ikNotelessNow >= 0 && !e.m[0].n && !e.m[1].n &&
+				                      !(g_ikFingersFallback && (e.f[0].n || e.f[1].n));
+				sum[h] += wt * IkNoteWeight(mk, t, noteless ? g_ikNotelessNow : dflt);
 				wsum[h] += wt;
 			}
 			return;
@@ -1094,10 +1109,19 @@ namespace
 		const float dt = s_last < 0 ? 0.0f : static_cast<float>(fmin(now - s_last, 0.1));
 		s_last = now;
 
+		// Hands busy (raise / drop, reload, melee, offhand, inspect): a clip without IK notes counts ik_noteless_busy instead
+		// of its noteless weight. It lets go within kIkBusyIn (the hand leaves the grip at once) and takes the hands back
+		// over kIkBusyOut, so a reload's end doesn't snap them on
+		const int wstate = *reinterpret_cast<int32_t *>(ps + kPsWeaponState);
+		const bool busy = (wstate >= 1 && wstate <= 5) || (wstate >= 12 && wstate <= 51) || (g_ikInspectActive && g_ikInspectActive());
+		static float s_busy;
+		s_busy = dt > 0 ? Approach(s_busy, busy ? 1.0f : 0.0f, dt / (busy ? kIkBusyIn : kIkBusyOut)) : busy ? 1.0f : 0.0f;
+		g_ikNotelessNow = w->notelessWeight + (g_ikNotelessBusy - w->notelessWeight) * s_busy;
 		float sum[2] = {}, wsum[2] = {};
 		int visits = 0;
 		IkSkipAdsLeaves(tree);
 		IkAccumulate(tree, *reinterpret_cast<const uint32_t *>(static_cast<uint8_t *>(tree) + 8), 1.0f, 0, visits, w->notelessWeight, sum, wsum);
+		g_ikNotelessNow = -1.0f;
 		float addCover[2] = {}, addSum[2] = {};
 		for (int k = 0; k < g_ikExtraAddRootCount; k++)
 			if (uint32_t i = XGetInfo(tree, g_ikExtraAddRoots[k]))
@@ -1300,6 +1324,18 @@ namespace
 			if (!IkSolve2Bone(S, E, W, qW, Tb, qTb, g_ikOrient, st.hint, k))
 				continue;
 			st.hint = k.hinge;
+			if (g_ikDebug)  // a solve that swings the arm: what it was given
+			{
+				const IkV3 E2 = S + IkRot(k.d2, E - S);
+				const float d2a = 2.0f * acosf(IkClamp(fabsf(k.d2.w), 0.0f, 1.0f)) * 57.29578f;
+				const float d1a = 2.0f * acosf(IkClamp(fabsf(k.d1.w), 0.0f, 1.0f)) * 57.29578f;
+				static std::atomic<int> s_big{0};
+				if ((IkLen(E2 - E) > 1.5f || d2a > 12.0f || d1a > 20.0f) && s_big.fetch_add(1) < 80)
+					Log("ik: BIG %s solve: elbow moved %.2f, shoulder %.1f deg, elbow bend %.1f deg | w %.2f eff %.2f add %.2f slip %.2f "
+					    "|W-L| %.2f |Tb-W| %.2f | arm S-E %.2f E-W %.2f S-T %.2f | dobj %p stamp %d",
+					    h ? "right" : "left", IkLen(E2 - E), d2a, d1a, weight, wEff, add, st.slip, IkLen(W - L), IkLen(Tb - W), IkLen(S - E),
+					    IkLen(E - W), IkLen(T - S), static_cast<void *>(obj), stamp);
+			}
 			for (int i = 0; i < r.n; i++)
 			{
 				const int b = r.bone[i];
