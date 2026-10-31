@@ -499,6 +499,7 @@ namespace
 				return fmin(0.1 * exp2((b + 1) / 4.0), t.max);  // the bucket's upper edge, at most the max
 		return t.max;
 	}
+	uint64_t g_perfWsQueries, g_perfVqCalls, g_perfHookFrames;  // readability syscalls in the anim hook (HotScope counts)
 	// Once per frame (the anim hook): the frame time, and the report every 10 s.
 	void PerfTimingFrame(double now)
 	{
@@ -533,6 +534,10 @@ namespace
 				Log("perf timing:   %-26s %7llu calls  mean %7.2f us  p99 %7.2f  max %8.1f  (%.3f%% of frame time)", t.name,
 				    static_cast<unsigned long long>(t.n), t.sum / t.n, PerfP99(t), t.max, 100.0 * t.sum / frameSum);
 		}
+		if (g_perfHookFrames)
+			Log("perf timing:   readability in the anim hook: %.1f working-set queries, %.2f VirtualQuery a frame",
+			    static_cast<double>(g_perfWsQueries) / g_perfHookFrames, static_cast<double>(g_perfVqCalls) / g_perfHookFrames);
+		g_perfWsQueries = g_perfVqCalls = g_perfHookFrames = 0;
 		for (PerfTimer &t : g_perfTimers)
 			t.n = 0, t.sum = t.max = 0, memset(t.hist, 0, sizeof(t.hist));
 		s_start = now;
@@ -2408,6 +2413,8 @@ namespace
 	void AfterViewWeaponAnim(uint8_t *ps, uint8_t *vm)
 	{
 		g_vmPsLast = ps;
+		HotScope hot;
+		const uint32_t ws0 = t_wsQueries, vq0 = t_vqCalls;
 		double start = NowSeconds();
 		PerfTimingFrame(start);
 		PerfScope all(kPtAnimHook);
@@ -2484,12 +2491,24 @@ namespace
 		}
 		if (g_afterAnimLast && ps)
 			g_afterAnimLast(ps);
+		g_perfWsQueries += t_wsQueries - ws0, g_perfVqCalls += t_vqCalls - vq0, g_perfHookFrames++;
 		double ms = (NowSeconds() - start) * 1000.0;
-		static int s_slowLogged;
+		// The first 20 slow frames one by one, then a summary every 10 s while they go on (a sustained cost stays in the
+		// log without perf_timing; it used to fall silent after 20)
+		static int s_slowLogged, s_slowCount;
+		static double s_slowWorst, s_slowNext;
 		if (ms > 1.0 && s_slowLogged < 20)
 		{
 			s_slowLogged++;
 			Log("additive: slow frame: %.2f ms in the hook (frame %d)", ms, s_frames);
+			s_slowNext = start + 10.0;
+		}
+		else if (ms > 1.0)
+			s_slowCount++, s_slowWorst = ms > s_slowWorst ? ms : s_slowWorst;
+		if (s_slowCount && start >= s_slowNext)
+		{
+			Log("additive: %d slow frame(s) (over 1 ms in the hook) in the last 10 s, worst %.2f ms", s_slowCount, s_slowWorst);
+			s_slowCount = 0, s_slowWorst = 0, s_slowNext = start + 10.0;
 		}
 	}
 
@@ -2662,6 +2681,7 @@ namespace
 	}
 	void GunHookWork(void *cg, float *placement, float *ang)
 	{
+		HotScope hot;
 		PerfScope all(kPtGunHook);
 		if (WopLive())
 		{
@@ -2712,6 +2732,7 @@ namespace
 	AnglesToAxisFn g_viewAnglesToAxis;
 	void ViewAxisHook(float *angles, float *axis)
 	{
+		HotScope hot;
 		bool live;
 		{
 			PerfScope t(kPtViewHook);
