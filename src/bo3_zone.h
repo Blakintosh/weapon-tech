@@ -165,8 +165,54 @@ namespace
 	const Build *g_build;
 	bool g_routeInstalled;
 
+	// Hot-path tripwire. The per-frame hooks mark their span (HotScope). VirtualQuery inside one costs milliseconds on
+	// BO3's memory (the 2026-10 mw_layers regression: 13 ms a frame, unnoticed until the FPS fell), so each site that
+	// reaches it from a hook is logged once with its call stack, whatever perf_timing says. The per-thread counts feed
+	// perf_timing's per-frame readability line.
+	thread_local int t_hot;
+	thread_local uint32_t t_wsQueries, t_vqCalls;
+	struct HotScope
+	{
+		HotScope() { t_hot++; }
+		~HotScope() { t_hot--; }
+	};
+	__declspec(noinline) void HotVirtualQuery()
+	{
+		t_vqCalls++;
+		if (!t_hot)
+			return;
+		static uintptr_t s_sites[16];
+		static int s_n;
+		void *frames[5] = {};
+		const USHORT got = RtlCaptureStackBackTrace(2, 5, frames, nullptr);  // past this and the Readable it was called from
+		static uintptr_t s_self = [] {
+			HMODULE m = nullptr;
+			GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+			                   reinterpret_cast<LPCSTR>(&HotVirtualQuery), &m);
+			return reinterpret_cast<uintptr_t>(m);
+		}();
+		const uintptr_t site = got ? reinterpret_cast<uintptr_t>(frames[0]) : 0;
+		for (int i = 0; i < s_n; i++)
+			if (s_sites[i] == site)
+				return;
+		if (s_n >= 16)
+			return;
+		s_sites[s_n++] = site;
+		char txt[160];
+		int n = 0;
+		txt[0] = 0;
+		for (USHORT i = 0; i < got && n < static_cast<int>(sizeof(txt)) - 24; i++)
+		{
+			const uintptr_t a = reinterpret_cast<uintptr_t>(frames[i]);
+			n += snprintf(txt + n, sizeof(txt) - n, "%s%s+%llX", i ? " <- " : "", a >= s_self && a - s_self < 0x1000000 ? "wt" : "?",
+			              static_cast<unsigned long long>(a >= s_self ? a - s_self : a));
+		}
+		Log("perf: SLOW PATH: VirtualQuery inside a per-frame hook (ms each here), from %s; logged once per site", txt);
+	}
+
 	bool Readable(const void *p, size_t n)
 	{
+		HotVirtualQuery();
 		MEMORY_BASIC_INFORMATION mbi;
 		if (!VirtualQuery(p, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
 			return false;
@@ -183,6 +229,7 @@ namespace
 	size_t ResidentSpan(const void *p)
 	{
 		const uintptr_t page = reinterpret_cast<uintptr_t>(p) & ~static_cast<uintptr_t>(0xFFF);
+		t_wsQueries++;
 		PSAPI_WORKING_SET_EX_INFORMATION ws[2] = {};
 		ws[0].VirtualAddress = reinterpret_cast<void *>(page);
 		ws[1].VirtualAddress = reinterpret_cast<void *>(page + 0x1000);
@@ -210,6 +257,7 @@ namespace
 		PSAPI_WORKING_SET_EX_INFORMATION ws[32] = {};
 		if (last < first || pages > 32)
 			return false;
+		t_wsQueries++;
 		for (size_t i = 0; i < pages; i++)
 			ws[i].VirtualAddress = reinterpret_cast<void *>(first + (i << 12));
 		if (!K32QueryWorkingSetEx(GetCurrentProcess(), ws, static_cast<DWORD>(sizeof(ws[0]) * pages)))
@@ -266,6 +314,7 @@ namespace
 			for (int i = 0; i < n; i++)
 				if (b >= r[i].lo && b < r[i].hi)
 					return r[i].ok ? static_cast<size_t>(r[i].hi - b) : 0;
+			HotVirtualQuery();
 			MEMORY_BASIC_INFORMATION mbi;
 			if (!VirtualQuery(p, &mbi, sizeof(mbi)))
 				return 0;
