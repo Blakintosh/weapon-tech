@@ -1,0 +1,88 @@
+diff --git a/src/bo3_additive.h b/src/bo3_additive.h
+index 9dbc7ea..db4d0a9 100644
+--- a/src/bo3_additive.h
++++ b/src/bo3_additive.h
+@@ -1705,12 +1705,16 @@ namespace
+ 			if (frame > 0.2f)
+ 				frame = 0.2f;
+ 			float a = ads < 0 ? 0 : ads > 1 ? 1 : ads;
++			static bool s_wasLive;
++			{
++				const float *kk = reinterpret_cast<const float *>(ps - kCgPredictedPsOffset + kCgKickAngles);
++				HotLog("SIMCMP cgkick before=%.9g,%.9g", kk[0], kk[1]);
++			}
+ 			if (w.hasSpring[0])
+ 			{
+ 				Iw8KickAdvance(w.viewKick, w.springs[0][a > 0.5f ? 1 : 0], frame * 1000.0f);
+ 				// Only while our spring is live (plus one frame to land on 0), so BO3's own uses of kickAngles
+ 				// (damage flinch) still work between bursts.
+-				static bool s_wasLive;
+ 				const Iw8KickState &k = w.viewKick;
+ 				bool live = k.angles[0] != 0 || k.angles[1] != 0 || k.vel[0] != 0 || k.vel[1] != 0 ||
+ 				            g_wopDebug[4][0] != 0 || g_wopDebug[4][1] != 0;
+@@ -1735,6 +1739,18 @@ namespace
+ 				g.returnSpeedCurveScale = lerp(h.returnSpeedCurveScale, d.returnSpeedCurveScale);
+ 				Iw8KickAdvanceGun(w.gunKick, g, frame);
+ 			}
++			{
++				const float *kk = reinterpret_cast<const float *>(ps - kCgPredictedPsOffset + kCgKickAngles);
++				HotLog("SIMCMP cgkick after=%.9g,%.9g live=%d", kk[0], kk[1], s_wasLive ? 1 : 0);
++			}
++			// SIMCMP instrumentation (scratch build only): every frame, full precision
++			HotLog("SIMCMP frame now=%.9f dt=%.9g ads=%.9g clip=%d sus=%d vk=%.9g,%.9g vv=%.9g,%.9g gk=%.9g,%.9g gv=%.9g,%.9g "
++			       "vo=%.9g,%.9g,%.9g va=%.9g,%.9g,%.9g wo=%.9g,%.9g,%.9g wa=%.9g,%.9g,%.9g",
++			       now, frame, ads, ClipAmmo(ps, weapon), w.sustained ? 1 : 0, w.viewKick.angles[0], w.viewKick.angles[1],
++			       w.viewKick.vel[0], w.viewKick.vel[1], w.gunKick.angles[0], w.gunKick.angles[1], w.gunKick.vel[0],
++			       w.gunKick.vel[1], w.viewOrigin[0], w.viewOrigin[1], w.viewOrigin[2], w.viewAngles[0], w.viewAngles[1],
++			       w.viewAngles[2], w.weaponOrigin[0], w.weaponOrigin[1], w.weaponOrigin[2], w.weaponAngles[0],
++			       w.weaponAngles[1], w.weaponAngles[2]);
+ 			static double s_next;
+ 			if (g_hotLog && w.sustained && now > s_next)
+ 			{
+@@ -2575,6 +2591,7 @@ namespace
+ 	void GunHookWork(void *cg, float *placement, float *ang)
+ 	{
+ 		PerfScope all(kPtGunHook);
++		const float simcmpAng[3] = {ang[0], ang[1], ang[2]}, simcmpOrg[3] = {placement[4], placement[5], placement[6]};
+ 		if (WopLive())
+ 		{
+ 			for (int i = 0; i < 3; i++)
+@@ -2611,6 +2628,10 @@ namespace
+ 				ang[i] += g_wopDebug[3][i];
+ 				placement[4 + i] += g_wopDebug[2][i];
+ 			}
++			// SIMCMP instrumentation (scratch build only): what the gun hook added this frame
++			HotLog("SIMCMP gun now=%.9f dAng=%.9g,%.9g,%.9g dOrg=%.9g,%.9g,%.9g", GameNow(), ang[0] - simcmpAng[0],
++			       ang[1] - simcmpAng[1], ang[2] - simcmpAng[2], placement[4] - simcmpOrg[0], placement[5] - simcmpOrg[1],
++			       placement[6] - simcmpOrg[2]);
+ 		}
+ 		// MW19 sway (bo3_sway.h): its own gate (the held weapon has sway lines), independent of the WOPs
+ 		PerfScope t(kPtSway);
+@@ -2630,6 +2651,7 @@ namespace
+ 			live = WopLive();
+ 			if (live)
+ 			{
++				HotLog("SIMCMP viewin site=%p in=%.9g,%.9g,%.9g", (void *)angles, angles[0], angles[1], angles[2]);
+ 				const float py = CamShake(*g_wopHeld, 0), roll = CamShake(*g_wopHeld, 1);  // cam_shake=
+ 				float pitch = g_wopHeld->viewAngles[0] * py;
+ 				if (CamPitchUp(*g_wopHeld))
+@@ -2653,6 +2675,8 @@ namespace
+ 				o[i] = g_wopHeld->viewOrigin[i] * os + g_wopDebug[0][i];
+ 			for (int j = 0; j < 3; j++)
+ 				org[j] += o[0] * axis[j] + o[1] * axis[3 + j] + o[2] * axis[6 + j];
++			HotLog("SIMCMP view site=%p out=%.9g,%.9g,%.9g o=%.9g,%.9g,%.9g", (void *)angles, angles[0], angles[1], angles[2], o[0],
++			       o[1], o[2]);
+ 		}
+ 	}
+ 
+@@ -2738,6 +2762,10 @@ namespace
+ 		if (shot <= 3 || shot % 10 == 0)
+ 			HotLog("additive: kick shot %d ads %.2f view vel (%.1f %.1f) gun vel (%.1f %.1f)", shot, ads, w->viewKick.vel[0],
+ 			    w->viewKick.vel[1], w->gunKick.vel[0], w->gunKick.vel[1]);
++		// SIMCMP instrumentation (scratch build only): every shot, full precision
++		HotLog("SIMCMP shot now=%.9f shot=%d ads=%.9g kav=%d gs=%d view=%.9g,%.9g gun=%.9g,%.9g seed=%08x", now, shot, ads,
++		       kickAVel ? 1 : 0, gunSpeed ? 1 : 0, w->viewKick.vel[0], w->viewKick.vel[1], w->gunKick.vel[0], w->gunKick.vel[1],
++		       w->kickSeed);
+ 	}
+ 
+ 	void InstallRecoilHooks()

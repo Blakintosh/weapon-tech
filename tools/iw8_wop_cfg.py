@@ -1,11 +1,15 @@
 # Converts an IW8 (MW2019) weapon def dump's weapon offset patterns into bo3_additive.cfg lines.
-# Usage: python iw8_wop_cfg.py <iw8 weapon .json> <bo3 weapon name> [fire time ms] [--sway] [--gdt] [--wop]
+# Usage: python iw8_wop_cfg.py <iw8 weapon .json> <bo3 weapon name> [fire time ms] [--sway] [--gdt] [--wop] [--apex] [--rows]
 #                              [--att <attachment .json>]... [--idle <iw8_advidle.json>]
 #   (no flag)  the wop_* lines, as before
 #   --sway     the sway_* lines (bo3_sway.h): advanced hip sway, advanced idle, stance pivots, ADS gun bob
 #   --gdt      the phase-1 BO3 GDT key/values (ADS sway, move/strafe/stance offsets and rates, adsViewBobMult,
 #              swayMaxAngle 0 when sway_adv is emitted, hip/adsIdleAmount 0 when sway_idle is emitted)
 #   --wop      the wop_* lines too, when combined with --sway / --gdt
+#   --apex     the same data as the .gdtx keys Apex stores (wtKick1.., wtWop1.., wtSpringViewHip, wtTilt, ...): a
+#              [weapon:<name>] block to paste into the weapon's section; with --sway the wtSway* keys too
+#   --rows     the bare stored row values, one per line, headed by a comment naming the Apex table (Kick, Offset
+#              patterns): select a table in Apex and paste
 #   --att      merges an attachment's swaySettings where it has overrideHip / overrideAds (-1 = inherit); only for
 #              attachments the BO3 model actually has (a baked-in optic or stock)
 #   --idle     AdvancedIdleSettings re-read from the game data (an iw8_advidle.json: {<weapon stem>: record});
@@ -96,6 +100,69 @@ def wop_lines(top, name, src, fire_ms=None):
           PATTERNS.index(pt['patternType']), TARGETS.index(pt['transformType']), g(pt['frequency']), g(pt['blendTime']),
           g(m['X']), g(m['Y']), g(m['Z']), g(pt['hipScale']), g(pt['rotationOffset']), g(pt['fullAutoScale']),
           pt['fullAutoBullets'], g(pt['fullAutoDecay']), pt['kickOrSnapDecayIndex'], pt['patternKey']))
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------- Apex
+# The cfg lines above are the single source: each is re-keyed to its stored key (wt_cfgv2.h kWtcTails / composites;
+# docs/CONFIG_REFERENCE.md '[weapon:<name>]'), so the Apex form can't drift from the default output.
+APEX_FIXED = {'wop_weapon': 'wtFireTimeMs', 'wop_kickpct': 'wtKickPct', 'wop_tilt': 'wtTilt', 'sway_adv': 'wtSwayAdv',
+              'sway_advgun': 'wtSwayAdvGun', 'sway_advfire': 'wtSwayAdvFire', 'sway_idlemisc': 'wtSwayIdleMisc',
+              'sway_stance': 'wtSwayStance', 'sway_adsbob': 'wtSwayAdsBob'}
+APEX_CURVE = ['wtWopCurveHoldSlow', 'wtWopCurveHoldFast', 'wtWopCurveKick', 'wtWopCurveSnapDecay', 'wtWopCurveAds',
+              'wtWopCurveAlwaysOn']
+APEX_SPRING = {(0, 0): 'wtSpringViewHip', (0, 1): 'wtSpringViewAds', (1, 0): 'wtSpringGunHip', (1, 1): 'wtSpringGunAds'}
+APEX_MAX = {'wtKick': 24, 'wtWop': 16}  # the numbered tables' limits (wt_cfgv2.h)
+
+
+def apex_pairs(lines, name):
+    """[(stored key, value)] for cfg lines of one weapon, in line order; # comment lines are dropped."""
+    out, n = [], {'wtKick': 0, 'wtWop': 0}
+    for ln in lines:
+        if ln.startswith('#'):
+            continue
+        key, _, rest = ln.partition('=')
+        w, _, v = rest.partition(',')
+        assert w == name, ln
+        if key in APEX_FIXED:
+            out.append((APEX_FIXED[key], v))
+        elif key in ('wop_kick', 'wop'):
+            t = 'wtKick' if key == 'wop_kick' else 'wtWop'
+            n[t] += 1
+            out.append(('%s%d' % (t, n[t]), v))
+        elif key == 'wop_curve':
+            i, _, v = v.partition(',')
+            out.append((APEX_CURVE[int(i)], v))
+        elif key == 'wop_spring':
+            gun, ads, v = v.split(',', 2)
+            out.append((APEX_SPRING[int(gun), int(ads)], v))
+        elif key == 'sway_idle':
+            i, _, v = v.partition(',')
+            out.append(('wtSwayIdle%s' % i, v))
+        elif key == 'wop_kickreturn':
+            f = v.split(',')
+            out += [('wtKickReturn', 'on' if f[0] == '1' else 'off'), ('wtKickMaintain', f[1]),
+                    ('wtKickNoDampening', 'on' if f[2] == '1' else 'off')]
+        else:
+            raise ValueError('no stored key for %s' % key)
+    for t, cap in APEX_MAX.items():
+        if n[t] > cap:
+            raise ValueError('%d %s rows: Apex stores at most %d' % (n[t], t, cap))
+    return out
+
+
+def apex_block(lines, name, src):
+    out = ['# %s from %s: paste into the Apex weapon section / weapon_tech.cfg' % (name, src), '[weapon:%s]' % name]
+    return out + ['%s = %s' % kv for kv in apex_pairs(lines, name)]
+
+
+def apex_rows(lines, name):
+    """The Kick and Offset patterns tables as bare stored rows, one per line."""
+    out = []
+    for title, prefix in (('Kick', 'wtKick'), ('Offset patterns', 'wtWop')):
+        rows = [v for k, v in apex_pairs(lines, name) if k[:len(prefix)] == prefix and k[len(prefix):].isdigit()]
+        if rows:
+            out += ['# %s table (%s1..%s%d): %s' % (title, prefix, prefix, len(rows), name)] + rows
     return out
 
 
@@ -283,9 +350,9 @@ def _gdt_values(top, att_tops, adv_on, idle_on):
 def main(argv):
     if len(argv) < 2 or argv[0] in ('-h', '--help'):
         with open(__file__, encoding='utf-8') as f:
-            print(''.join(l[2:] for l in f.readlines()[:17] if l.startswith('#')), end='')
+            print(''.join(l[2:] for l in f.readlines()[:23] if l.startswith('#')), end='')
         return
-    flags = {a for a in argv if a in ('--sway', '--gdt', '--wop')}
+    flags = {a for a in argv if a in ('--sway', '--gdt', '--wop', '--apex', '--rows')}
     args, atts, idle_path, i = [], [], None, 0
     rest = [a for a in argv if a not in flags]
     while i < len(rest):
@@ -299,11 +366,19 @@ def main(argv):
     top = json.load(open(src, encoding='utf-8'))
     att_tops = [json.load(open(a, encoding='utf-8')) for a in atts]
     stem = os.path.splitext(os.path.basename(src))[0]
-    if not flags or '--wop' in flags:
-        print('\n'.join(wop_lines(top, name, src, args[2] if len(args) > 2 else None)))
+    apex = '--apex' in flags or '--rows' in flags
+    wop = wop_lines(top, name, src, args[2] if len(args) > 2 else None)
+    if not apex and (not flags or '--wop' in flags):
+        print('\n'.join(wop))
     info = None
     if '--sway' in flags or '--gdt' in flags:
         lines, info = sway_lines(top, name, att_tops, idle_path, stem)
+    if apex:
+        if '--rows' in flags:
+            print('\n'.join(apex_rows(wop, name)))
+        if '--apex' in flags:
+            print('\n'.join(apex_block(wop + (lines if '--sway' in flags else []), name, os.path.basename(src))))
+        return
     if '--sway' in flags:
         print('# %s sway from %s' % (name, os.path.basename(src)))
         print('\n'.join(lines))
