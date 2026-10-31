@@ -8,14 +8,18 @@
 // The layer: an additive root of ours (bo3_vmnodes.h root pool: a child of node 0 after the dummy 197) over one leaf, the
 // gun's sprint loop as a delta from its idle (tools/gen_sprint_additive.py: frame 0 = the idle, frames 1..N = the baked
 // sprint loop, GDT type additive: it plays back as sprint - idle = MW's offset + cycle).
-//   weight = the rechamber node's own weight x the sprint factor. The engine crossfades sprint loop -> rechamber -> sprint
-//            loop, so base (1 - a) S + a R plus a (S - I) is S + a (R - I): no pop either way.
+//   weight = the rechamber node's own weight x the sprint factor x the ADS fade. The engine crossfades sprint loop -> rechamber -> sprint
+//            loop, so base (1 - a) S + a R plus a (S - I) is S + a (R - I): no pop either way. The ADS fade is MW's
+//            UpdateMovementAnimWeightRoot: 1 - clamp((ads - start) / (end - start)), from adsMovementAnimLerpStart/End,
+//            so a bolt cycled (partly) in ADS gets no sprint pose (docs/research/IW8_SPRINT_RECHAMBER.md).
 //   phase  = the sprint loop node's (73, or 76 for the empty one) time while it plays, run on at the loop's own rate while
 //            the rechamber plays, and handed back to that node when it starts again, so the cycle carries through.
 //
 // Config (flat lines, read at start):
-//   sprint_layer=<weapon>,<additive xanim>[,<weight>]   the gun's sprint-pose additive (weight default 1); a gun without
-//                                                      a line takes its wop_alias source's
+//   sprint_layer=<weapon>,<additive xanim>[,<weight>[,<ads start>,<ads end>]]
+//                                                      the gun's sprint-pose additive (weight default 1; the layer fades
+//                                                      out as the ADS fraction goes start -> end, default 0 -> 1); a gun
+//                                                      without a line takes its wop_alias source's
 //   sprint_layer_debug=1                               bind lines and a 2 Hz trace while sprinting
 #pragma once
 
@@ -30,7 +34,7 @@ namespace
 	struct SlyGun
 	{
 		char weapon[64], xanim[96];
-		float weight;
+		float weight, adsStart, adsEnd;
 	};
 	SlyGun g_slyGuns[kSlyMaxGuns];
 	int g_slyCount;
@@ -47,8 +51,8 @@ namespace
 			return (g_slyDebug = v != 0), true;
 		if (strncmp(line, "sprint_layer=", 13) != 0)
 			return false;
-		char f[3][96] = {};
-		const int n = SlotSplit(line + 13, f, 3);
+		char f[5][96] = {};
+		const int n = SlotSplit(line + 13, f, 5);
 		if (n < 2 || !f[0][0] || !f[1][0])
 			return false;
 		SlyGun *g = nullptr;
@@ -64,6 +68,8 @@ namespace
 		strcpy_s(g->weapon, f[0]);
 		strcpy_s(g->xanim, f[1]);
 		g->weight = n >= 3 && f[2][0] ? static_cast<float>(atof(f[2])) : 1.0f;
+		g->adsStart = n >= 4 && f[3][0] ? static_cast<float>(atof(f[3])) : 0.0f;
+		g->adsEnd = n >= 5 && f[4][0] ? static_cast<float>(atof(f[4])) : 1.0f;
 		if (g_slyRootIdx < 0)
 			g_slyRootIdx = VnClaimRoot();
 		VnRequire(kVnPoolSprint, 1);
@@ -231,7 +237,11 @@ namespace
 		}
 		f.lastLoopW = loopW < 0 ? 0 : loopW;
 
-		const float target = f.gun->weight * f.sprint * (f.handoff ? 1.0f - (inW > 1 ? 1 : inW) : rechW);
+		// MW's ADS fade (UpdateMovementAnimWeightRoot): start >= end is a step at start, as there
+		const float ads = Clamp01(*reinterpret_cast<float *>(ps + kPsAdsFraction));
+		const float span = f.gun->adsEnd - f.gun->adsStart;
+		const float adsW = span > 0 ? 1.0f - Clamp01((ads - f.gun->adsStart) / span) : ads < f.gun->adsStart ? 1.0f : 0.0f;
+		const float target = f.gun->weight * f.sprint * adsW * (f.handoff ? 1.0f - (inW > 1 ? 1 : inW) : rechW);
 		f.w = target;
 		auto setGoal = Engine().setGoal;
 		setGoal(dobj, R, f.w < 0.001f ? 0.0f : f.w, 0.0f, 1.0f, 0, 0, 0);
@@ -241,10 +251,10 @@ namespace
 		if (g_slyDebug && (state != f.lastState || f.handoff || (sprinting && now >= f.nextTrace)))
 		{
 			f.nextTrace = now + 0.5;
-			Log("sprint_layer: trace state %d playing %d sprint %d pmf %llx | rech node %u w %.2f | loop node %u w %.2f t %.3f | layer w %.2f phase %.3f "
+			Log("sprint_layer: trace state %d playing %d sprint %d pmf %llx | rech node %u w %.2f | loop node %u w %.2f t %.3f | ads %.2f | layer w %.2f phase %.3f "
 			    "(root %.2f leaf %.2f)%s",
 			    state, *reinterpret_cast<int32_t *>(vm + kVmRightAnim), sprintState, static_cast<unsigned long long>(*reinterpret_cast<uint64_t *>(ps + 0x10)), f.rechNode, rechW, loopNode,
-			    loopW, loopT, f.w, f.phase, SlyInfoF(tree, R, 0x20), SlyInfoF(tree, L, 0x20), f.handoff ? " handoff" : "");
+			    loopW, loopT, ads, f.w, f.phase, SlyInfoF(tree, R, 0x20), SlyInfoF(tree, L, 0x20), f.handoff ? " handoff" : "");
 		}
 		f.lastState = state;
 	}
@@ -263,6 +273,7 @@ namespace
 		IkAddAdditiveRoot(SlyRoot());  // the sprint pose moves the arms: no IK calibration under it
 		Log("sprint_layer: on for %d gun(s); additive root %u, leaf %u", g_slyCount, SlyRoot(), SlyLeaf());
 		for (int i = 0; i < g_slyCount; i++)
-			Log("sprint_layer:   %s: %s x %.2f", g_slyGuns[i].weapon, g_slyGuns[i].xanim, g_slyGuns[i].weight);
+			Log("sprint_layer:   %s: %s x %.2f, ADS fade %.2f -> %.2f", g_slyGuns[i].weapon, g_slyGuns[i].xanim, g_slyGuns[i].weight,
+			    g_slyGuns[i].adsStart, g_slyGuns[i].adsEnd);
 	}
 }

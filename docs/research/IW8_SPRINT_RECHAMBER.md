@@ -85,11 +85,11 @@ delay. Holding ADS through a sniper's bolt keeps it off for the whole rechamber.
 
 ## 4. What this means for weapon_tech
 
-`bo3_sprintlayer.h` gates on "sprinting" (pm flag 0x20 or ps+0x8C state 11-13) times the rechamber node's weight. To
-match MW more closely:
+`bo3_sprintlayer.h` gates on "sprinting" (pm flag 0x20 or ps+0x8C state 11-13) times the rechamber node's weight.
 
-- **Fade with ADS.** Scale the layer weight by `1 - ADS fraction` (ps+0x2FC in BO3). Without this, a BO3 sniper
-  that rechambers while still partly in ADS gets a sprint pose MW wouldn't show.
+- **Fade with ADS (done).** The layer weight is scaled by MW's ADS fade from ps+0x2FC, with `<ads start>,<ads end>`
+  per gun on the `sprint_layer=` line (default 0 -> 1). In the harness, BO3 drops ADS as soon as the sprint starts, so
+  in practice this only matters while ADS is still fading out.
 - **The rest is BO3's own sprint resume.** Whether BO3 restarts the sprint mid-rechamber (sprint held, attack and ADS
   released) decides whether the layer has anything to show. Check that in game on a bolt sniper vs a pump shotgun
   before adding anything like MW's `sprintRestoreDelay` [?].

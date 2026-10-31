@@ -791,14 +791,15 @@ sprint pose there too.
 
 | Key | Format | Default | Notes |
 |---|---|---|---|
-| `sprint_layer=` | `<weapon>,<additive xanim>[,<weight>]` | none | The gun's sprint-pose additive (`tools/gen_sprint_additive.py`: frame 0 = the idle, then the sprint loop; GDT `"type" "additive"`). A gun without a line takes its `wop_alias` source's. In `[sprint_layer]`, short keys get the `sprint_layer_` prefix. |
+| `sprint_layer=` | `<weapon>,<additive xanim>[,<weight>[,<ads start>,<ads end>]]` | none | The gun's sprint-pose additive (`tools/gen_sprint_additive.py`: frame 0 = the idle, then the sprint loop; GDT `"type" "additive"`). The layer fades out as the ADS fraction goes from `<ads start>` to `<ads end>` (default 0 → 1; MW's `adsMovementAnimLerpStart/End`; start ≥ end cuts it at start). A gun without a line takes its `wop_alias` source's. In `[sprint_layer]`, short keys get the `sprint_layer_` prefix. |
 | `sprint_layer_debug=` | `0\|1` | 0 | Bind lines and a 2 Hz trace while sprinting (every frame on the way back into the sprint). |
 | `anim_debug=` | `0\|1` | 0 | **Live.** Logs the viewmodel tree's live nodes: node, clip (or `blend n` / `add n`), weight, time. On every change of the set of nodes above weight 0.001, and at 4 Hz while anything other than the idle plays. `anim_debug_all=1` also lists nodes at weight 0 that still have an info. |
 
 How it works (client only):
 - An additive root of ours (node 198: a child of node 0, after the dummy 197) holds one leaf, the sprint additive.
-- **Weight:** the rechamber node's own weight times a sprint factor (0.15 s fade). The engine crossfades sprint loop →
-  rechamber → sprint, so the base (1 − a) S + a R plus a (S − I) is S + a (R − I), with no pop.
+- **Weight:** the rechamber node's own weight times a sprint factor (0.15 s fade) times the ADS fade. The engine
+  crossfades sprint loop → rechamber → sprint, so the base (1 − a) S + a R plus a (S − I) is S + a (R − I), with no
+  pop. The ADS fade is MW's: a bolt cycled in ADS gets no sprint pose (docs/research/IW8_SPRINT_RECHAMBER.md).
 - **Phase:** the cycle carries on from the sprint loop's phase.
 - **The way back:** a rechamber that ends mid-sprint goes idle (weapon state 58), then sprint in (59), then the loop.
   The layer stays on over the idle (idle + (S − I) = the sprint pose). sprint in is set to its last frame (the sprint
