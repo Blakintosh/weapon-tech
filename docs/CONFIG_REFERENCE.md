@@ -385,9 +385,11 @@ start"). The weight per hand is the anim-weighted average over the playing base 
 (section 19) and calibrates only while a pose layer is fully on or absent.
 
 BO3 builds only the bones a skeleton pass asks for, and nothing asks for `tag_ik_loc_*`; the IK'd viewmodel's passes
-ask for the arm chains and the targets (before this, IK never solved in Karelia: `ik_debug` showed `calibrated 0`).
-A pass whose locator is more than 12 units from the wrist (a pass in another space) is neither calibrated on nor
-solved. The calibration (taken on a frame with no additive weight, so in Karelia usually ADS) is kept across a rig
+ask for the arm chains and the targets, each with its ancestors as BO3's own requests do (asked for alone, a bone is
+built from whatever its unbuilt parent's slot held in that frame's buffer: the arm broke and jittered on tag-query
+passes, `ik_debug` showed a pre-IK slip of 5 to 2000+). The IK's weight also fades in over the first 0.1 of additive
+weight, so an additive fading in or out (ADS, idle_active, sway) doesn't snap the hand. A pass whose locator is more
+than 12 units from the wrist is still neither calibrated on nor solved. The calibration (taken on a frame with no additive weight, so in Karelia usually ADS) is kept across a rig
 rebuild, such as a reload's mag model, while the variant and its wrist and locator bones are the same. It is taken
 only:
 

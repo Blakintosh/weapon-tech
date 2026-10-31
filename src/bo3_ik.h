@@ -482,6 +482,8 @@ namespace
 		}
 		if (FeatOff(kFtIk))  // [features] ik = off: stays off
 			IkResetConfig();
+		else if (FeatOn(kFtIk))  // [features] ik = on is the enable (the reset above cleared it)
+			g_ikEnable = true;
 		Log("ik: live: ik_enable %d, %d weapon line(s), %d ik_notes line(s), %d alias(es), blend %.2f, always %d, debug %d%s",
 		    g_ikEnable, g_ikWeaponCount, g_ikNotesCfgCount, g_ikAliasCount, g_ikBlend, g_ikAlways, g_ikDebug,
 		    g_ikHooked ? "" : " (hooks not in: needs ik= lines at game start)");
@@ -503,6 +505,11 @@ namespace
 		int16_t numBones;
 		uint32_t tagId[2];  // the targets it was built for (ik_tag=)
 		IkHandRig hand[2];
+		// The bones every skeleton pass must also build: each ok hand's shoulder, elbow, wrist and target WITH their
+		// ancestors (partBits order). DObjCalcSkel marks every requested bone calculated but builds each from its parent's
+		// mat in the pass's buffer, so a bone asked for without its parents is built from whatever that per-frame buffer
+		// held (the wrist read 5000+ units from its locator), and the later full pass then keeps that broken arm.
+		uint32_t needBits[12];
 	};
 	IkRig g_ikRigs[2];  // double buffered: the skel hook may be reading one on another thread while the other is built
 	std::atomic<IkRig *> g_ikRig{nullptr};
@@ -710,8 +717,15 @@ namespace
 		if (numBones <= 0 || numBones > kIkMaxBones || !IkBuildParents(dobj, numBones, parent))
 			Log("ik: viewmodel DObj %p (%d bones): couldn't read its models; IK off for it", dobj, numBones);
 		else
+		{
 			for (int h = 0; h < 2; h++)
 				IkBuildHand(dobj, parent, numBones, h, r.hand[h]);
+			for (const IkHandRig &hr : r.hand)
+				if (hr.ok)
+					for (int b : {static_cast<int>(hr.s), static_cast<int>(hr.e), static_cast<int>(hr.w), static_cast<int>(hr.t)})
+						for (int p = b, depth = 0; p >= 0 && p < numBones && depth < 64; p = parent[p], depth++)
+							r.needBits[p >> 5] |= 0x80000000u >> (p & 31);
+		}
 		Log("ik: rig for DObj %p, %d bones: left %s (%d arm bones, wrist %d, loc %d), right %s (%d, wrist %d, loc %d)", dobj,
 		    numBones, r.hand[0].ok ? "ok" : "off", r.hand[0].n, r.hand[0].w, r.hand[0].t, r.hand[1].ok ? "ok" : "off", r.hand[1].n,
 		    r.hand[1].w, r.hand[1].t);
@@ -1152,6 +1166,10 @@ namespace
 	// grip) or a frame mid-switch; that hand stays uncalibrated and IK leaves it alone.
 	constexpr float kIkMaxCalSnap = 4.0f;
 	constexpr float kIkSlipFull = 3.0f, kIkSlipNone = 6.0f;  // the solve's weight by pre-IK slip: full up to 3, none from 6
+	// The solve's weight by additive weight: full from 0.1. The drift it mends comes from the additives, so it is small
+	// below that; a hard switch at 0 snapped the hand by the calibration's error whenever an additive faded in or out
+	// (ADS in / out, idle_active, the sway's layers while panning).
+	constexpr float kIkAddFull = 0.1f;
 	inline bool IkCalculated(const uint8_t *dobj, int b)
 	{
 		return (reinterpret_cast<const uint32_t *>(dobj + kDObjSkelBits)[b >> 5] & (0x80000000u >> (b & 31))) != 0;
@@ -1272,7 +1290,8 @@ namespace
 			// The IK mends the drift BO3's per-bone additives put between hand and gun (0.3-2.5 in Karelia's sprints); further,
 			// the clip moves the hand on purpose (a pistol's support hand in the sprint) and IK fades out over
 			// kIkSlipFull..kIkSlipNone instead of dragging it back.
-			const float wEff = weight * IkClamp((kIkSlipNone - st.slip) / (kIkSlipNone - kIkSlipFull), 0.0f, 1.0f);
+			const float wEff = weight * IkClamp((kIkSlipNone - st.slip) / (kIkSlipNone - kIkSlipFull), 0.0f, 1.0f) *
+			                   (g_ikAlways ? 1.0f : IkClamp(add / kIkAddFull, 0.0f, 1.0f));
 			if (wEff <= 1e-3f)
 				continue;
 			const IkV3 Tb = W + (T - W) * wEff;
@@ -1309,16 +1328,14 @@ namespace
 	uint64_t IkCalcSkelHook(void *obj, uint32_t *partBits, float *origin)
 	{
 		// A pass builds only the bones it asks for, and nothing asks for tag_ik_loc_* (no mesh or effect hangs off them):
-		// the IK'd viewmodel's passes ask for the hands' chains and targets too. Set in the caller's own bits (same bit
-		// order as the calculated bits, +0xC8): a substituted copy loses what the engine writes back into them, and the
-		// next gun's viewmodel came up without its models.
+		// the IK'd viewmodel's passes ask for the hands' chains and targets too, with their ancestors (IkRig::needBits),
+		// as the engine's own requests do (0x1423F56D0). Set in the caller's own bits (same bit order as the calculated
+		// bits, +0xC8): a substituted copy loses what the engine writes back into them, and the next gun's viewmodel came
+		// up without its models.
 		if (partBits && obj == g_ikDObj.load(std::memory_order_relaxed))
 			if (const IkRig *rig = g_ikRig.load(std::memory_order_acquire); rig && rig->dobj == obj && rig->numBones > 0)
-				for (const IkHandRig &hr : rig->hand)
-					if (hr.ok)
-						for (int b : {static_cast<int>(hr.s), static_cast<int>(hr.e), static_cast<int>(hr.w), static_cast<int>(hr.t)})
-							if (b >= 0 && b < rig->numBones)
-								partBits[b >> 5] |= 0x80000000u >> (b & 31);
+				for (int k = 0; k < 12; k++)
+					partBits[k] |= rig->needBits[k];
 		const uint64_t r = g_ikCalcSkel(obj, partBits, origin);
 		if (g_ikDebug)
 			g_ikSkelCalls.fetch_add(1, std::memory_order_relaxed), g_ikSkelHits.fetch_add(obj == g_ikDObj.load(std::memory_order_relaxed), std::memory_order_relaxed);
