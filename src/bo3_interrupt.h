@@ -386,18 +386,16 @@ namespace
 			return nullptr;
 		ReadCache rc;
 		const size_t want = strlen(name) + 1;
-		for (int i = 0; i < p.itemCount; i++)
-		{
-			const uint8_t *item = p.pool + static_cast<size_t>(p.itemSize) * i;
+		const uint8_t *found = nullptr;
+		// The static array, then any slots an extended pool (engine_fixes pool.xanim=) added (bo3_assets.h).
+		ForEachPoolSlot(p, [&](uint8_t *item) {
 			const char *n = *reinterpret_cast<const char *const *>(item);
-			// Free slots hold the free-list link (a pointer into the pool) at +0.
-			if (!n || (reinterpret_cast<const uint8_t *>(n) >= p.pool &&
-			           reinterpret_cast<const uint8_t *>(n) < p.pool + static_cast<size_t>(p.itemSize) * p.itemCount))
-				continue;
-			if (rc.Readable(n, want) && _stricmp(n, name) == 0)
-				return item;
-		}
-		return nullptr;
+			// Free slots hold the free-list link (a pointer to another slot) at +0.
+			if (n && !IsPoolSlot(p, n) && rc.Readable(n, want) && _stricmp(n, name) == 0)
+				found = item;
+			return !found;
+		});
+		return found;
 	}
 
 	// Normalised time (0..1) of a note in the parts, -1 if absent. kind: kIsInterruptible, kIsStateTimerEnd, kIsFingers
