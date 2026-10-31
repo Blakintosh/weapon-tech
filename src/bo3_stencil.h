@@ -340,7 +340,7 @@ namespace
 			return r.ok && b + n <= r.hi;
 		};
 		const XAssetPool &pool = pools[kWeaponCamoType];
-		if (pool.itemSize != kWeaponCamoSize || !PlausiblePool(pool, true))
+		if (pool.itemSize != kWeaponCamoSize || !PlausiblePool(pool))
 		{
 			static bool s_said;
 			if (!s_said)
