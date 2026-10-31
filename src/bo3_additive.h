@@ -449,7 +449,7 @@ namespace
 	enum PerfSection
 	{
 		kPtAnimHook, kPtPoll, kPtAdditive, kPtAmmoHide, kPtWop, kPtLoco, kPtGunHook, kPtSway, kPtViewHook, kPtFireHook, kPtTreeBuild,
-		kPtIk, kPtIkSkel, kPtFrame, kPtSections
+		kPtIk, kPtIkSkel, kPtAddCore, kPtSlotsVm, kPtVnVm, kPtSlyVm, kPtMwlVm, kPtGestVm, kPtFrame, kPtSections
 	};
 	struct PerfTimer
 	{
@@ -462,7 +462,9 @@ namespace
 	                                       {"  ammohide"},              {"  weapon offsets + kick"}, {"  locomotion"},
 	                                       {"gun hook (ours)"},         {"  sway"},                  {"view hook (ours)"},
 	                                       {"fire hook (ours)"},        {"tree build hook"},         {"  hand IK"},
-	                                       {"IK skeleton hook (ours)"}, {"frame time"}};
+	                                       {"IK skeleton hook (ours)"}, {"    additives"},             {"    slots"},
+	                                       {"    scripted reload"},     {"    sprint_layer"},          {"    mw_layers"},
+	                                       {"    gestures"},            {"frame time"}};
 	double g_perfUsPerTick = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return 1e6 / static_cast<double>(f.QuadPart); }();
 	int64_t PerfTicks()
 	{
@@ -2429,16 +2431,34 @@ namespace
 			if (!g_additiveNamesOnly && !otherTree)  // additive_debug=names: slot names only, no weights
 			{
 				PerfScope t(kPtAdditive);
-				ApplyAdditives(ps, vm);
+				{
+					PerfScope t2(kPtAddCore);
+					ApplyAdditives(ps, vm);
+				}
 				if (g_slotsVmFrame)
+				{
+					PerfScope t2(kPtSlotsVm);
 					g_slotsVmFrame(ps, vm, game);  // the purpose-slot layers (bo3_slots.h)
+				}
 				if (g_vnVmFrame)
+				{
+					PerfScope t2(kPtVnVm);
 					g_vnVmFrame(ps, vm, game);  // scripted reload hubs (bo3_screload.h)
+				}
 				if (g_slyVmFrame)
+				{
+					PerfScope t2(kPtSlyVm);
 					g_slyVmFrame(ps, vm, game);  // the sprint pose over a rechamber (bo3_sprintlayer.h)
+				}
 				if (g_mwlVmFrame)
+				{
+					PerfScope t2(kPtMwlVm);
 					g_mwlVmFrame(ps, vm, game);  // MW additive sprints and hand poses (bo3_mwlayers.h); before IkFrame
-				GesturesVmFrame(ps, vm, game);  // gestures (bo3_gestures.h; off unless configured)
+				}
+				{
+					PerfScope t2(kPtGestVm);
+					GesturesVmFrame(ps, vm, game);  // gestures (bo3_gestures.h; off unless configured)
+				}
 			}
 			if (!otherTree)
 			{

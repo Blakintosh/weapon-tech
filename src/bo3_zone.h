@@ -198,10 +198,38 @@ namespace
 		return ok(ws[1].VirtualAttributes) ? first + 0x1000 : first;
 	}
 
-	// Readable() without the region walk when the pages are resident (VirtualQuery otherwise).
+	// True when every page of [p, p + n) is resident and readable: one working-set query for up to 32 pages (128 KB), so a
+	// span past one page (a grown viewmodel XAnim_s is 4984 bytes, a skeleton of 128+ bones 4 KB+) needs no VirtualQuery.
+	bool ResidentRange(const void *p, size_t n)
+	{
+		if (!n)
+			return true;
+		const uintptr_t first = reinterpret_cast<uintptr_t>(p) & ~static_cast<uintptr_t>(0xFFF);
+		const uintptr_t last = (reinterpret_cast<uintptr_t>(p) + n - 1) & ~static_cast<uintptr_t>(0xFFF);
+		const size_t pages = static_cast<size_t>((last - first) >> 12) + 1;
+		PSAPI_WORKING_SET_EX_INFORMATION ws[32] = {};
+		if (last < first || pages > 32)
+			return false;
+		for (size_t i = 0; i < pages; i++)
+			ws[i].VirtualAddress = reinterpret_cast<void *>(first + (i << 12));
+		if (!K32QueryWorkingSetEx(GetCurrentProcess(), ws, static_cast<DWORD>(sizeof(ws[0]) * pages)))
+			return false;
+		for (size_t i = 0; i < pages; i++)
+		{
+			const unsigned prot = static_cast<unsigned>(ws[i].VirtualAttributes.Win32Protection);
+			if (!ws[i].VirtualAttributes.Valid || !(prot & 0xEE) || (prot & 0x101))
+				return false;
+		}
+		return true;
+	}
+
+	// Readable() without the region walk when the pages are resident (VirtualQuery otherwise). Every hot-path size check
+	// must stay on the resident path: VirtualQuery here costs milliseconds (the "slow frame" note above ResidentSpan).
 	bool FastReadable(const void *p, size_t n)
 	{
-		return (n <= 0x1000 && ResidentSpan(p) >= n) || Readable(p, n);
+		if (n <= 0x1000 && ResidentSpan(p) >= n)
+			return true;
+		return (n > 0x1000 && ResidentRange(p, n)) || Readable(p, n);
 	}
 
 	// Readable() for many pointers in one pass: each VirtualQuery region is asked about once, so a walk over the weapon
@@ -226,7 +254,10 @@ namespace
 				return fast;
 			return RegionSpan(p);
 		}
-		bool Readable(const void *p, size_t len) { return (len <= 0x1000 && ResidentSpan(p) >= len) || RegionSpan(p) >= len; }
+		bool Readable(const void *p, size_t len)
+		{
+			return (len <= 0x1000 && ResidentSpan(p) >= len) || (len > 0x1000 && ResidentRange(p, len)) || RegionSpan(p) >= len;
+		}
 
 		// VirtualQuery, cached per region.
 		size_t RegionSpan(const void *p)
