@@ -94,6 +94,43 @@ delay. Holding ADS through a sniper's bolt keeps it off for the whole rechamber.
   released) decides whether the layer has anything to show. Check that in game on a bolt sniper vs a pump shotgun
   before adding anything like MW's `sprintRestoreDelay` [?].
 - A per-gun "allow" switch would be a weapon_tech invention. MW has none.
+- **Hip / ADS rechamber blend (done):** see section 5.
+
+## 5. Hip / ADS anim groups: the rechamber blends with ADS [V] (2026-11-01)
+
+BO3 picks `rechamberAnim` or `adsRechamberAnim` once, at the shot. MW doesn't: the client plays the hip and ADS clips
+of a few anims as one group and reweights them every frame. The server side only ever asks for `WEAP_RECHAMBER`
+(`PM_Weapon_CheckForRechamber` 0x10A8F50); the ADS version is the client's choice. The decompiles are in
+`work\pose\decomp_out_adsrech*`.
+
+- **`CG_WeaponAnimGroup_Update` 0x1DE96A0.** It runs every frame for the playing anim. If that anim is in a group of
+  `g_weapAnimGroups` (14 groups of up to 7 anims), it computes the weights and sets each anim's goal weight. The blend
+  in is scaled by `(now − start) / durationMs`. Every anim plays at the group's rate. An anim whose weight rises from
+  0 is put at the group's time (`XAnimSetTime`), so the clips stay in step. Fire groups only blend when
+  `BG_ShouldBlendFireAnims`.
+- **`CG_WeaponAnimGroup_CalcWeights` 0x1DE91F0.** hip = `clamp(1 − correctedWeaponPosFrac)` and ADS = `1 − hip`, which
+  is linear in the ADS fraction.
+  - **Fire and last shot (`WEAP_ANIM_FIRE`, `_LASTSHOT`, `_ADS_FIRE*`, `_ADS_LASTSHOT*`):**
+    `CG_WeaponAnimGroup_CalcFireAnimWeights` 0x1DE8AE0 instead uses hip = `clamp((1 − f)³)`. With the dvar
+    `cg_validateAdsHipFireAnimTimes` on, a hip and ADS clip of different lengths is a `Com_Error`. Which clip the
+    server picks is a threshold: `BG_UseADSFireAnim` 0x11193D0 is `adsFireAnimFrac < fWeaponPosFrac`, with
+    `adsFireAnimFrac` from the WeaponDef, overridden by the ADS settings.
+  - **`WEAP_ANIM_RECHAMBER` (242), with `WEAP_ANIM_ADS_RECHAMBER` 350 / `_NVG` 351:** blends only when
+    `BG_RechamberWhileADS` (WeaponDef `bRechamberWhileAds`, overridden by the sight attachment). Otherwise the hip clip
+    plays alone.
+  - **Reloads, reload ends and their fast versions (`WEAP_ANIM_RELOAD_END_RECHAMBER` 301 / `_ADS` 302, ...):** blend
+    when `BG_ADSReloadEnabled`.
+- **`CG_WeaponAnimGroup_CalcHipAdsAnimWeights` 0x1DE8F20.** Entry 0 gets the hip weight. Entry 1 (ADS) gets the ADS
+  weight when its clip exists. Entry 2 (the NVG ADS clip) takes it instead when it exists and NVG half-ADS is on, or
+  when there's no plain ADS clip.
+
+**weapon_tech:** `rechamber_blend=<weapon>` (bo3_rechblend.h, docs/CONFIG_REFERENCE.md section 15) does the same for
+BO3's nodes 11 / 108, using MW's linear weights.
+- **BO3's side (harness, Mosin):** the ADS fraction moves freely during either rechamber, going fully 0 → 1 in a hip
+  bolt and 1 → 0 in an ADS one. The engine switches the nodes with no blend: weight 1 at the start, goal 0 at the end.
+- **The split:** the engine's node keeps its rate and notes. The other node is pinned to its time at rate 0.
+- **Not modelled:** the `bRechamberWhileAds` gate. A BO3 gun that drops ADS during its bolt has no fraction to blend
+  with anyway.
 
 Open [?]: the actual `sprintRestoreDelay` / `adsMovementAnimLerpStart/End` values on a MW pump (romeo870) and a bolt
 sniper (alpha50 / kar98k), and their scopes' `rechamberWhileAds`. No IW8 weapon data dump was found on disk to read

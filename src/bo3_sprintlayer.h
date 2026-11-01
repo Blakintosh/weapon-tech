@@ -8,10 +8,11 @@
 // The layer: an additive root of ours (bo3_vmnodes.h root pool: a child of node 0 after the dummy 197) over one leaf, the
 // gun's sprint loop as a delta from its idle (tools/gen_sprint_additive.py: frame 0 = the idle, frames 1..N = the baked
 // sprint loop, GDT type additive: it plays back as sprint - idle = MW's offset + cycle).
-//   weight = the rechamber node's own weight x the sprint factor x the ADS fade. The engine crossfades sprint loop -> rechamber -> sprint
-//            loop, so base (1 - a) S + a R plus a (S - I) is S + a (R - I): no pop either way. The ADS fade is MW's
-//            UpdateMovementAnimWeightRoot: 1 - clamp((ads - start) / (end - start)), from adsMovementAnimLerpStart/End,
-//            so a bolt cycled (partly) in ADS gets no sprint pose (docs/research/IW8_SPRINT_RECHAMBER.md).
+//   weight = the rechamber node's own weight (the hip + ADS pair's with rechamber_blend=) x the sprint factor x the ADS
+//            fade. The engine crossfades sprint loop -> rechamber -> sprint loop, so base (1 - a) S + a R plus a (S - I)
+//            is S + a (R - I): no pop either way. The ADS fade is MW's UpdateMovementAnimWeightRoot:
+//            1 - clamp((ads - start) / (end - start)), from adsMovementAnimLerpStart/End, so a bolt cycled (partly) in ADS
+//            gets no sprint pose (docs/research/IW8_SPRINT_RECHAMBER.md).
 //   phase  = the sprint loop node's (73, or 76 for the empty one) time while it plays, run on at the loop's own rate while
 //            the rechamber plays, and handed back to that node when it starts again, so the cycle carries through.
 //
@@ -186,6 +187,11 @@ namespace
 		float rechW = f.rechNode ? SlyInfoF(tree, f.rechNode, 0x20) : 0.0f;
 		if (rechW < 0)
 			rechW = 0;
+		if (f.rechNode == kRbHip || f.rechNode == kRbAds)  // rechamber_blend splits the weight between the two (bo3_rechblend.h)
+		{
+			const float ow = SlyInfoF(tree, f.rechNode == kRbHip ? kRbAds : kRbHip, 0x20);
+			rechW += ow > 0 ? ow : 0;
+		}
 		if (!rech && rechW < 0.001f)
 			f.rechNode = 0;
 		f.sprint = Approach(f.sprint, sprinting ? 1.0f : 0.0f, dt / 0.15f);

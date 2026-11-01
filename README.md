@@ -159,6 +159,7 @@ key is in the [config reference](docs/CONFIG_REFERENCE.md).
 | Segmented reloads | `segreload_empty=` | off | ✅ | ✅ | Stable |
 | Scripted (count) reloads | `scripted_reload=` lines per gun | off | ✅ | ⚠️ | New (retail: installs, not yet played in game) |
 | Sprint pose over rechamber | `sprint_layer=` per gun | off | ✅ | ⚠️ | New (retail: installs, not yet played in game) |
+| Hip / ADS rechamber blend | `rechamber_blend=` per gun | off | ✅ | ⚠️ | New (retail: not yet run) |
 | Gestures, grenade and slide gestures | `gesture=`, `gesture_offhand=`, `gesture_slide=` | off | ✅ | ⚠️ | New (retail: installs, a script gesture played; grenades and slides not yet played in game) |
 | MW slide | `slide_enable=1` (map-wide) | off | ✅ | ✅ | Stable |
 | LUI crosshair models | `reticle_lui=1` | off | ✅ | ✅ | New (moved from T7Overcharged) |
@@ -243,6 +244,11 @@ docs/CONFIG_REFERENCE.md section 14.
 `sprint_layer=<weapon>,<sprint additive>`: a bolt cycled mid-sprint keeps the sprint pose, as in MW2019 (BO3 plays
 the bare rechamber). `tools/gen_sprint_additive.py` makes the additive from the port's idle and sprint loop. Retail
 installs it but it hasn't been played there yet. See docs/CONFIG_REFERENCE.md section 15.
+
+### Hip / ADS rechamber blend
+`rechamber_blend=<weapon>`: the hip and ADS rechambers play together, weighted by the ADS fraction, as in MW2019. BO3
+picks one at the shot, so aiming in or out mid-bolt shows the wrong clip. Not yet run on retail. See
+docs/CONFIG_REFERENCE.md section 15.
 
 ### LUI crosshair models
 `reticle_lui=1` publishes the engine crosshair as `hudItems.reticle.*` UI models, for a LUI crosshair such as Karelia's

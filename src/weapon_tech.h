@@ -42,6 +42,7 @@
 #include "bo3_vmnodes.h"
 #include "bo3_screload.h"
 #include "bo3_sprintlayer.h"
+#include "bo3_rechblend.h"
 #include "bo3_mwlayers.h"
 #include "bo3_animdebug.h"
 #include "bo3_gestures.h"
@@ -213,6 +214,14 @@ namespace
 			{
 				g_wtBadLines++;
 				Log("sprint_layer: bad config line '%s' (sprint_layer=<weapon>,<additive xanim>[,<weight>])", line);
+				continue;
+			}
+			if (known)
+				continue;
+			if (!ParseRechamberBlendLine(line, known))  // rechamber_blend* (bo3_rechblend.h)
+			{
+				g_wtBadLines++;
+				Log("rechamber_blend: bad config line '%s' (rechamber_blend=<weapon>)", line);
 				continue;
 			}
 			if (known)
@@ -682,6 +691,7 @@ namespace
 		InstallToggleAdsKeep();   // toggle-ADS kept through a reload on reloadWhileAds guns (bo3_screload.h)
 		InstallScriptedReload();  // count reloads (bo3_screload.h); after segreload, whose call sites it chains onto
 		InstallSprintLayer();     // the sprint pose over a rechamber (bo3_sprintlayer.h)
+		InstallRechamberBlend();  // hip / ADS rechamber blend (bo3_rechblend.h)
 		InstallMwLayers();        // MW additive sprints and hand pose layers (bo3_mwlayers.h)
 		InstallGestures();        // left-hand gestures (bo3_gestures.h)
 		InstallReticle();         // the engine crosshair as UI models for LUI, only with reticle_lui=1 (bo3_reticle.h)

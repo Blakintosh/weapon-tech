@@ -306,6 +306,9 @@ namespace
 	void (*g_vnVmFrame)(uint8_t *ps, uint8_t *vm, double now);  // set by InstallScriptedReload
 	void (*g_slyVmFrame)(uint8_t *ps, uint8_t *vm, double now);  // set by InstallSprintLayer (bo3_sprintlayer.h)
 	void (*g_mwlVmFrame)(uint8_t *ps, uint8_t *vm, double now);  // set by InstallMwLayers (bo3_mwlayers.h)
+	void (*g_rbVmFrame)(uint8_t *ps, uint8_t *vm, double now);   // set by InstallRechamberBlend (bo3_rechblend.h)
+	bool g_rbWanted;  // a rechamber_blend= line was read (bo3_rechblend.h): it needs the viewmodel hook
+	constexpr uint32_t kRbHip = 11, kRbAds = 108;  // rechamberAnim / adsRechamberAnim viewmodel nodes
 	bool ParseAnimDebugLine(const char *line, bool &known);  // bo3_animdebug.h (live: anim_debug=)
 	void GesturesVmFrame(uint8_t *ps, uint8_t *vm, double now);  // bo3_gestures.h
 	void (*g_beforeAnimExtra)(uint8_t *ps, uint8_t *vm, int lc);  // bo3_gestures.h: before CG_UpdateViewWeaponAnim (after inspect)
@@ -2457,6 +2460,8 @@ namespace
 					PerfScope t2(kPtSlyVm);
 					g_slyVmFrame(ps, vm, game);  // the sprint pose over a rechamber (bo3_sprintlayer.h)
 				}
+				if (g_rbVmFrame)
+					g_rbVmFrame(ps, vm, game);  // hip / ADS rechamber blend (bo3_rechblend.h)
 				if (g_mwlVmFrame)
 				{
 					PerfScope t2(kPtMwlVm);
@@ -2893,7 +2898,7 @@ namespace
 			LogSwayConfig("");
 		}
 		if (!g_additiveCount && !g_ammoHideCount && !g_wopCount && !g_emptyMeleeFix && !loco && !sway && !IkConfigured() &&
-		    !VmNodesConfigured() && !GesturesWanted())
+		    !VmNodesConfigured() && !GesturesWanted() && !g_rbWanted)
 			return;
 		if (!WtExeSupported())
 		{
@@ -2907,7 +2912,7 @@ namespace
 			PatchClipEmptyCall(kEmptyDropCall, "empty drop: normal/quick drop");
 		}
 		if ((!g_additiveCount && !g_ammoHideCount && !g_wopCount && !loco && !sway && !IkConfigured() && !VmNodesConfigured() &&
-		     !GesturesWanted()) ||
+		     !GesturesWanted() && !g_rbWanted) ||
 		    g_additiveHooked)
 			return;
 		// Tie the fixed data RVAs to code that uses them (IDA 2026-10-01; the empty-melee

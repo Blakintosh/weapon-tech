@@ -779,7 +779,7 @@ Tested on Enhanced in the harness (zm_repl, Mosin):
 - the PaP: 1, 11 (clamped to `xmag_reload_10`), empty with full stock (12, clamped to 10), and empty with 7 in
   reserve (`xmag_reload_empty_7`).
 
-## 15. Sprint pose over a rechamber: `[sprint_layer]` (bo3_sprintlayer.h), and the anim debugger (bo3_animdebug.h)
+## 15. Sprint pose over a rechamber: `[sprint_layer]` (bo3_sprintlayer.h), the hip / ADS rechamber blend: `[rechamber_blend]` (bo3_rechblend.h), and the anim debugger (bo3_animdebug.h)
 
 **New, not live.** Retail: the addresses are mapped and checked against the decrypted retail dump, and it installs there (log checked);
 not yet played in game on retail.
@@ -797,7 +797,7 @@ sprint pose there too.
 
 How it works (client only):
 - An additive root of ours (node 198: a child of node 0, after the dummy 197) holds one leaf, the sprint additive.
-- **Weight:** the rechamber node's own weight times a sprint factor (0.15 s fade) times the ADS fade. The engine
+- **Weight:** the rechamber node's own weight (both nodes' with `rechamber_blend=`) times a sprint factor (0.15 s fade) times the ADS fade. The engine
   crossfades sprint loop → rechamber → sprint, so the base (1 − a) S + a R plus a (S − I) is S + a (R − I), with no
   pop. The ADS fade is MW's: a bolt cycled in ADS gets no sprint pose (docs/research/IW8_SPRINT_RECHAMBER.md).
 - **Phase:** the cycle carries on from the sprint loop's phase.
@@ -814,6 +814,39 @@ sprint_layer=marksman_moscar_kar_zm,vm_rex_dm_moscar_kar_sprint_add
 BO3 ends the sprint when you fire. A sprint pressed again during the rechamber (sprint state 11 / 12 while weaponState
 is 8 / 9) is what this layers over. Tested in the harness: a rechamber during a sprint keeps the pose at full weight,
 the idle → sprint in → loop sequence afterwards stays in the sprint pose, and the loop picks up the layer's phase.
+
+### Hip / ADS rechamber blend
+
+**New, not live.** Not yet run on retail. BO3 picks the hip rechamber (`rechamberAnim`, node 11) or
+`adsRechamberAnim` (node 108) once, at the shot, and plays it to the end. Aiming in during a hip bolt, or out during an
+ADS one, shows the wrong clip at full weight. MW2019 plays both as one group and reweights them every frame from the
+ADS fraction: hip `1 − ads`, ADS `ads`, with the clips kept in step (docs/research/IW8_SPRINT_RECHAMBER.md section 5).
+
+| Key | Format | Default | Notes |
+|---|---|---|---|
+| `rechamber_blend=` | `<weapon>` | none | Blend this gun's hip and ADS rechambers. The weapon needs both clips set, and they must be different (otherwise one log line and it stays off). A gun without a line takes its `wop_alias` source's. In `[rechamber_blend]`, short keys get the `rechamber_blend_` prefix. |
+| `rechamber_blend_debug=` | `0\|1` | 0 | The bind line, a trace every frame of a rechamber, and the release. |
+
+How it works (client only):
+- The engine keeps the node it picked, with its own rate, notes and end. Its goal weight is scaled to its share, with
+  a floor of 0.005: XAnim frees an info that drops to about 0, and that node carries the time and the notes.
+- The other node plays at rate 0 and is set to the engine node's time every frame, so it fires no notes of its own
+  (no doubled bolt sounds).
+- BO3 switches these nodes without a blend (weight 1 at the start, 0 at the end). A goal the engine writes over ours
+  is taken as its new weight, so a blended start or end would still carry through. When the engine drops its node, or
+  moves on for 0.5 s, or the gun changes, the other node goes to 0.
+- The sprint layer gates on the pair's total weight.
+
+Example:
+
+```
+rechamber_blend=marksman_moscar_kar_zm
+```
+
+Tested in the harness with the Mosin (`vm_rex_dm_moscar_kar_rechamber` / `_rechamber_ads`):
+- **Hip shot, ADS in mid-bolt:** the weight moves to the ADS clip as the fraction rises, and the clips stay at the same time.
+- **ADS shot, ADS out mid-bolt:** the reverse.
+- **End of the clip:** the engine's 0 releases both.
 
 ## 16. Gestures: `gesture=`, `gesture_offhand=`, `gestures_*` (bo3_gestures.h)
 
@@ -977,6 +1010,7 @@ Additives for a gun that was ported with baked sprints and pose sets can be deri
 | `reticle_lui=1` | the helper calls inside the crosshair functions: on Enhanced 13 ScrPlace_ApplyRect, 12 CG_DrawRotatedPic, 1 CG_DrawReticleCenterAds and 1 CG_ShouldDrawCrosshair site (27 in all; retail's list is in bo3_retail.h) |
 | `gesture=` / `gesture_offhand=` / `gestures_enable=1` (Enhanced) | the viewmodel tree growth (as for scripted reloads), the 4 bone-map rebind call redirects (+0x23F586D, +0x23F5D2A, +0x2423648, +0x242AAFB) and a 5-byte jmp at the CSC SetDvar's entry (+0x4C4C30); with `gesture_offhand=` also the hook before CG_UpdateViewWeaponAnim (shared with inspect, +0x4F384A), a 6-byte detour at BG_GetViewmodelWeapon's entry (+0x27A79C0) and, with a `model=`, the 15 bytes before the viewmodel's DObjCreate (+0x12138A5) |
 | `scripted_reload=` (and `scripted_reload_enable` not 0; Enhanced) | 3 BG call redirects (the reload begin, chained onto segreload's), 2 more on the bolt reload's delay re-arm (+0x27B2DCE, +0x27B2FBD), the anim hook, and the viewmodel tree growth: three immediates in the tree build's XAnim_s allocation (+0x4ECA7D, +0x4ECA8A, +0x4ECAA5) and the 3 node-rate call redirects (+0x4DCEC8, +0x4EA851, +0x4F3933) |
+| `rechamber_blend=` | the anim hook only (node weights each frame; no patch of its own) |
 | `inspect_enable=1` plus `inspect=` | a 17-byte jmp at Enhanced +0x4F384A |
 | `interrupt=` (and `interrupt_enable` not 0) | 2 PM_Weapon call redirects |
 | `interrupt_empty_melee=1` | one 5-byte patch (Enhanced +0x27B3A35) |
