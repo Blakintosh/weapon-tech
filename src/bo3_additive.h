@@ -2235,8 +2235,11 @@ namespace
 	// HIDEORDER (2026-10-02): per-gun overrides of the spend order, normally written by
 	// tools/ammohide_order.py from the bullets anim itself:
 	//   ammohide_order=<weapon>,<joint>,...        first spent first; the last <clip> of the list stay shown
-	//   ammohide_spend=<weapon>,<joint>:<clip>,... each joint hidden while the clip holds <clip> rounds or fewer
+	//   ammohide_spend=<weapon>,<joint>:<clip>[+<n>...],... each joint hidden while the clip holds <clip> rounds or fewer,
+	//                                              and at each count <n>: a two-column magazine that shows a few rounds has
+	//                                              its top one on alternate shots only
 	//   ammohide_reverse=<weapon>                  reverse the built-in (follower / bolt distance) order
+	constexpr int kAlsoMax = 96;
 	struct HideOrderLine
 	{
 		char weapon[64];
@@ -2244,6 +2247,8 @@ namespace
 		int count;
 		char joints[kAutoHideOrderMax][32];
 		int spend[kAutoHideOrderMax];
+		int also;                                     // counts above its own at which a joint is hidden too
+		uint8_t alsoJoint[kAlsoMax], alsoClip[kAlsoMax];
 	};
 	constexpr int kMaxHideOrders = 512;  // a line per gun and its PaP, as ammohide= (48 held 24 guns)
 	HideOrderLine g_hideOrders[kMaxHideOrders];
@@ -2285,6 +2290,9 @@ namespace
 			{
 				*colon = 0;
 				clip = atoi(colon + 1);
+				for (const char *n = strchr(colon + 1, '+'); n && dst.also < kAlsoMax; n = strchr(n + 1, '+'))
+					if (const int at = atoi(n + 1); at > 0 && at < 256)
+						dst.alsoJoint[dst.also] = static_cast<uint8_t>(dst.count), dst.alsoClip[dst.also++] = static_cast<uint8_t>(at);
 			}
 			if (mode == 1 && clip < 0)
 				return false;
@@ -2315,6 +2323,8 @@ namespace
 		int16_t bone[kAutoHideMax];   // DObj bone of each round
 		int16_t extra[kAutoHideMax];  // its first non-round child joint (-1 none)
 		int spend[kAutoHideMax];      // hidden while clip <= spend (-1: the count rule, the last <clip> stay shown)
+		int also = 0;                 // (round, count) pairs hidden beyond that
+		uint8_t alsoRound[kAlsoMax], alsoClip[kAlsoMax];
 		int lastHidden = -1;
 	};
 	AutoHide g_autoHide;
@@ -2496,6 +2506,7 @@ namespace
 				// the listed joints, in the listed order (each keeps the child joint found above)
 				int16_t nb[kAutoHideMax], ne[kAutoHideMax];
 				int ns[kAutoHideMax], m = 0;
+				h.also = 0;
 				for (int k = 0; k < ol.count && m < kAutoHideMax; k++)
 				{
 					int16_t b = -2;
@@ -2515,6 +2526,9 @@ namespace
 						if (!isRound)
 							e = static_cast<int16_t>(c);
 					}
+					for (int a = 0; a < ol.also; a++)
+						if (ol.alsoJoint[a] == k)
+							h.alsoRound[h.also] = static_cast<uint8_t>(m), h.alsoClip[h.also++] = ol.alsoClip[a];
 					nb[m] = b, ne[m] = e, ns[m] = ol.mode == 1 ? ol.spend[k] : -1, m++;
 				}
 				if (!m)
@@ -2535,6 +2549,7 @@ namespace
 		if (clip < 0)
 			return;
 		clip = ShownClip(ps, vm, clip);  // RELOADVIEW
+		const int posed = clip == kShownFull || clip > bc->magSize ? bc->magSize : clip;  // the count the layer draws
 		if (clip > h.count && clip != kShownFull)
 			clip = h.count;
 		if (clip == kShownFull)
@@ -2547,7 +2562,10 @@ namespace
 		{
 			if (h.spend[k] >= 0 && h.bone[k] >= 0 && h.bone[k] < numBones)
 				g_rgCounted[h.bone[k] >> 5] |= 0x80000000u >> (h.bone[k] & 31);
-			if (h.spend[k] >= 0 ? clip > h.spend[k] : k >= byCount)
+			bool gone = h.spend[k] >= 0 ? clip <= h.spend[k] : k < byCount;
+			for (int a = 0; a < h.also && !gone; a++)
+				gone = h.alsoRound[a] == k && h.alsoClip[a] == posed;
+			if (!gone)
 				continue;
 			hidden++;
 			for (int16_t b : {h.bone[k], h.extra[k]})
