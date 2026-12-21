@@ -62,7 +62,7 @@ INTERIM_NOTICE = ("Your linker doesn't read these values yet, so the game won't 
 # What marks the patch as installed: the linker hook (a jansson64r.dll proxy in the BO3 bin folder) carries the fence it
 # writes into zone\weapon_tech.cfg. The patch being installed doesn't mean it is on for a map ("weapontech": true in that
 # map's linker.json); Apex can tell the first, not the second.
-CONSUMER = {'file': 'bin/jansson64r.dll', 'contains': 'generated:apex-gdtx'}
+CONSUMER = {'file': 'bin/jansson64r.dll', 'contains': 'generated:apex-gdtx', 'alternateFile': 'bin/dragon.exe'}
 
 # Copy as weapon_tech.cfg: the header and key = value lines of a [weapon:<name>] section (the keys are the same).
 EXPORT = {'format': 'ini-section', 'header': '[weapon:{asset}]', 'command': 'Copy as weapon_tech.cfg'}
@@ -73,9 +73,7 @@ EXPORT = {'format': 'ini-section', 'header': '[weapon:{asset}]', 'command': 'Cop
 EXCLUDED = {}
 
 # Keys the manifest has that weapon-tech's key table doesn't have yet, with what adopts them.
-PENDING = {
-    'wtEnabled': 'tools/wtenabled.patch (not applied): wt_cfgv2.h consumes it and drops a [weapon:] section set off',
-}
+PENDING = {}
 
 # Record columns the manifest hides ("hidden": Apex shows no cell; a new row gets the default, a stored or pasted value
 # is kept as written). Only a column the cfg line needs and nothing reads: the guard reads src/ every run and fails when
@@ -204,6 +202,14 @@ SECTIONS = [
             F('wtInterrupt', 'toggle', 'Interrupt rules',
               'Off leaves this weapon\'s interrupt rules out of the game. Shown only while off.', default=1,
               visibleWhen='!wtInterrupt'),
+            F('wtReticleLui', 'choice', 'LUI reticle',
+              'Publishes hudItems.reticle.weaponUseLUI for this weapon. On: use the map\'s LUI crosshair (or the '
+              'custom widget below). Off: use the stock BO3 crosshair. Unset: follows [reticle] default_weapons '
+              '(off by default) or [reticle] guns.', choices=ON_OFF, src='docs reticle_weapon'),
+            F('wtReticleWidget', 'text', 'LUI reticle: widget',
+              'Optional custom LUI reticle widget name published to hudItems.reticle.widget (blank uses the map\'s '
+              'default LUI reticle widget). Setting this without LUI reticle turns LUI reticle on.',
+              visibleWhen='wtReticleLui == "" || wtReticleLui', src='docs reticle_weapon'),
         ],
     },
     {
@@ -218,6 +224,10 @@ SECTIONS = [
               'fire rate use it. Match the weapon\'s real rate of fire. Unset: 100 (the preview uses the GDT\'s '
               'fireTime).', integer=True,
               src='docs wop_weapon default 100 ms; bo3_wop.h ParseWop wants > 0; no range documented'),
+            F('wtAdsFireScale', 'number', 'ADS fire-time scalar',
+              'Scales fireTime at full ADS, lerped smoothly with ADS fraction (< 1 faster RPM, > 1 slower RPM). '
+              'Stacks multiplicatively with Double Tap. Unset: 1.', min=0.05, max=10,
+              src='docs ads_fire_scale range 0.05..10.0; bo3_adsfire.h'),
             F('wtKickPct', 'text', 'Burst kick scale',
               'Scales the kick for the first and the late shots of a burst, per mode: the start scale before the start '
               'shot, the end scale from the end shot on, full kick between. Unset: full kick throughout.',
@@ -320,15 +330,15 @@ SECTIONS = [
                 'description': 'Additive anims layered on the viewmodel, a row per purpose and side. A new or changed '
                                'anim needs a restart of the game.',
                 'columns': [
-                    C('kind', 'choice', 'Kind', 'What drives the layer: the empty clip, the rounds left, or firing.',
-                      choices=[L('empty', 'Empty'), L('bullet', 'Bullets'), L('recoil', 'Recoil')],
+                    C('kind', 'choice', 'Kind', 'What drives the layer: the empty clip, the rounds left, firing, or ADS up.',
+                      choices=[L('empty', 'Empty'), L('bullet', 'Bullets'), L('recoil', 'Recoil'), L('ads', 'ADS up')],
                       src='bo3_slots.h ParseSlotAdditive'),
                     # bo3_slots.h kSlotDefs; idle_alt, gesture and reload_add are reserved (the line is ignored)
                     C('purpose', 'choice', 'Purpose',
                       'The slot it plays in. Idle and Recoil are the two older slots, which take any kind.',
                       prefix='slot:',
                       choices=[L('bullets', 'Bullets'), L('empty', 'Empty'), L('recoil_ads', 'Recoil, ADS'),
-                               L('idle', 'Idle slot'), L('recoil', 'Recoil slot'),
+                               L('ads', 'ADS up'), L('idle', 'Idle slot'), L('recoil', 'Recoil slot'),
                                L('empty_left', 'Empty, left gun'), L('bullets_left', 'Bullets, left gun')],
                       src='docs purposes; bo3_slots.h kSlotDefs (live and legacy ones)'),
                     C('anim', 'anim', 'Anim', 'The additive xanim. A left-gun layer needs one made for the left gun\'s '
@@ -355,6 +365,8 @@ SECTIONS = [
                      'message': 'The left gun\'s Empty purpose takes an Empty layer.'},
                     {'when': '(purpose == "bullets_left" || (purpose == "bullets" && side == "left")) && kind != "bullet"',
                      'message': 'The left gun\'s Bullets purpose takes a Bullets layer.'},
+                    {'when': '(purpose == "ads" && kind != "ads") || (kind == "ads" && purpose != "ads")',
+                     'message': 'ADS up requires both Kind and Purpose set to ADS up.'},
                 ],
             },
         ],
@@ -376,6 +388,42 @@ SECTIONS = [
                        L('mwii', 'At the start (mwii)'), L('mw2', 'At the start (mw2)'),
                        L('mw22', 'At the start (mw22)'), L('0', 'Off (0)')],
               src='docs segreload_empty values; bo3_segreload.h SrParseMode (aliases)'),
+            F('wtRechamberBlend', 'choice', 'Blend hip / ADS rechamber',
+              'Blends hip and ADS rechamber clips continuously by the ADS fraction. Unset: weapon_tech.cfg\'s '
+              '[rechamber_blend] list decides.', choices=ON_OFF, src='docs rechamber_blend'),
+            F('wtScriptedReloadFallback', 'choice', 'Scripted reload: missing count',
+              'What happens when a reload count has no matching row: play the stock reload or clamp to the nearest '
+              'count. Unset: stock.',
+              choices=[L('stock', 'Stock reload'), L('clamp', 'Nearest count (clamp)')],
+              src='docs scripted_reload_fallback stock|clamp'),
+        ],
+        'records': [
+            {
+                'key': 'wtScriptedReload#', 'label': 'Scripted & fast reloads', 'after': 'wtScriptedReloadFallback',
+                'description': 'Count-based reloads (loaded / old) and standard-mag fast or ADS reloads (any, with '
+                               'count 0). Fast clips only activate when the map enables scripted_reload_fast.',
+                'columns': [
+                    C('key', 'choice', 'Match',
+                      'any: standard-mag reload (any count); loaded: rounds loaded; old: rounds left before reload.',
+                      choices=[L('any', 'Any (standard mag)'), L('loaded', 'Rounds loaded'), L('old', 'Rounds left (old)')],
+                      src='docs scripted_reload key'),
+                    C('count', 'number', 'Count', 'Round count for loaded / old; 0 for any.', integer=True, min=0, max=1023,
+                      src='bo3_screload.h count 0..1023; any,0,<xanim> skips count'),
+                    C('anim', 'anim', 'Anim', 'The reload xanim (must be in the zone).'),
+                    C('addMs', 'number', 'Add time (ms)',
+                      'Milliseconds until ammo is added; leave blank to use reload_add notetrack or stock ratio.',
+                      integer=True, optional=True, src='docs <add ms>'),
+                    C('set', 'choice', 'Set',
+                      'Which set this clip belongs to (fast sets require map-level scripted_reload_fast).',
+                      prefix='set:', named=True, optional=True, default='hip',
+                      choices=[L('hip', 'Hip'), L('ads', 'ADS'), L('fast', 'Fast (Speed Cola)'),
+                               L('fast_ads', 'Fast ADS')],
+                      src='docs set:<hip|ads|fast|fast_ads>'),
+                    C('empty', 'choice', 'Empty only', 'Set to empty so this row only applies when the clip is at 0.',
+                      optional=True, choices=[L('empty', 'Empty clip only')],
+                      src='docs ,empty'),
+                ],
+            },
         ],
     },
     {
@@ -561,6 +609,10 @@ SECTIONS = [
             F('wtAmmoHideAuto', 'choice', 'Ammo hide: automatic',
               'Hides spent rounds for a weapon with a Bullets layer and no joints list. Unset: weapon_tech.cfg\'s '
               'ammohide_auto (on).', choices=ON_OFF, src='docs ammohide_auto default 1'),
+            F('wtTakeJukes', 'choice', 'Layers: reclaim juke slots',
+              'On: lets purpose-slot layers use the juke anim roots even when all four juke anims are named in the '
+              'GDT. Unset: weapon_tech.cfg\'s [additives] take_jukes list decides.', choices=ON_OFF,
+              src='docs slots_take_jukes'),
             # The old one-line-per-kind layers (additive=<w>,<kind>,<193|195>,...). Their keys are a permanent contract,
             # and Apex can't show three keys as a row of the Layers table, so they stay here, next to nothing else.
             F('wtAdditiveEmptyAnim', 'anim', 'Old empty layer: anim',
@@ -584,9 +636,34 @@ SECTIONS = [
             F('wtAdditiveBulletMag', 'number', 'Old bullets layer: mag size',
               'The magazine size the anim is made for (above 0; the layer is refused without it).', integer=True,
               visibleWhen='wtAdditiveBulletAnim != ""', src='docs: a bullet line needs a mag size above 0'),
-            F('wtIk', 'choice', 'Hand IK (experimental)',
-              'Keeps the hands on the gun with IK. Unset: on when another hand IK setting is set, else '
-              'weapon_tech.cfg\'s [ik] list decides.', choices=ON_OFF, src='wt_cfgv2.h ik line: on unless set off'),
+            F('wtMwSprint', 'text', 'MW additive sprint',
+              'in,loop,out[,weight][,rechamber]: three additive sprint xanims over idle (tools/gen_mw_layers.py). '
+              'Unset: stock sprint.', src='docs mw_sprint'),
+            F('wtMwSprintRechamber', 'text', 'MW sprint: keep over rechamber',
+              '1 (or 0 to override an alias), optionally followed by adsStart,adsEnd (default 0,1). Opt-in per gun.',
+              src='docs mw_sprint_rechamber'),
+            F('wtMwPoseLeft', 'text', 'MW hand pose: left',
+              'xanim[,weight]: 2-frame additive support-hand pose driven by fingers_* notetracks.',
+              src='docs mw_pose'),
+            F('wtMwPoseRight', 'text', 'MW hand pose: right',
+              'xanim[,weight]: 2-frame additive firing-hand pose driven by fingers_* notetracks.',
+              src='docs mw_pose'),
+            F('wtSprintLayer', 'text', 'Baked-sprint rechamber layer',
+              'xanim[,weight[,adsStart,adsEnd]]: sprint-pose additive over rechamber for ports with baked sprints '
+              '(tools/gen_sprint_additive.py).', src='docs sprint_layer'),
+            F('wtGestureOffhand', 'text', 'Offhand grenade gesture',
+              'pull=<xanim>,cook=<xanim>,throw=<xanim>[,cancel=<xanim>][,model=<xmodel>][,tag=<tag>][,release=<0..1>]: '
+              'plays this offhand weapon as a left-hand MW grenade gesture.', src='docs gesture_offhand'),
+            F('wtGestureSlide', 'text', 'Slide gesture (canonical)',
+              'in=<xanim>,loop=<xanim>[,out=<xanim>][,blend=<s>]: MW slide gesture via the gesture system (needs '
+              'slide and gestures enabled).', src='docs gesture_slide'),
+            F('wtSlideGestureAnims', 'text', 'Slide gesture (legacy juke slots)',
+              'in,loop,out: legacy juke-slot slide gesture xanims (prefer Slide gesture above for new ports).',
+              src='docs slide_gesture_anims'),
+            F('wtIk', 'choice', 'Hand IK',
+              'Keeps the hands on the gun with IK during non-rigid additive layers. Unset: on when another hand IK '
+              'setting is set, else weapon_tech.cfg\'s [ik] list decides.', choices=ON_OFF,
+              src='wt_cfgv2.h ik line: on unless set off'),
             F('wtIkHands', 'choice', 'Hand IK: hands', 'Which hands IK moves. Unset: both.',
               choices=[L('l', 'Left'), L('r', 'Right'), L('lr', 'Both')],
               visibleWhen='wtIk == "" || wtIk', src='docs l|r|lr; wt_cfgv2.h fills lr'),
@@ -595,13 +672,25 @@ SECTIONS = [
               visibleWhen='wtIk == "" || wtIk', src='bo3_ik.h header: noteless weight 0..1; wt_cfgv2.h fills 1'),
             F('wtIkOrient', 'choice', 'Hand IK: orient hands', 'Also turns the hands to the gun. Unset: on.',
               choices=ON_OFF, visibleWhen='wtIk == "" || wtIk', src='docs orient; wt_cfgv2.h fills on'),
+            F('wtIkTagLeft', 'text', 'Hand IK: left target tag',
+              'Overrides tag_ik_loc_le for the left hand (e.g. tag_ik_loc_le_foregrip). Unset: tag_ik_loc_le.',
+              visibleWhen='wtIk == "" || wtIk', src='docs ik_tag'),
+            F('wtIkTagRight', 'text', 'Hand IK: right target tag',
+              'Overrides tag_ik_loc_ri for the right hand. Unset: tag_ik_loc_ri.',
+              visibleWhen='wtIk == "" || wtIk', src='docs ik_tag'),
+            F('wtIkOffsetLeft', 'text', 'Hand IK: left fixed offset',
+              'x,y,z[,qx,qy,qz,qw]: fixed wrist-to-locator offset in locator space (skips live calibration). Unset: '
+              'calibrate live.', visibleWhen='wtIk == "" || wtIk', src='docs ik_offset'),
+            F('wtIkOffsetRight', 'text', 'Hand IK: right fixed offset',
+              'x,y,z[,qx,qy,qz,qw]: fixed wrist-to-locator offset in locator space (skips live calibration). Unset: '
+              'calibrate live.', visibleWhen='wtIk == "" || wtIk', src='docs ik_offset'),
         ],
         'records': [
             {
                 # Approximate: the game finds the source as the first token that isn't a state, so states and actions
                 # may also be joined by commas. Three positional columns read a +-joined rule exactly; a comma-joined
                 # one shows its words in the wrong columns plus "extra fields" (kept byte for byte, valid in game).
-                'key': 'wtInterrupt#', 'label': 'Interrupt rules (experimental)',
+                'key': 'wtInterrupt#', 'label': 'Interrupt rules',
                 'description': 'Which of this weapon\'s states its actions may cut short, and from when. Join several '
                                'states or actions with +. A later rule for the same state replaces an earlier one.',
                 'columns': [
@@ -908,7 +997,11 @@ def build(version, maxima):
         manifest['notice'] = INTERIM_NOTICE
         manifest['consumer'] = CONSUMER
     manifest['export'] = EXPORT
-    manifest['simulator'] = {'module': 'weapon_tech_sim.dll'}
+    manifest['simulator'] = {
+        'module': 'weapon_tech_sim.dll',
+        'kind': 'weapon-recoil',
+        'bindings': {'fireIntervalMs': 'wtFireTimeMs'},
+    }
     manifest['sections'] = sections
     return manifest
 

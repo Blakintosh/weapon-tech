@@ -10,7 +10,7 @@ apex\weapon-tech\ (Apex's extension folder: kit\apex\extension.json + build\sim\
 %AppData%\Apex\extensions\, docs\APEX_EXTENSION.md). The manifest has to be what tools\gen_apex_manifest.py makes of
 the current key table (checked with --check, so Python 3 is needed): run the generator after a wt* key changes.
 #>
-param([switch]$NoBuild)
+param([switch]$NoBuild, [switch]$Bo3mt)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 
@@ -33,6 +33,14 @@ $python = Get-Command python, py -ErrorAction SilentlyContinue | Select-Object -
 if (-not $python) { throw 'Python 3 not found: it checks kit\apex\extension.json against the key table (tools\gen_apex_manifest.py)' }
 & $python.Source (Join-Path $root 'tools\gen_apex_manifest.py') --check
 if ($LASTEXITCODE -ne 0) { throw 'kit\apex\extension.json is stale or disagrees with the key table: run python tools\gen_apex_manifest.py' }
+
+# -Bo3mt writes the root-relative installer bundle dist\weapon-tech-X.Y.Z-win-x64.zip, its packed manifest inside
+# (release.ps1 is the full release: checks, path scan, setup). The installer parses X.Y.Z, so a -suffix is dropped.
+if ($Bo3mt) {
+    & $python.Source (Join-Path $root 'tools/pack_bo3mt.py') ($version -replace '-.*$', '')
+    if ($LASTEXITCODE -ne 0) { throw 'BO3MT packaging failed' }
+    return
+}
 
 $stage = Join-Path $root "dist\stage\$name"
 if (Test-Path (Join-Path $root 'dist\stage')) { Remove-Item (Join-Path $root 'dist\stage') -Recurse -Force }

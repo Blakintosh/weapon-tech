@@ -78,7 +78,7 @@ namespace
 		bool warnedJog = false, warnedIdle = false;
 		int variant = -1;  // for the idle_active slot patch
 	};
-	constexpr int kMaxLocos = 160;
+	constexpr int kMaxLocos = 256;
 	LocoWeapon g_locos[kMaxLocos];
 	int g_locoCount;
 	struct LocoAlias

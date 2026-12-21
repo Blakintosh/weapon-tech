@@ -98,7 +98,7 @@ namespace
 		float bobPitch = 0, bobYaw = 0, tilt[3] = {}, tiltOffset = 0, bobCrouch = 1;
 		int variant = -1;
 	};
-	constexpr int kMaxSways = 160;
+	constexpr int kMaxSways = 256;
 	SwayWeapon g_sways[kMaxSways];
 	int g_swayCount;
 	struct SwayAlias
@@ -538,6 +538,85 @@ namespace
 	} g_sway;
 	int g_swayClockOk, g_swayClockBad;  // steps timed by cg time / by the wall clock because cg time disagreed
 
+	// Smooth 150 ms carry-over fade on weapon switch (A -> non-sway S, or A -> B spring reset with stance delta).
+	constexpr float kSwaySwitchFadeSec = 0.15f;
+	struct SwaySwitchFade
+	{
+		bool active = false;
+		float ang[3] = {}, org[3] = {}, view[3] = {};
+		float outAng[3] = {}, outOrg[3] = {}, outView[3] = {};
+		float timeLeft = 0.0f;
+		float duration = kSwaySwitchFadeSec;
+		const uint8_t *ps = nullptr;
+		double last = -1.0;
+		int lastCgTime = 0;
+	} g_swayFade;
+
+	inline float SwaySwitchFadeScale(const SwaySwitchFade &f)
+	{
+		if (!f.active || f.duration <= 0.0f || f.timeLeft <= 0.0f)
+			return 0.0f;
+		const float u = f.timeLeft >= f.duration ? 1.0f : f.timeLeft / f.duration;
+		return u * u * (3.0f - 2.0f * u);
+	}
+
+	inline void BeginSwayFade(SwaySwitchFade &f, const float ang[3], const float org[3], const float view[3],
+	                          float durationSec = kSwaySwitchFadeSec)
+	{
+		if (durationSec <= 0.0f || !std::isfinite(durationSec))
+		{
+			f = {};
+			return;
+		}
+		auto clean = [](float v) { return std::isfinite(v) ? v : 0.0f; };
+		const float prevScale = SwaySwitchFadeScale(f);
+		float a[3], o[3], v[3];
+		for (int i = 0; i < 3; i++)
+		{
+			a[i] = clean(ang[i]) + f.ang[i] * prevScale;
+			o[i] = clean(org[i]) + f.org[i] * prevScale;
+			v[i] = clean(view[i]) + f.view[i] * prevScale;
+		}
+		const float eps2 = 1e-6f;
+		auto nz = [eps2](const float x[3]) { return x[0] * x[0] + x[1] * x[1] + x[2] * x[2] > eps2; };
+		if (!nz(a) && !nz(o) && !nz(v))
+		{
+			f = {};
+			return;
+		}
+		memcpy(f.ang, a, sizeof(f.ang));
+		memcpy(f.org, o, sizeof(f.org));
+		memcpy(f.view, v, sizeof(f.view));
+		f.duration = durationSec;
+		f.timeLeft = durationSec;
+		f.active = true;
+	}
+
+	inline float StepSwayFade(SwaySwitchFade &f, float dt)
+	{
+		if (!f.active || f.duration <= 0.0f)
+		{
+			for (int i = 0; i < 3; i++)
+				f.outAng[i] = f.outOrg[i] = f.outView[i] = 0.0f;
+			return 0.0f;
+		}
+		f.timeLeft -= dt > 0.0f ? dt : 0.0f;
+		if (f.timeLeft <= 0.0f)
+		{
+			f = {};
+			return 0.0f;
+		}
+		const float u = f.timeLeft >= f.duration ? 1.0f : f.timeLeft / f.duration;
+		const float s = u * u * (3.0f - 2.0f * u);
+		for (int i = 0; i < 3; i++)
+		{
+			f.outAng[i] = f.ang[i] * s;
+			f.outOrg[i] = f.org[i] * s;
+			f.outView[i] = f.view[i] * s;
+		}
+		return s;
+	}
+
 	const SwayGraph &SwayGraphFor(const SwayWeapon &w, int which)
 	{
 		return w.hasGraph[which] ? w.graph[which] : g_swayCfg.graph[which];  // g_swayCfg's n = 0 is linear
@@ -872,12 +951,81 @@ namespace
 		if (!g_swayCount || !g.enable)
 		{
 			s.last = -1;
+			g_swayFade = {};
 			return;
 		}
 		const int variant = static_cast<int>(*reinterpret_cast<const uint64_t *>(ps + kSwayPsWeapon) & 0x1FF);
 		const SwayWeapon *w = SwayForVariant(variant);
 		if (!w)
 		{
+			if (s.variant >= 0 && s.last >= 0)
+			{
+				// Switched from a sway-configured weapon A to a non-sway weapon S: fade s.ang/s.org/s.view over 150 ms.
+				const double now = SwayNow();
+				const int cgTime = cg ? *reinterpret_cast<const int32_t *>(cg + kSwayCgTime) : 0;
+				const float gap = static_cast<float>(now - s.last);
+				if (s.ps == ps && gap >= 0.0f && gap <= 0.25f)
+				{
+					BeginSwayFade(g_swayFade, s.ang, s.org, s.view, kSwaySwitchFadeSec);
+					if (g_swayFade.active)
+					{
+						const float dt = gap > 0.1f ? 0.1f : gap;
+						StepSwayFade(g_swayFade, dt);
+						g_swayFade.ps = ps;
+						g_swayFade.last = now;
+						g_swayFade.lastCgTime = cgTime;
+						if (g_swayFade.active)
+						{
+							g_swayViewTime = now;
+							for (int i = 0; i < 3; i++)
+							{
+								ang[i] += g_swayFade.outAng[i];
+								placement[4 + i] += g_swayFade.outOrg[i];
+							}
+						}
+					}
+				}
+				else
+					g_swayFade = {};
+				s.last = -1;
+				s.variant = -1;
+				s.w = nullptr;
+				s.advInit = false;
+				s.haveLast = false;
+				memset(s.ang, 0, sizeof(s.ang));
+				memset(s.org, 0, sizeof(s.org));
+				memset(s.view, 0, sizeof(s.view));
+				return;
+			}
+			if (g_swayFade.active)
+			{
+				const double now = SwayNow();
+				const int cgTime = cg ? *reinterpret_cast<const int32_t *>(cg + kSwayCgTime) : 0;
+				const float gap = g_swayFade.last < 0.0 ? 1e9f : static_cast<float>(now - g_swayFade.last);
+				if (g_swayFade.ps != ps || gap < 0.0f || gap > 0.25f)
+				{
+					g_swayFade = {};
+					return;
+				}
+				const bool sameFrame = gap < 0.0002f || (g.frameId && cg && gap < 0.0025f && cgTime == g_swayFade.lastCgTime);
+				if (!sameFrame)
+				{
+					const float dt = gap > 0.1f ? 0.1f : gap;
+					StepSwayFade(g_swayFade, dt);
+					g_swayFade.last = now;
+					g_swayFade.lastCgTime = cgTime;
+				}
+				if (g_swayFade.active)
+				{
+					g_swayViewTime = now;
+					for (int i = 0; i < 3; i++)
+					{
+						ang[i] += g_swayFade.outAng[i];
+						placement[4 + i] += g_swayFade.outOrg[i];
+					}
+				}
+				return;
+			}
 			s.last = -1;
 			s.variant = -1;
 			return;
@@ -926,10 +1074,9 @@ namespace
 		}
 		in.bobCycle = s.bobPhase * 2 * 3.141592653589793;
 
-		// A gap (pause, menu, death), another client's ps or a weapon from none: start over.
+		// A gap (pause, menu, death), another client's ps, a weapon from none, or a sway->sway weapon switch.
 		const float gap = s.last < 0 ? 1e9f : static_cast<float>(now - s.last);
-		if (gap > 0.25f || s.ps != ps || s.variant < 0)
-		{
+		auto resetSwayKeepingBob = [&]() {
 			const int prevBob = s.prevBob, gen = s.gen;
 			const double phase = s.bobPhase, bobSm = s.bobSm, bobRate = s.bobRate, bobOffset = s.bobOffset;
 			const bool bobInit = s.bobInit, bobHeld = s.bobHeld;
@@ -941,6 +1088,58 @@ namespace
 			SwayBobTrack(s, 0.0f);
 			s.last = now;
 			s.lastCgTime = cgTime;
+		};
+		bool composed = false;
+		if (gap > 0.25f || s.ps != ps || s.variant < 0)
+		{
+			// Preserve an in-flight A -> S -> B fade if recent and on the same ps; clear on gaps or ps changes.
+			if (g_swayFade.active)
+			{
+				const float fgap = g_swayFade.last < 0.0 ? 1e9f : static_cast<float>(now - g_swayFade.last);
+				if (g_swayFade.ps != ps || fgap < 0.0f || fgap > 0.25f)
+					g_swayFade = {};
+				else
+				{
+					const bool fSame = fgap < 0.0002f || (g.frameId && cg && fgap < 0.0025f && cgTime == g_swayFade.lastCgTime);
+					if (!fSame)
+					{
+						StepSwayFade(g_swayFade, fgap > 0.1f ? 0.1f : fgap);
+						g_swayFade.last = now;
+						g_swayFade.lastCgTime = cgTime;
+					}
+				}
+			}
+			resetSwayKeepingBob();
+		}
+		else if (variant != s.variant)
+		{
+			// Direct sway -> sway swap (A -> B): reset B's springs cleanly so A's live sway doesn't leak, and carry the
+			// exact (A - B) pose delta through g_swayFade so stance/sway transitions smoothly with zero snap.
+			float prevAng[3], prevOrg[3], prevView[3];
+			memcpy(prevAng, s.ang, sizeof(prevAng));
+			memcpy(prevOrg, s.org, sizeof(prevOrg));
+			memcpy(prevView, s.view, sizeof(prevView));
+			resetSwayKeepingBob();
+			if (g.bobHz > 0)
+				in.bobCycle = s.bobSm * 2 * 3.141592653589793;
+			SwayCompose(s, *w, in);
+			composed = true;
+			float dAng[3], dOrg[3], dView[3];
+			for (int i = 0; i < 3; i++)
+			{
+				dAng[i] = prevAng[i] - s.ang[i];
+				dOrg[i] = prevOrg[i] - s.org[i];
+				dView[i] = prevView[i] - s.view[i];
+			}
+			BeginSwayFade(g_swayFade, dAng, dOrg, dView, kSwaySwitchFadeSec);
+			if (g_swayFade.active)
+			{
+				const float dt = gap > 0.1f ? 0.1f : gap;
+				StepSwayFade(g_swayFade, dt);
+				g_swayFade.ps = ps;
+				g_swayFade.last = now;
+				g_swayFade.lastCgTime = cgTime;
+			}
 		}
 		else
 		{
@@ -965,6 +1164,12 @@ namespace
 				dt = dt > 0.1f ? 0.1f : dt;
 				SwayStep(s, *w, in, dt);
 				SwayBobTrack(s, dt);
+				if (g_swayFade.active)
+				{
+					StepSwayFade(g_swayFade, dt);
+					g_swayFade.last = now;
+					g_swayFade.lastCgTime = cgTime;
+				}
 				s.last = now;
 				s.lastCgTime = cgTime;
 			}
@@ -980,12 +1185,13 @@ namespace
 				    w->idle[0].on, w->idle[1].on, w->stance ? "on" : "off", w->adsBob ? "on" : "off");
 			s.variant = variant;
 		}
-		SwayCompose(s, *w, in);
+		if (!composed)
+			SwayCompose(s, *w, in);
 		g_swayViewTime = now;
 		for (int i = 0; i < 3; i++)
 		{
-			ang[i] += s.ang[i];
-			placement[4 + i] += s.org[i];
+			ang[i] += s.ang[i] + (g_swayFade.active ? g_swayFade.outAng[i] : 0.0f);
+			placement[4 + i] += s.org[i] + (g_swayFade.active ? g_swayFade.outOrg[i] : 0.0f);
 		}
 		if (g.debug && now >= s.nextTrace)
 		{
@@ -1004,22 +1210,36 @@ namespace
 	void SwayViewAngles(float *angles)
 	{
 		const SwayState &s = g_sway;
-		if (!g_swayCount || !g_swayCfg.enable || s.variant < 0 || s.last < 0)
+		if (!g_swayCount || !g_swayCfg.enable)
+			return;
+		const bool live = s.variant >= 0 && s.last >= 0;
+		const bool fade = g_swayFade.active;
+		if (!live && !fade)
 			return;
 		const double now = SwayNow();
 		if (now - g_swayViewTime > 0.25)
 			return;
-		if (g_swayCfg.camLead && s.w && s.haveLast)
+		if (live)
 		{
-			float v[2] = {0, 0};
-			const double lead = now - s.last;
-			SwayCameraIdle(s, *s.w, SwayClamp(s.lastIn.ads, 0, 1), lead < 0 ? 0.0 : lead > 0.05 ? 0.05 : lead, v);
-			angles[0] += v[0];
-			angles[1] += v[1];
-			return;
+			if (g_swayCfg.camLead && s.w && s.haveLast)
+			{
+				float v[2] = {0, 0};
+				const double lead = now - s.last;
+				SwayCameraIdle(s, *s.w, SwayClamp(s.lastIn.ads, 0, 1), lead < 0 ? 0.0 : lead > 0.05 ? 0.05 : lead, v);
+				angles[0] += v[0];
+				angles[1] += v[1];
+			}
+			else
+			{
+				angles[0] += s.view[0];
+				angles[1] += s.view[1];
+			}
 		}
-		angles[0] += s.view[0];
-		angles[1] += s.view[1];
+		if (fade)
+		{
+			angles[0] += g_swayFade.outView[0];
+			angles[1] += g_swayFade.outView[1];
+		}
 	}
 	// Live tuning: the whole sway config is read again when the cfg changes (bo3_additive.h ReloadAdditiveTuning).
 	void BeginSwayReload()
@@ -1028,6 +1248,7 @@ namespace
 		g_swayCount = 0;
 		g_swayAliasCount = 0;
 		g_swayCfg = SwayGlobals{};
+		g_swayFade = {};
 	}
 	void EndSwayReload()
 	{

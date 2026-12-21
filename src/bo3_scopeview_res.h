@@ -121,37 +121,143 @@ namespace
 		Log("scopeview: %d draw call(s) redirected for the native scope view", n);
 	}
 
-	// The main view's extraCamParam code constant (0xC4; (1,1,1,1) in an extracam view, zeros in the main view): the
-	// two stores that zero it in 0x141DDDC20 (+0x1DDDE8A, 14 bytes) become a call to a stub writing ours instead,
-	// (0, 0, ADS fraction, scope view size as a fraction of the screen height), so the lens shader needs neither its
-	// full-ADS lens size (cg03_w) nor its scope view size (cg04_z). .x and .y stay 0 for stock shaders that test them.
+	// Shared main-view scope constants in PerSceneConsts (b1):
+	//   +0xC40 (c46) extraCamParam:   (0, 0, ADS fraction, scope view cover fraction)
+	//   +0xD20 (c89) extraClipPlane0: (reliefOffsetX, reliefOffsetY, reliefScale, activeFlag)
+	//   +0xD30 (c90) extraClipPlane1: (pupilRadius, penumbraWidth, chromaStrength, parallaxScale)
+	// Enhanced uses the verified 14-byte zero-store pair at +0x1DDDE8A (inside 0x1DDDC20, main-view branch only).
+	// Retail resolves the unique extraCamParam one/zero pair at runtime via ExecSections(), failing closed if count != 1.
 	constexpr uintptr_t kSvXcParamStores = 0x1DDDE8A;
 	float *g_svXcParam;
-	void InstallScopeViewParams()
+	float *g_srlfParam0;
+	float *g_srlfParam1;
+	bool g_scopeParamsInstalled;
+
+	// Locate the main-view 14-byte zero-store pair writing [baseReg+0xC40] and [baseReg+0xC48] on Retail.
+	// Returns the RVA and fills *outBaseReg (0..7, never 4/rsp) and *outRexB (REX.B bit if r8..r15).
+	uintptr_t FindRetailScopeParamStores(uint8_t *outBaseReg, uint8_t *outRexB)
 	{
-		static const uint8_t kExpect[] = {0x4C, 0x89, 0xA0, 0x40, 0x0C, 0x00, 0x00, 0x4C, 0x89, 0xA0, 0x48, 0x0C, 0x00, 0x00};
-		uint8_t *at = At<uint8_t>(kSvXcParamStores);
-		if (memcmp(at, kExpect, sizeof(kExpect)) != 0)
+		Section secs[8];
+		int texts = 0;
+		const int n = ExecSections(secs, &texts);
+		uintptr_t found = 0;
+		uint8_t foundBase = 0, foundRexB = 0;
+		int count = 0;
+		for (int i = 0; i < n; i++)
 		{
-			Log("scopeview: extraCamParam stores at +%zx aren't as expected; the lens uses its material's sizes", kSvXcParamStores);
-			return;
+			const uint8_t *start = secs[i].start;
+			const uint8_t *end = start + secs[i].size;
+			// Match mov dword [reg+0xC40], 1.0f (0x3F800000): [REX.B?] C7 (80..87) 40 0C 00 00 00 00 80 3F
+			for (const uint8_t *p = start; p + 0x50 < end; p++)
+			{
+				if (p[0] != 0xC7 || (p[1] & 0xF8) != 0x80 || p[1] == 0x84)
+					continue;
+				if (memcmp(p + 2, "\x40\x0C\x00\x00\x00\x00\x80\x3F", 8) != 0)
+					continue;
+				const uint8_t oneBase = p[1] & 7;
+				const uint8_t oneRexB = (p > start && (p[-1] & 0xF0) == 0x40) ? (p[-1] & 1) : 0;
+				// Within the next 0x60 bytes, look for the matching main-view zero-store pair:
+				//   mov [base+0xC40], reg64; mov [base+0xC48], reg64 (14 bytes total)
+				const uint8_t *searchEnd = (std::min)(end - 14, p + 0x60);
+				for (const uint8_t *q = p + 10; q <= searchEnd; q++)
+				{
+					if ((q[0] & 0xF8) != 0x48 || q[1] != 0x89 || (q[2] & 0xC0) != 0x80)
+						continue;
+					if (q[7] != q[0] || q[8] != 0x89 || q[9] != q[2])
+						continue;
+					if (memcmp(q + 3, "\x40\x0C\x00\x00", 4) != 0 || memcmp(q + 10, "\x48\x0C\x00\x00", 4) != 0)
+						continue;
+					const uint8_t zBase = q[2] & 7;
+					const uint8_t zRexB = q[0] & 1;
+					if (zBase == 4 || zBase != oneBase || zRexB != oneRexB)
+						continue;
+					found = static_cast<uintptr_t>(q - g_base);
+					foundBase = zBase;
+					foundRexB = zRexB;
+					count++;
+					break;
+				}
+			}
 		}
+		if (count != 1)
+		{
+			Log("scope_params: retail extraCamParam store pair found %d time(s) (expected 1); not installed", count);
+			return 0;
+		}
+		*outBaseReg = foundBase;
+		*outRexB = foundRexB;
+		return found;
+	}
+
+	void InstallScopeParams()
+	{
+		if (g_scopeParamsInstalled)
+			return;
+		uintptr_t rva = 0;
+		uint8_t baseReg = 0;  // rax
+		uint8_t rexB = 0;
+		if (IsEnhancedExe())
+		{
+			static const uint8_t kExpect[] = {0x4C, 0x89, 0xA0, 0x40, 0x0C, 0x00, 0x00, 0x4C, 0x89, 0xA0, 0x48, 0x0C, 0x00, 0x00};
+			if (!FastReadable(At<uint8_t>(kSvXcParamStores), sizeof(kExpect)) ||
+			    memcmp(At<uint8_t>(kSvXcParamStores), kExpect, sizeof(kExpect)) != 0)
+			{
+				Log("scope_params: extraCamParam stores at +%zx aren't as expected; not installed", kSvXcParamStores);
+				return;
+			}
+			rva = kSvXcParamStores;
+		}
+		else if (IsRetailExe())
+		{
+			rva = FindRetailScopeParamStores(&baseReg, &rexB);
+			if (!rva)
+				return;
+		}
+		else
+			return;
+
+		uint8_t *at = At<uint8_t>(rva);
 		auto *stub = static_cast<uint8_t *>(AllocNear(reinterpret_cast<uintptr_t>(at), 0x100));
 		if (!stub)
 			return;
-		g_svXcParam = reinterpret_cast<float *>(stub + 0x40);
-		memset(g_svXcParam, 0, 16);
-		uint8_t code[] = {0x51,                                       // push rcx
-		                  0x48, 0x8B, 0x0D, 0, 0, 0, 0,               // mov rcx, [rip+param]
-		                  0x48, 0x89, 0x88, 0x40, 0x0C, 0x00, 0x00,   // mov [rax+0C40h], rcx
-		                  0x48, 0x8B, 0x0D, 0, 0, 0, 0,               // mov rcx, [rip+param+8]
-		                  0x48, 0x89, 0x88, 0x48, 0x0C, 0x00, 0x00,   // mov [rax+0C48h], rcx
-		                  0x59, 0xC3};                                // pop rcx; ret
-		int32_t r0 = static_cast<int32_t>((stub + 0x40) - (stub + 8)), r1 = static_cast<int32_t>((stub + 0x48) - (stub + 22));
-		memcpy(code + 4, &r0, 4);
-		memcpy(code + 18, &r1, 4);
-		memcpy(stub, code, sizeof(code));
-		FlushInstructionCache(GetCurrentProcess(), stub, 0x40);
+		// Data slots: 3 x float4 (16-byte aligned) at +0x80, +0x90, +0xA0.
+		g_svXcParam = reinterpret_cast<float *>(stub + 0x80);
+		g_srlfParam0 = reinterpret_cast<float *>(stub + 0x90);
+		g_srlfParam1 = reinterpret_cast<float *>(stub + 0xA0);
+		memset(g_svXcParam, 0, 48);
+
+		// Pick scratch register != baseReg (rcx unless baseReg is rcx/r9, in which case rdx).
+		const bool useRdx = (baseReg == 1);
+		const uint8_t pushOp = useRdx ? 0x52 : 0x51;
+		const uint8_t popOp = useRdx ? 0x5A : 0x59;
+		const uint8_t loadModRm = useRdx ? 0x15 : 0x0D;  // mov rdx/rcx, [rip+disp32]
+		const uint8_t storeRex = static_cast<uint8_t>(0x48 | rexB);
+		const uint8_t storeModRm = static_cast<uint8_t>(0x80 | ((useRdx ? 2 : 1) << 3) | baseReg);
+
+		uint8_t *p = stub;
+		*p++ = pushOp;
+		static const uint32_t kDstOffs[6] = {0x0C40, 0x0C48, 0x0D20, 0x0D28, 0x0D30, 0x0D38};
+		static const uint32_t kSrcOffs[6] = {0x80, 0x88, 0x90, 0x98, 0xA0, 0xA8};
+		for (int i = 0; i < 6; i++)
+		{
+			// mov scratch, [rip+disp32]
+			p[0] = 0x48;
+			p[1] = 0x8B;
+			p[2] = loadModRm;
+			const int32_t srcRel = static_cast<int32_t>((stub + kSrcOffs[i]) - (p + 7));
+			memcpy(p + 3, &srcRel, 4);
+			p += 7;
+			// mov [baseReg+dstOff], scratch
+			p[0] = storeRex;
+			p[1] = 0x89;
+			p[2] = storeModRm;
+			memcpy(p + 3, &kDstOffs[i], 4);
+			p += 7;
+		}
+		*p++ = popOp;
+		*p++ = 0xC3;
+		FlushInstructionCache(GetCurrentProcess(), stub, static_cast<SIZE_T>(p - stub));
+
 		uint8_t patch[14];
 		memset(patch, 0x90, sizeof(patch));
 		patch[0] = 0xE8;
@@ -162,7 +268,9 @@ namespace
 		memcpy(at, patch, 14);
 		VirtualProtect(at, 14, old, &old);
 		FlushInstructionCache(GetCurrentProcess(), at, 14);
-		Log("scopeview: the lens gets the ADS fraction and scope view size from extraCamParam");
+		g_scopeParamsInstalled = true;
+		Log("scope_params: installed at +%zx (%s, base %s%d); publishing extraCamParam (+0xC40) and extraClipPlane0/1 (+0xD20/+0xD30)",
+		    rva, WtExeName(), rexB ? "r" : "g", static_cast<int>(baseReg));
 	}
 
 	void SvSetShaderParams(float ads, float cover)
@@ -171,6 +279,32 @@ namespace
 			return;
 		g_svXcParam[2] = ads < 0.0f ? 0.0f : ads > 1.0f ? 1.0f : ads;
 		g_svXcParam[3] = cover;
+	}
+
+	void SvSetAdsFrac(float ads)
+	{
+		if (!g_svXcParam)
+			return;
+		g_svXcParam[2] = ads < 0.0f ? 0.0f : ads > 1.0f ? 1.0f : ads;
+	}
+
+	void SrlfSetShaderParams(float x0, float y0, float reliefScale, float active, float pupilR, float penumbra,
+	                         float chroma, float parallax)
+	{
+		if (g_srlfParam0)
+		{
+			g_srlfParam0[0] = x0;
+			g_srlfParam0[1] = y0;
+			g_srlfParam0[2] = reliefScale;
+			g_srlfParam0[3] = active;
+		}
+		if (g_srlfParam1)
+		{
+			g_srlfParam1[0] = pupilR;
+			g_srlfParam1[1] = penumbra;
+			g_srlfParam1[2] = chroma;
+			g_srlfParam1[3] = parallax;
+		}
 	}
 
 	// ---- render thread --------------------------------------------------------------------------------------------

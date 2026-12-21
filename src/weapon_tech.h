@@ -33,14 +33,15 @@
 #include "bo3_additive.h"
 #include "bo3_arxan.h"
 #include "bo3_assets.h"
-#include "bo3_segreload.h"
 #include "bo3_inspect.h"
 #include "bo3_interrupt.h"
 #include "bo3_slide.h"
 #include "bo3_vmfov.h"
 #include "bo3_slots.h"
 #include "bo3_vmnodes.h"
+#include "bo3_segreload.h"
 #include "bo3_screload.h"
+#include "bo3_adsfire.h"
 #include "bo3_sprintlayer.h"
 #include "bo3_rechblend.h"
 #include "bo3_mwlayers.h"
@@ -51,6 +52,9 @@
 #include "bo3_crashlog.h"
 #include "bo3_stencil.h"
 #include "bo3_scopeview.h"
+#include "bo3_scoperelief.h"
+#include "bo3_scope_aa.h"
+#include "bo3_scope_lui.h"
 #include "bo3_ammocap.h"
 #include "bo3_laser.h"
 
@@ -97,7 +101,7 @@ namespace
 	// Parses a whole cfg (every line ParseWeaponLine knows). Counts lines, bad lines and routing lines.
 	void ParseWeaponTechText(const char *text)
 	{
-		char line[256];
+		char line[8192];
 		for (const char *p = text; (p = NextCfgLine(p, line, sizeof(line))) != nullptr;)
 		{
 			line[strcspn(line, "\r\n")] = 0;
@@ -170,10 +174,42 @@ namespace
 			}
 			if (known)
 				continue;
+			if (!ParseScopeReliefLine(line, known))  // scope_relief* (bo3_scoperelief.h); notes wop_alias= and passes it on
+			{
+				g_wtBadLines++;
+				Log("scope_relief: bad config line '%s'", line);
+				continue;
+			}
+			if (known)
+				continue;
+			if (!ParseScopeAaLine(line, known))  // scope_aa_bypass= / scope_aa_debug= (bo3_scope_aa.h)
+			{
+				g_wtBadLines++;
+				Log("scope_aa: bad config line '%s'", line);
+				continue;
+			}
+			if (known)
+				continue;
+			if (!ParseScopeLuiLine(line, known))  // scope_lui_* (bo3_scope_lui.h); notes wop_alias= and passes it on
+			{
+				g_wtBadLines++;
+				Log("scope_lui: bad config line '%s' (scope_lui_enable=0|1, scope_lui_slot=0..5, scope_lui_size=64..1680, scope_lui_weapon=<weapon>,<widget>[,<slot>[,<size>]])", line);
+				continue;
+			}
+			if (known)
+				continue;
 			if (!ParseScriptedReloadLine(line, known))  // scripted_reload* (bo3_screload.h)
 			{
 				g_wtBadLines++;
-				Log("scripted_reload: bad config line '%s' (scripted_reload=<weapon>,old,<clip>,<xanim>[,<add ms>])", line);
+				Log("scripted_reload: bad config line '%s' (scripted_reload=<weapon>,<old|loaded>,<count>,<xanim>[,<add ms>|add:<ms>][,set:<set>][,empty] / scripted_reload=<weapon>,any,<xanim>[,...])", line);
+				continue;
+			}
+			if (known)
+				continue;
+			if (!ParseAdsFireLine(line, known))  // ads_fire_scale* (bo3_adsfire.h)
+			{
+				g_wtBadLines++;
+				Log("ads_fire_scale: bad config line '%s' (ads_fire_scale=<weapon>,<scalar>)", line);
 				continue;
 			}
 			if (known)
@@ -189,7 +225,7 @@ namespace
 			if (!ParseReticleLine(line, known))  // reticle_* (bo3_reticle.h)
 			{
 				g_wtBadLines++;
-				Log("reticle: bad config line '%s' (reticle_lui=0|1, reticle_debug=0|1, reticle_test_hide=0|1)", line);
+				Log("reticle: bad config line '%s' (reticle_lui=0|1, reticle_default_weapons=0|1, reticle_weapon=<gun>,<0|1>[,<widget>])", line);
 				continue;
 			}
 			if (known)
@@ -205,7 +241,7 @@ namespace
 			if (!ParseMwLayersLine(line, known))  // mw_sprint= / mw_pose= / mw_layers_* (bo3_mwlayers.h)
 			{
 				g_wtBadLines++;
-				Log("mw_layers: bad config line '%s' (mw_sprint=<weapon>,<in>,<loop>,<out>[,<weight>] / mw_pose=<weapon>,<l|r>,<xanim>[,<weight>])", line);
+				Log("mw_layers: bad config line '%s' (mw_sprint=<weapon>,<in>,<loop>,<out>[,<weight>][,rechamber] / mw_sprint_rechamber=<weapon>[,<0|1>][,<ads start>,<ads end>] / mw_pose=<weapon>,<l|r>,<xanim>[,<weight>])", line);
 				continue;
 			}
 			if (known)
@@ -311,7 +347,11 @@ namespace
 			g_rgDebug = 0;
 		}
 		if (FeatOff(kFtKick))
+		{
 			g_wopCount = 0;
+			g_wopCurveAssetCount = 0;
+			g_wopPatTableCount = 0;
+		}
 		if (g_feat[kFtKickReturn] >= 0)
 			g_wopKickReturn = FeatOn(kFtKickReturn);
 		if (FeatOff(kFtCamera))
@@ -334,6 +374,16 @@ namespace
 			g_intEnable = g_intTrace = false;
 		if (FeatOff(kFtSegReload))
 			g_srEnable = false;
+		if (FeatOff(kFtScriptedReload))
+			g_srlEnable = false, g_srlGunCount = 0;
+		if (FeatOff(kFtSprintLayer))
+			g_slyCount = 0;
+		if (FeatOff(kFtRechamberBlend))
+			g_rbCount = 0, g_rbWanted = false;
+		if (FeatOff(kFtMwLayers))
+			g_mwlCount = 0;
+		if (FeatOff(kFtGestures))
+			g_ges.enable = false, g_gesDefCount = g_gesOffCount = g_gesSlideCount = 0, g_ges.hubTest[0] = 0;
 		if (g_feat[kFtSlide] >= 0)
 			g_slEnable = FeatOn(kFtSlide), g_slSeenEnable = true;
 		if (FeatOff(kFtVmFov))
@@ -345,12 +395,34 @@ namespace
 			else
 				IkResetConfig();
 		}
+		if (g_feat[kFtReticle] >= 0)
+		{
+			g_rtEnable = FeatOn(kFtReticle);
+			if (!g_rtEnable)
+				g_rtWeaponCount = 0;
+		}
 		if (g_feat[kFtStencil] >= 0)
 			g_stencilEnable = FeatOn(kFtStencil);
 		if (FeatOff(kFtScopeView))
 			g_svEnable = false;
+		if (g_feat[kFtScopeRelief] >= 0)
+		{
+			g_srlfEnable = FeatOn(kFtScopeRelief);
+			if (!g_srlfEnable)
+				SrlfResetConfig();
+		}
+		if (g_feat[kFtScopeLui] >= 0)
+		{
+			g_sluiEnable = FeatOn(kFtScopeLui);
+			if (!g_sluiEnable)
+				ScopeLuiResetConfig();
+		}
 		if (g_feat[kFtAmmoCap] >= 0)
 			g_ammoCapEnable = FeatOn(kFtAmmoCap);
+		if (FeatOff(kFtAdsFireScale))
+			g_afEnable = false, g_afCount = 0;
+		if (g_feat[kFtLaserFix] >= 0)
+			g_lzEnable = FeatOn(kFtLaserFix);
 	}
 
 	// Distinct weapon names among the first n items (structs that start with char weapon[64]).
@@ -401,7 +473,14 @@ namespace
 		else
 			add(" additives(%d guns%s)", additiveGuns, g_additiveEnable ? "" : ", additive_enable=0");
 		onoff("ammo_hide", !FeatOff(kFtAmmoHide), ammo);
-		onoff("kick", !FeatOff(kFtKick), g_wopCount);
+		if (FeatOff(kFtKick))
+			add(" kick:off");
+		else if (g_wopPatTableCount > 0)
+			add(" kick(%d, %d curves, %d tables)", g_wopCount, g_wopCurveAssetCount, g_wopPatTableCount);
+		else if (g_wopCurveAssetCount > 0)
+			add(" kick(%d, %d curves)", g_wopCount, g_wopCurveAssetCount);
+		else
+			add(" kick(%d)", g_wopCount);
 		onoff("kick_return", g_wopKickReturn, -1);
 		onoff("camera", !FeatOff(kFtCamera), g_camTuneCount);
 		if (FeatOff(kFtLocomotion))
@@ -414,15 +493,24 @@ namespace
 		onoff("empty_melee", g_emptyMeleeFix, -1);
 		onoff("interrupts", g_intEnable, g_intCount);
 		onoff("segreload", g_srEnable, g_srCount);
+		onoff("scripted_reload", g_srlEnable && g_srlGunCount, g_srlGunCount);
+		onoff("sprint_layer", g_slyCount > 0, g_slyCount);
+		onoff("rechamber_blend", g_rbCount > 0, g_rbCount);
+		onoff("mw_layers", g_mwlCount > 0, g_mwlCount);
+		onoff("gestures", GesturesWanted(), g_gesDefCount + g_gesOffCount + g_gesSlideCount);
 		onoff("slide", g_slEnable, -1);
 		if (g_vm.mode == kVmPin)
 			add(" vmfov:%.0f", g_vm.fov);
 		else
 			add(" vmfov:%s", g_vm.mode == kVmMw ? "mw" : "off");
 		onoff("ik", g_ikEnable || (g_ikWeaponCount && g_ikDebug), g_ikWeaponCount);
+		onoff("reticle", g_rtEnable, g_rtWeaponCount ? g_rtWeaponCount : -1);
 		onoff("stencil", g_stencilEnable, -1);
 		onoff("scopeview", g_svEnable && g_svCount, g_svCount);
+		onoff("scope_relief", g_srlfEnable, g_srlfCount);
+		onoff("scope_lui", g_sluiEnable, g_sluiCount);
 		onoff("ammo_cap", g_ammoCapEnable, -1);
+		onoff("ads_fire_scale", g_afEnable && g_afCount, g_afCount);
 		onoff("laser_fix", g_lzEnable, -1);
 		Log("weapon_tech: features (%s):%s", g_cfgSectioned ? "format v2, [features] applied" : "flat cfg", out);
 	}
@@ -465,6 +553,8 @@ namespace
 		WT_NAMES(g_ammoHideAutoOff, g_ammoHideAutoOffCount);
 		WT_TABLE(g_el.o, g_el.count, weapon);
 		WT_TABLE(g_wops, g_wopCount, weapon);
+		WT_TABLE(g_wopCurveAssets, g_wopCurveAssetCount, name);
+		WT_TABLE(g_wopPatTables, g_wopPatTableCount, hash);
 		WT_TABLE(g_camTunes, g_camTuneCount, weapon);
 		{
 			// LocoWeapon is assigned from a temporary (padding = stack bytes): hashed member by member
@@ -489,8 +579,25 @@ namespace
 		WT_TABLE(g_ikWeapons, g_ikWeaponCount, weapon);
 		WT_TABLE(g_ikAliases, g_ikAliasCount, weapon);
 		WT_TABLE(g_ikNotesCfg, g_ikNotesCfgCount, xanim);
+		WT_TABLE(g_ikTags, g_ikTagCount, weapon);
+		WT_TABLE(g_ikOffsets, g_ikOffsetCount, weapon);
 		WT_TABLE(g_srEntries, g_srCount, weapon);
 		WT_TABLE(g_srAliases, g_srAliasCount, weapon);
+		WT_TABLE(g_srlfEntries, g_srlfCount, weapon);
+		WT_TABLE(g_srlfAliases, g_srlfAliasCount, weapon);
+		WT_TABLE(g_sluiEntries, g_sluiCount, weapon);
+		WT_TABLE(g_sluiAliases, g_sluiAliasCount, weapon);
+		WT_TABLE(g_srAliases, g_srAliasCount, weapon);
+		WT_TABLE(g_srlGuns, g_srlGunCount, weapon);
+		WT_TABLE(g_afEntries, g_afCount, weapon);
+		WT_TABLE(g_slyGuns, g_slyCount, weapon);
+		WT_TABLE(g_rbGuns, g_rbCount, weapon);
+		WT_TABLE(g_mwlGuns, g_mwlCount, weapon);
+		WT_NAMES(g_ikPoseBaked, g_ikPoseBakedCount);
+		WT_TABLE(g_gesDefs, g_gesDefCount, name);
+		WT_TABLE(g_gesOff, g_gesOffCount, weapon);
+		WT_TABLE(g_gesSlides, g_gesSlideCount, weapon);
+		WT_TABLE(g_rtWeapons, g_rtWeaponCount, weapon);
 		WT_TABLE(g_insEntries, g_insCount, weapon);
 		WT_TABLE(g_insAliases, g_insAliasCount, weapon);
 		WT_TABLE(g_intEntries, g_intCount, weapon);
@@ -502,18 +609,18 @@ namespace
 		struct
 		{
 			bool additiveEnable, additiveMeleeFade, additiveNamesOnly, beltDump, emptyMeleeFix, slotsTakeAll, slotsDebug, slotsDump;
-			bool ammoHideAuto, rgEnable, ammoHideReload, wopKickReturn, kickConstsIw8, locoEnable, idleActiveEnable;
+			bool ammoHideAuto, rgEnable, ammoHideReload, wopKickReturn, wopFadeEnabled, kickConstsIw8, locoEnable, idleActiveEnable;
 			bool idleFadeLinear, locoDebug, ikEnable, ikDebug, ikAlways, srEnable, insEnable, insHideHud, insDebugEmpty;
 			bool insAkimbo, intEnable, intDebug, intTrace, intEmptyMelee, slEnable, slSeenEnable;
 			bool perfEventHooks, perfCfgWatch, hotLog, perfTiming;
-			int rgDebug, elDef, insKey, insEmpty, perfPollMs, camPitchUp;
+			int rgDebug, elDef, insKey, insEmpty, perfPollMs, camPitchUp, wopSwitchDecayMs;
 			float rgPark, wopForceYaw, idleBlend, ikBlend, camFree, camShake[3], wopDebug[5][3];
 		} sw;
 		memset(&sw, 0, sizeof(sw));  // padding included: the struct is hashed as bytes
 		sw.additiveEnable = g_additiveEnable, sw.additiveMeleeFade = g_additiveMeleeFade, sw.additiveNamesOnly = g_additiveNamesOnly;
 		sw.beltDump = g_beltDump, sw.emptyMeleeFix = g_emptyMeleeFix, sw.slotsTakeAll = g_slotsTakeAllJukes;
 		sw.slotsDebug = g_slotsDebug, sw.slotsDump = g_slotsDump, sw.ammoHideAuto = g_ammoHideAuto, sw.rgEnable = g_rgEnable;
-		sw.ammoHideReload = g_ammoHideReload, sw.wopKickReturn = g_wopKickReturn, sw.kickConstsIw8 = g_iw8kc == &kIw8KickReal;
+		sw.ammoHideReload = g_ammoHideReload, sw.wopKickReturn = g_wopKickReturn, sw.wopFadeEnabled = g_wopFadeEnabled, sw.kickConstsIw8 = g_iw8kc == &kIw8KickReal;
 		sw.locoEnable = g_locoEnable, sw.idleActiveEnable = g_idleActiveEnable, sw.idleFadeLinear = g_idleFadeLinear;
 		sw.locoDebug = g_locoDebug, sw.ikEnable = g_ikEnable, sw.ikDebug = g_ikDebug, sw.ikAlways = g_ikAlways;
 		sw.srEnable = g_srEnable, sw.insEnable = g_insEnable, sw.insHideHud = g_insHideHud, sw.insDebugEmpty = g_insDebugEmpty;
@@ -521,7 +628,7 @@ namespace
 		sw.intEmptyMelee = g_intEmptyMelee, sw.slEnable = g_slEnable;  // not slide_enable's 'seen' flag: only a log line reads it
 		sw.perfEventHooks = g_perfEventHooks, sw.perfCfgWatch = g_perfCfgWatch, sw.hotLog = g_hotLog, sw.perfTiming = g_perfTiming;
 		sw.rgDebug = g_rgDebug, sw.elDef = g_el.def, sw.insKey = g_insKey, sw.insEmpty = g_insEmpty, sw.perfPollMs = g_perfPollMs;
-		sw.camPitchUp = g_camPitchUp, sw.rgPark = g_rgPark, sw.wopForceYaw = g_wopForceYaw, sw.idleBlend = g_idleBlend;
+		sw.camPitchUp = g_camPitchUp, sw.wopSwitchDecayMs = g_wopSwitchDecayMs, sw.rgPark = g_rgPark, sw.wopForceYaw = g_wopForceYaw, sw.idleBlend = g_idleBlend;
 		sw.ikBlend = g_ikBlend, sw.camFree = g_camFree;
 		memcpy(sw.camShake, g_camShake, sizeof(sw.camShake));
 		memcpy(sw.wopDebug, g_wopDebug, sizeof(sw.wopDebug));
@@ -568,6 +675,15 @@ namespace
 		scalars("vmfov", &g_vm, sizeof(g_vm));
 		const bool stencilSw[3] = {g_stencilEnable, g_stencilCamo, g_stencilCamoDepth};
 		scalars("stencil", stencilSw, sizeof(stencilSw));
+		const bool extraSw[11] = {g_srlEnable, g_srlToggleAds, g_srlAdsHold, g_srlAccount, g_srlFastPerk, g_srlFastDouble,
+		                          g_rtEnable, g_rtDefaultWeapons, g_ammoCapEnable, g_afEnable, g_lzEnable};
+		scalars("extra_switches", extraSw, sizeof(extraSw));
+		const bool srSw[2] = {g_srlfEnable, g_srlfDebug};
+		scalars("scope_relief_sw", srSw, sizeof(srSw));
+		scalars("scope_relief_tbl", g_srlfEntries, sizeof(g_srlfEntries[0]) * static_cast<size_t>(g_srlfCount));
+		scalars("scope_relief_alias", g_srlfAliases, sizeof(g_srlfAliases[0]) * static_cast<size_t>(g_srlfAliasCount));
+		const int sluiSw[4] = {g_sluiEnable ? 1 : 0, g_sluiDebug ? 1 : 0, g_sluiDefaultSlot, g_sluiDefaultSize};
+		scalars("scope_lui_sw", sluiSw, sizeof(sluiSw));
 		fprintf(f, "state hash=%016llx\n", static_cast<unsigned long long>(all));
 		if (total)
 			*total = all;
@@ -689,7 +805,8 @@ namespace
 		InstallAdditives();
 		InstallSegReload();  // independent of the viewmodel hook (bo3_segreload.h)
 		InstallToggleAdsKeep();   // toggle-ADS kept through a reload on reloadWhileAds guns (bo3_screload.h)
-		InstallScriptedReload();  // count reloads (bo3_screload.h); after segreload, whose call sites it chains onto
+		InstallScriptedReload();  // count & standard-mag fast/ADS reloads (bo3_screload.h); after segreload
+		InstallAdsFireScale();    // IW7 / IW8 ADS fire-time scalar (bo3_adsfire.h)
 		InstallSprintLayer();     // the sprint pose over a rechamber (bo3_sprintlayer.h)
 		InstallRechamberBlend();  // hip / ADS rechamber blend (bo3_rechblend.h)
 		InstallMwLayers();        // MW additive sprints and hand pose layers (bo3_mwlayers.h)
@@ -703,6 +820,14 @@ namespace
 		InstallLaserFix();  // laser end effects killed once their laser stops drawing (bo3_laser.h); on unless laser_fix=0
 		if (g_svEnable)
 			InstallScopeView();  // scope as a second view, only with scopeview= lines (bo3_scopeview.h)
+		if (g_srlfEnable || g_stencilEnable || (g_svEnable && g_svCount > 0))
+			InstallScopeParams();  // shared extraCamParam / extraClipPlane0 / extraClipPlane1 (bo3_scopeview_res.h)
+		if (g_srlfEnable)
+			InstallScopeRelief();  // IW8 optical scope eye-relief / scope-shadow (bo3_scoperelief.h)
+		if (g_srlfEnable || (g_svEnable && g_svCount > 0))
+			InstallScopeAaBypass();  // stencil-128 scope bypass around FXAA / SMAA / Filmic SMAA T2x (bo3_scope_aa.h)
+		if (g_sluiEnable)
+			InstallScopeLui();  // LUI-in-Scope reticle UI model telemetry bridge (bo3_scope_lui.h)
 		g_wtActive = g_additiveHooked;
 		if (g_wtSource == CfgSource::File && !g_additiveHooked)
 			Log("weapon_tech: live tuning OFF after all: the anim hook isn't in (no anim-hook feature configured, or it "

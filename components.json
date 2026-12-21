@@ -1,0 +1,81 @@
+{
+  "schema": "bo3mt.components/1",
+  "release": "weapon-tech",
+  "repo": "Blakintosh/weapon-tech",
+  "components": [
+    {
+      "id": "weapon-tech",
+      "name": "Weapon Tech",
+      "summary": "Modern recoil, sway, locomotion, inspect and akimbo animation systems for BO3 weapons, with live Apex preview.",
+      "provides": ["runtime.weapon-tech@1", "apex.ext.weapon-tech@1"],
+      "recommends": [
+        { "capability": "link.runtime-modules@1", "why": "Dragon deploys weapon_tech.dll, compiles .gdtx sections, and generates its LUI loader automatically." },
+        { "capability": "editor.apex-ext@1", "why": "Apex provides the Weapon Tech property editor and live recoil preview." }
+      ],
+      "busy": ["BlackOps3.exe", "Apex.exe", "asseteditor_modtools.exe"],
+      "register": true,
+      "files": [
+        { "path": "bin/weapon-tech/weapon_tech.dll" },
+        { "path": "bin/weapon-tech/weapon_tech.cfg" },
+        { "path": "bin/weapon-tech/wt_cfgdump.exe" },
+        { "path": "bin/weapon-tech/apex/extension.json" },
+        { "path": "bin/weapon-tech/apex/weapon_tech_sim.dll" },
+        { "glob": "share/raw/shaders_stable*/blak/blak_*" },
+        { "glob": "share/raw/techsetdefs_stable*/blak/blak_*" }
+      ],
+      "runtime": {
+        "api": 1,
+        "scope": "both",
+        "exes": ["enhanced", "retail"],
+        "dll": {
+          "source": "bin/weapon-tech/weapon_tech.dll",
+          "deployName": "weapon_tech.dll"
+        },
+        "loader": {
+          "mode": "standard",
+          "rawfile": "ui/t7/utility/weapon_tech_loader.lua",
+          "export": "init",
+          "args": [true],
+          "expectReturn": "truthy",
+          "phase": "normal",
+          "order": 200
+        },
+        "config": {
+          "filename": "weapon_tech.cfg",
+          "template": "bin/weapon-tech/weapon_tech.cfg",
+          "ownership": "fenced",
+          "bakedRawfile": "weapon_tech/weapon_tech.cfg",
+          "gdtxType": "weapon-tech"
+        }
+      },
+      "contributes": {
+        "apex": {
+          "api": 1,
+          "extensionDir": "bin/weapon-tech/apex"
+        },
+        "blackbird": {
+          "api": 1,
+          "projectKey": "weapontech",
+          "settings": [
+            {
+              "id": "enabled",
+              "type": "boolean",
+              "scope": "project",
+              "default": false,
+              "label": "Weapon Tech",
+              "description": "Deploy weapon_tech.dll, compile Apex .gdtx weapon settings into weapon_tech.cfg, and load it via LUI.",
+              "preset": false
+            }
+          ],
+          "build": [
+            {
+              "stage": "link",
+              "when": { "setting": "enabled", "equals": true },
+              "effect": { "type": "runtimeModule", "module": "weapon-tech" }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

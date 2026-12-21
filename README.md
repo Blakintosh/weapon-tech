@@ -15,18 +15,18 @@ one text file, `weapon_tech.cfg`.
 
 | Feature | What you get |
 |---|---|
-| **Additive layers** | Recoil, live round count (bullets) and empty-gun pose (bolt back, slide locked) as additive animations on any gun |
-| **Akimbo per-hand layers** | Each dual-wield gun shows its own empty and bullet state |
-| **Ammo hide** | Spent rounds disappear from see-through mags and belts as you fire, and come back on reload |
-| **IW8 kick & recoil patterns** | MW2019 weapon-offset patterns, view kick, kick return, camera shake |
-| **Idle, locomotion & sway** | MW2019 idle_active, walk and jog loops, advanced sway |
-| **Inspect** | Press a key to inspect; separate empty-gun inspect; optional HUD hide |
-| **Last shot** | The gun locks empty at the right moment, with or without a fire-last animation |
-| **Melee & interrupts** *(interrupts experimental)* | Rapid melee on an empty gun; raises and reloads can be cut short like in IW games |
-| **Segmented reloads** | Shell-by-shell reloads with MW2019- or MWII-style empty handling |
-| **MW slide** | MW2019 slide movement and slide gestures (global opt-in) |
-| **Viewmodel FOV pin** | Keeps the gun the same size on screen whatever the player's FOV (global opt-in) |
-| **Hand IK** *(experimental)* | Keeps the hands on the gun during non-rigid additives |
+| **Additive layers & akimbo** | Recoil, live round count (bullets) and empty-gun pose (bolt back, slide locked) as additive layers, plus per-hand akimbo empty/bullet layers |
+| **Ammo hide & round guard** | Spent rounds disappear from see-through mags and belts as you fire, come back on reload, and stray far-parked rounds stay hidden |
+| **IW8 kick, recoil & ADS fire scalar** | MW2019 weapon-offset patterns, view/gun kick springs, kick return, camera shake, and IW7/IW8 per-weapon ADS fire-time scalars (stacks with Double Tap) |
+| **Idle, locomotion & sway** | MW2019 `idle_active`, walk and jog loops synced to view bob, and advanced sway / stance pivots |
+| **MW additive sprints & hand poses** | MW2019/MWII additive `in`/`loop`/`out` sprints (with opt-in rechamber-in-sprint + ADS fade) and per-hand attachment pose layers driven by `fingers_*` notes |
+| **Inspect & last shot** | Inspect key with separate empty-gun inspect and optional HUD hide; automatic empty lock after last round |
+| **Reloads & rechamber** | Segmented empty reloads (MW2019 / MWII), count reloads, standard-mag Speed Cola fast & ADS reloads (global toggle), hip/ADS rechamber blend, and baked-sprint rechamber layer |
+| **Gestures** | Left-arm override gestures with `_rhand` gun additives, MW-style offhand grenade throws, and slide gestures |
+| **Melee & interrupts** | Empty-gun melee/raise fix, rapid empty melee, and early raise/reload/rechamber interrupts at notetracks or timers |
+| **MW slide & viewmodel FOV pin** | Optional map-wide MW2019 slide movement and FOV-compensated gun placement |
+| **Hand IK** | IW8-style 2-bone arm IK onto `tag_ik_loc_*` to prevent hand slip during non-rigid additive layers |
+| **HUD, scopes & engine fixes** | LUI crosshair UI models (`hudItems.reticle.*`), stencilled scope lenses & camos, 16-bit reserve ammo past 1023, and automatic stale laser-end cleanup |
 
 ## Quick start
 
@@ -95,12 +95,13 @@ end
 
 - **Sections:** `[features]` switches each feature on or off: a feature that is off installs nothing, even with its
   lines in the file. Every other section holds one feature's lines: `[additives]`, `[ammo_hide]`, `[kick]`,
-  `[camera]`, `[locomotion]`, `[inspect]`, `[last_shot]`, `[empty_melee]`, `[interrupts]`, `[segreload]`, `[slide]`,
-  `[vmfov]`, `[ik]`, and `[general]` for perf and debug keys.
-- **Keys:** `key = value`, max 255 characters a line. Inside a section the feature prefix may be dropped (`key = I` in
+  `[camera]`, `[locomotion]`, `[inspect]`, `[last_shot]`, `[empty_melee]`, `[interrupts]`, `[segreload]`,
+  `[scripted_reload]`, `[ads_fire_scale]`, `[sprint_layer]`, `[rechamber_blend]`, `[mw_layers]`, `[gestures]`,
+  `[slide]`, `[vmfov]`, `[ik]`, `[reticle]`, `[scopeview]`, and `[general]` for perf and debug keys.
+- **Keys:** `key = value`, up to 4095 characters a line. Inside a section the feature prefix may be dropped (`key = I` in
   `[inspect]` is `inspect_key`); full key names work in any section.
 - **Guns lists:** the simple per-gun features take a list: `guns = gun_a, gun_b:6.6, gun_c:off` (inspect, ik,
-  segreload, last_shot). Data-heavy lines (`additive=`, `wop=`, `sway_*=`) stay one line per record in their section.
+  segreload, last_shot, rechamber_blend, reticle). Data-heavy lines (`additive=`, `wop=`, `sway_*=`) stay one line per record in their section.
 - **Per weapon:** `[weapon:<name>]` sections hold one gun's settings across features with the `wt*` keys a GDT
   compiler will emit; they override that gun's guns-list entries.
 - **Generated blocks:** tools write between `# ==== BEGIN generated:<tool> ====` and `# ==== END generated:<tool> ====`
@@ -146,28 +147,31 @@ key is in the [config reference](docs/CONFIG_REFERENCE.md).
 |---|---|---|:-:|:-:|---|
 | Additive layers (recoil / bullets / empty) | `additive=` lines per gun | off | ✅ | ✅ | Stable |
 | Akimbo per-hand layers | `,side:left` on a slot line | off | ✅ | ✅ | Stable |
-| Ammo hide | any gun with a `bullet` line | **on** | ✅ | ✅ | Stable |
-| Round guard | comes with ammo hide | **on** | ✅ | ✅ | New |
+| Ammo hide & round guard | any gun with a `bullet` line | **on** | ✅ | ✅ | Stable |
 | IW8 kick & recoil patterns | `wop_*` lines per gun | off | ✅ | ✅ | Stable |
-| Kick return | `wop_kickreturn=1` | off | ⚠️ | ⚠️ | Experimental |
+| Kick return | `kick_return = on` / `wop_kickreturn=1` | off | ✅ | ✅ | Stable |
 | Camera shake / free camera | `cam_shake=`, `camera_free=` | off | ✅ | ✅ | Stable |
 | idle_active / locomotion / sway | `idle_active=`, `locomotion=`, `sway_*` | off | ✅ | ✅ | Stable |
-| Inspect & empty inspect | `inspect_enable=1` + `inspect=` | off | ✅ | ✅ | Stable |
+| Inspect & empty inspect | `inspect = on` + `[inspect] guns` | off | ✅ | ✅ | Stable |
 | Last shot (`empty_lastshot`) | automatic with an `empty` layer | auto | ✅ | ✅ | Stable |
-| Empty-gun melee / rapid melee | `empty_melee_fix=1`, `interrupt_empty_melee=1` | off | ✅ | ✅ | Stable |
-| Interrupts | `interrupt=` lines | off | ❌ | ❌ | Not ready |
+| Empty-gun melee / rapid melee | `empty_melee = on`, `interrupt_empty_melee=1` | off | ✅ | ✅ | Stable |
+| Interrupts | `interrupts = on` + `interrupt=` lines | off | ✅ | ⚠️ | Core (needs retail + switch live check) |
 | Segmented reloads | `segreload_empty=` | off | ✅ | ✅ | Stable |
-| Scripted (count) reloads | `scripted_reload=` lines per gun | off | ✅ | ⚠️ | New (retail: installs, not yet played in game) |
-| Sprint pose over rechamber | `sprint_layer=` per gun | off | ✅ | ⚠️ | New (retail: installs, not yet played in game) |
-| Hip / ADS rechamber blend | `rechamber_blend=` per gun | off | ✅ | ⚠️ | New (retail: not yet run) |
-| Gestures, grenade and slide gestures | `gesture=`, `gesture_offhand=`, `gesture_slide=` | off | ✅ | ⚠️ | New (retail: installs, a script gesture played; grenades and slides not yet played in game) |
-| MW slide | `slide_enable=1` (map-wide) | off | ✅ | ✅ | Stable |
-| LUI crosshair models | `reticle_lui=1` | off | ✅ | ✅ | New (moved from T7Overcharged) |
-| Viewmodel FOV pin | `vmfov=mw` (map-wide) | off | ⚠️ | ⚠️ | Experimental |
-| Hand IK | `ik_enable=1` + `ik=` | off | ⚠️ | ⚠️ | Experimental |
-| Stencilled scopes | `stencil=1` (map-wide) | off | ✅ | ⚠️ | New |
-| Stock ammo past 1023 | `ammo_cap=1` (map-wide; every player needs it) | off | ✅ | ⚠️ | New |
+| Scripted & fast-mag reloads | `scripted_reload=` (`old`/`loaded`/`any`) + `scripted_reload_fast=` | off | ✅ | ⚠️ | Core (retail installs; needs playtest) |
+| ADS fire-time scalar | `ads_fire_scale=` per gun | off | ✅ | — | Core (Enhanced only; retail unmapped) |
+| MW additive sprints & hand poses | `mw_sprint=`, `mw_sprint_rechamber=`, `mw_pose=` | off | ✅ | ⚠️ | Core (retail installs; needs playtest) |
+| Sprint pose over rechamber (baked sprints) | `sprint_layer=` per gun (opt-in) | off | ✅ | ⚠️ | Core (retail installs; needs playtest) |
+| Hip / ADS rechamber blend | `rechamber_blend=` per gun | off | ✅ | ⚠️ | Core (retail needs playtest) |
+| Gestures (script, offhand grenades, slide) | `gesture=`, `gesture_offhand=`, `gesture_slide=` | off | ✅ | ⚠️ | Core (script tested on retail; grenades/slide need playtest) |
+| MW slide | `slide = on` (map-wide) | off | ✅ | ✅ | Stable |
+| Viewmodel FOV pin | `vmfov = mw` (map-wide) | off | ✅ | ✅ | Stable |
+| Hand IK | `ik = on` + `[ik] guns` | off | ✅ | ⚠️ | Audited (for non-rigid additive layers) |
+| LUI crosshair models | `reticle = on` / `reticle_lui=1` | off | ✅ | ✅ | Stable |
+| Stencilled scopes | `stencil = on` (map-wide) | off | ✅ | ⚠️ | Core (zone-data patch; retail needs playtest) |
+| Stock ammo past 1023 | `ammo_cap = on` (map-wide; every player needs it) | off | ✅ | ⚠️ | Core (retail sites verified; needs playtest) |
+| Laser end cleanup | automatic (`laser_fix=0` to opt out) | **on** | ✅ | — | Auto-fix (Enhanced only) |
 | Pause clock | always | **on** | ✅ | ✅ | Stable |
+| Scope view (extracam PiP) | `scopeview = on` + `scopeview=` lines | off | ⚠️ | — | Experimental (Enhanced only) |
 
 ### Additive layers
 Plays an additive animation on top of the gun's normal animation, driven by game state.
@@ -223,64 +227,82 @@ MW2019's weapon-offset patterns (`wop_*` lines) and view kick (`wop_kick`, `wop_
 - A gun with a real fire-last animation plays it, then locks empty with no pop.
 - A gun without one locks empty straight away, like MW2019.
 
-### Melee & interrupts (interrupts experimental)
+### Melee & interrupts
 - `empty_melee_fix=1`: melee works on an empty gun.
 - `interrupt_empty_melee=1`: rapid melee on an empty gun, the same as with ammo.
 - `interrupt=...`: lets raises, reloads and rechambers end early when the player fires, aims, sprints, melees,
-  reloads or switches. The cut-off point comes from the anim's notetracks, a time, or a heuristic.
+  reloads or switches. The cut-off point comes from the anim's notetracks (`interruptible` / `state_timer_end`), a time,
+  or a fraction; syncs cleanly with `scripted_reload` and `reloadWhileAds`.
 
 ### Segmented reloads
 `segreload_empty=<weapon>,end` (MW2019: rechamber at the end) or `start` (MWII: rechamber first) for shell-by-shell
 weapons.
 
-### Scripted reloads
-`scripted_reload=<weapon>,<old|loaded>,<count>,<xanim>[,<add ms>][,set:<hip|ads|fast|fast_ads>]`, one line per count:
-a reload plays its own clip for the rounds it loads (MW2019+ count reloads, e.g. the MW4 Mosin's `reload_1..5`). The
-optional ADS clips crossfade with the ADS fraction and keep the player aimed (opt-in per gun). Fast clips can play
-under Speed Cola (`scripted_reload_fast=perk`). Retail installs it but it hasn't been played there yet. See
-docs/CONFIG_REFERENCE.md section 14.
+### Scripted & fast-mag reloads
+`scripted_reload=<weapon>,<old|loaded>,<count>,<xanim>[,<add ms>][,set:<hip|ads|fast|fast_ads>][,empty]` for MW2019+
+count reloads (e.g. Mosin `reload_1..5`), or `scripted_reload=<weapon>,any,<xanim>[,<add ms>][,set:...][,empty]` for
+standard-magazine Speed Cola fast reloads and ADS reloads. A global map-level switch (`scripted_reload_fast=off|perk|perk2x`)
+decides whether Speed Cola uses the `fast` / `fast_ads` sets, so gun packs can ship fast clips while each map opts in.
+Optional ADS clips crossfade continuously with the ADS fraction and keep the player aimed. See `docs/CONFIG_REFERENCE.md` section 14.
 
-### Sprint pose over a rechamber
-`sprint_layer=<weapon>,<sprint additive>`: a bolt cycled mid-sprint keeps the sprint pose, as in MW2019 (BO3 plays
-the bare rechamber). `tools/gen_sprint_additive.py` makes the additive from the port's idle and sprint loop. Retail
-installs it but it hasn't been played there yet. See docs/CONFIG_REFERENCE.md section 15.
+### ADS fire-time scalar
+`ads_fire_scale=<weapon>,<scalar>` (Enhanced only): IW7 / IW8-style per-weapon ADS fire-time scaling, smoothly lerped
+by the ADS fraction (`< 1.0` fires faster in ADS, `> 1.0` fires slower, e.g. IW7's X-Eon). Stacks multiplicatively
+with BO3's Double Tap and updates WOP recoil timing automatically. See `docs/CONFIG_REFERENCE.md` section 20.
 
-### Hip / ADS rechamber blend
-`rechamber_blend=<weapon>`: the hip and ADS rechambers play together, weighted by the ADS fraction, as in MW2019. BO3
-picks one at the shot, so aiming in or out mid-bolt shows the wrong clip. Not yet run on retail. See
-docs/CONFIG_REFERENCE.md section 15.
+### MW additive sprints & hand poses
+- `mw_sprint=<weapon>,<in>,<loop>,<out>[,<weight>][,rechamber]`: MW2019/MWII additive sprint clips over idle, fading
+  out with ADS. Holding the sprint pose over a rechamber is **opt-in per gun** (`mw_sprint_rechamber=<weapon>[,<0|1>][,<ads start>,<ads end>]`
+  or `,rechamber`).
+- `mw_pose=<weapon>,<l|r>,<xanim>[,<weight>]`: 2-frame per-hand attachment poses driven by `fingers_*` notetracks
+  (`mw_pose_baked=` marks clips that already have the pose baked in). `tools/gen_mw_layers.py` derives both from baked
+  ports. See `docs/CONFIG_REFERENCE.md` section 19.
+
+### Sprint pose over a rechamber (baked sprints) & rechamber blend
+- `sprint_layer=<weapon>,<sprint additive>[,<weight>[,<ads start>,<ads end>]]`: opt-in per gun for ports using **baked**
+  sprint anims so a bolt cycled mid-sprint keeps the sprint pose, fading with ADS (`tools/gen_sprint_additive.py`).
+- `rechamber_blend=<weapon>`: hip and ADS rechambers play together, weighted continuously by the ADS fraction, as in
+  MW2019. See `docs/CONFIG_REFERENCE.md` section 15.
 
 ### LUI crosshair models
-`reticle_lui=1` publishes the engine crosshair as `hudItems.reticle.*` UI models, for a LUI crosshair such as Karelia's
-`WeaponReticle`. The engine's own is hidden only while that widget sets `useLUI`. This moved from T7Overcharged's
-`reticle_models`, with the same model names, and now runs on retail too. See docs/CONFIG_REFERENCE.md section 17.
+`reticle_lui=1` (or `[features] reticle = on`) publishes the engine crosshair as `hudItems.reticle.*` UI models, for a
+LUI crosshair such as Karelia's `WeaponReticle`. Weapons opt in per gun via `reticle_weapon=<gun>,1[,<widget>]` (or
+`wtReticleLui` / `wtReticleWidget` in Apex, or `[reticle] guns = ...`), publishing `weaponUseLUI` and `widget` so gun
+packs can declare default or custom LUI reticles without touching map Lua; `[reticle] default_weapons = on` opts every
+weapon in map-wide. The engine crosshair is hidden only while LUI sets `useLUI`, so maps without a LUI reticle host
+always fall back to BO3's stock crosshair. Runs on both Enhanced and retail. See `docs/CONFIG_REFERENCE.md` section 17.
 
 ### Gestures
 `gesture=<name>,<xanim>` and CSC `SetDvar( "wt_gesture", "play <name>" )`: the left arm plays any xanim as an
 override (MW2019's rules for when gestures may play and what interrupts them), with the `_rhand` additive on the gun.
 `gesture_offhand=<grenade>,pull=..,cook=..,throw=..[,model=..]` throws that grenade MW-style, the gun kept in the right
-hand. `gesture_slide=<weapon|*>,in=..,loop=..,out=..` plays MW's slide gesture (with `slide_enable=1`). Retail installs
-it and has played a script gesture; grenades and slides there are untested. See docs/CONFIG_REFERENCE.md section 16.
+hand. `gesture_slide=<weapon|*>,in=..,loop=..[,out=..]` is the canonical MW slide gesture path (with `slide = on`). See
+`docs/CONFIG_REFERENCE.md` section 16.
 
 ### MW slide
-`slide_enable=1` turns on MW2019 slide movement for the whole map, with the slide gesture animations. Off by default.
-The gestures are additive in / loop / out xanims per gun, played in place of BO3's own slide anims. A gun names them in
-its GDT juke fields (`jukeForwardAnim` / `jukeBackwardAnim` / `jukeForwardADSAnim`, slots zombies never plays) or in
-the cfg with `slide_gesture_anims=<weapon>,<in>,<loop>,<out>`.
+`slide = on` (`slide_enable=1`) turns on MW2019 slide movement for the whole map. Off by default. Prefer `[gestures]
+gesture_slide=` for slide gestures on new ports; the legacy juke-slot path (`jukeForwardAnim` / `jukeBackwardAnim` /
+`jukeForwardADSAnim` or `slide_gesture_anims=`) remains supported for older ports.
 
 ### Viewmodel FOV pin
-`vmfov=mw` (or a number of degrees) keeps the gun the same size on screen whatever the player's FOV. Off by default.
+`vmfov = mw` (or a number of degrees) keeps the gun the same size on screen whatever the player's FOV via view-axis
+placement compensation. Off by default.
 
-### Hand IK *(experimental)*
-`ik_enable=1` plus `ik=<weapon>,1` keeps the hands on the gun, using IW8's IK notetracks. It has seen little
-in-game testing.
+### Hand IK
+`ik = on` plus `[ik] guns` keeps the hands pinned to `tag_ik_loc_*` during non-rigid additive layers (`idle_active`,
+`walk`, `mw_sprint`, `mw_pose`), honoring IW8 `ik_*` / `fingers_*` notetracks. Supports per-gun target tags (`ik_tag=`)
+and optional fixed wrist-to-locator offsets (`ik_offset=`, skipping live calibration). See `docs/CONFIG_REFERENCE.md`
+section 5.
 
-### Stencilled scopes
-`stencil=1` (or `stencil = on` in `[features]`) stops BO3 overriding the stencil on the gun's depth passes, so a scope
-lens material that writes the stencil can cut away the gun behind it. Camos on those guns get the same stencil test,
-so they no longer show through the scope (no extra camo materials needed). It changes only loaded zone data, never the
-exe's code. Replaces stub_boot's `stencil=1` and T7Overcharged's stencil override. The scope lens, lens mask, masked
-gun and reticle material types are in `kit/share/raw` (where to copy them: docs/CONFIG_REFERENCE.md, section 11).
+### Stencilled scopes & stock ammo past 1023
+- `stencil = on`: stops BO3 overriding the stencil on weapon depth passes (and camos over masked guns), so scope lens
+  materials in `kit/share/raw` can stencil-cut the gun cleanly.
+- `ammo_cap = on`: widens `ammoNotInClip` snapshots from 10 bits (1023) to 16 bits (65535); map-wide, every player in
+  co-op must match.
+- **Laser end cleanup** (`laser_fix`, on by default on Enhanced): kills looping laser impact dots left behind when a
+  laser weapon is put away.
+- **Scope view** (`scopeview`, experimental, Enhanced only): renders a scoped weapon's magnified view through BO3's
+  extracam as a second scene pass (see `docs/CONFIG_REFERENCE.md` section 12).
 
 ## Authoring animations
 
@@ -331,11 +353,12 @@ This writes `build\weapon_tech.dll`.
 ## Known issues
 
 - Only BO3 Enhanced (CL 20659811) and the current Steam retail exe (build 24784313) are supported. An older or newer retail exe installs nothing until it has addresses.
+- `ads_fire_scale`, `laser_fix`, and experimental `scopeview` are Enhanced-only until retail addresses are mapped (they fail closed safely on retail).
 - Most setup keys need a game restart to change.
-- On dual-wield guns, the left gun's spent rounds don't hide yet. Its empty and bullets layers do work.
+- On dual-wield guns, the left gun's spent rounds don't hide yet and there is no left-hand recoil additive. Its empty and bullets layers do work.
 - The bullets animation can run about one round ahead near a full mag.
-- Hand IK and interrupts are experimental (little in-game testing yet). Segmented reloads and inspects may need per-gun tuning.
 - Kick return needs at least one `wop_kick` line for the gun.
+- Segmented reloads, interrupts, and inspects may need per-gun tuning.
 
 ## Repo layout
 

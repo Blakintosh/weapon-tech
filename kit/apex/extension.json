@@ -4,9 +4,8 @@
 // weapon-tech's extension for Apex: the [weapon:<name>] wt* keys as fields and tables, kept in <gdt>.gdtx beside each
 // GDT. Install: copy this folder to %AppData%\Apex\extensions\weapon-tech\ (docs/APEX_EXTENSION.md).
 //
-// Keys: 74 in the key table (34 tails, 40 composites); 75 in this manifest, 1 of them
+// Keys: 94 in the key table (49 tails, 45 composites); 94 in this manifest, 0 of them
 // proposed; 0 excluded.
-// Proposed: wtEnabled: tools/wtenabled.patch (not applied): wt_cfgv2.h consumes it and drops a [weapon:] section set off.
 // Values in parts and tables, checked field for field against the documented cfg lines:
 //   wtKick# -> wop_kick=<w>,ads,gun,bullet,dir,dev,sMin,sMax,pitchScale
 //   wtKickPct -> wop_kickpct=<w>,startBullets,endBullets,hipGunStart,hipGunEnd,hipViewStart,hipViewEnd,adsGunStart,adsGunEnd,adsViewStart,adsViewEnd
@@ -56,9 +55,9 @@
   "title": "Weapon tech",
   "offNotice": "Weapon tech is off for this weapon.",
   "notice": "Your linker doesn't read these values yet, so the game won't see them. Install the weapon-tech linker patch, or copy this weapon's section into weapon_tech.cfg.",
-  "consumer": {"file": "bin/jansson64r.dll", "contains": "generated:apex-gdtx"},
+  "consumer": {"file": "bin/jansson64r.dll", "contains": "generated:apex-gdtx", "alternateFile": "bin/dragon.exe"},
   "export": {"format": "ini-section", "header": "[weapon:{asset}]", "command": "Copy as weapon_tech.cfg"},
-  "simulator": {"module": "weapon_tech_sim.dll"},
+  "simulator": {"module": "weapon_tech_sim.dll", "kind": "weapon-recoil", "bindings": {"fireIntervalMs": "wtFireTimeMs"}},
   "sections": [
     {
       "title": "Weapon tech",
@@ -101,6 +100,20 @@
           "default": 1,
           "visibleWhen": "!wtInterrupt",
           "description": "Off leaves this weapon's interrupt rules out of the game. Shown only while off."
+        },
+        {
+          "key": "wtReticleLui",
+          "kind": "choice",
+          "label": "LUI reticle",
+          "choices": ["on", "off"],
+          "description": "Publishes hudItems.reticle.weaponUseLUI for this weapon. On: use the map's LUI crosshair (or the custom widget below). Off: use the stock BO3 crosshair. Unset: follows [reticle] default_weapons (off by default) or [reticle] guns."
+        },
+        {
+          "key": "wtReticleWidget",
+          "kind": "text",
+          "label": "LUI reticle: widget",
+          "visibleWhen": "wtReticleLui == \"\" || wtReticleLui",
+          "description": "Optional custom LUI reticle widget name published to hudItems.reticle.widget (blank uses the map's default LUI reticle widget). Setting this without LUI reticle turns LUI reticle on."
         }
       ]
     },
@@ -120,6 +133,14 @@
           "label": "Fire time (ms)",
           "integer": true,
           "description": "Milliseconds between shots that the kick is tuned for: bursts, the full-auto ramp and the preview's fire rate use it. Match the weapon's real rate of fire. Unset: 100 (the preview uses the GDT's fireTime)."
+        },
+        {
+          "key": "wtAdsFireScale",
+          "kind": "number",
+          "label": "ADS fire-time scalar",
+          "min": 0.05,
+          "max": 10,
+          "description": "Scales fireTime at full ADS, lerped smoothly with ADS fraction (< 1 faster RPM, > 1 slower RPM). Stacks multiplicatively with Double Tap. Unset: 1."
         },
         {
           "key": "wtKickPct",
@@ -499,9 +520,10 @@
               "choices": [
                 {"value": "empty", "label": "Empty"},
                 {"value": "bullet", "label": "Bullets"},
-                {"value": "recoil", "label": "Recoil"}
+                {"value": "recoil", "label": "Recoil"},
+                {"value": "ads", "label": "ADS up"}
               ],
-              "description": "What drives the layer: the empty clip, the rounds left, or firing."
+              "description": "What drives the layer: the empty clip, the rounds left, firing, or ADS up."
             },
             {
               "name": "purpose",
@@ -512,6 +534,7 @@
                 {"value": "bullets", "label": "Bullets"},
                 {"value": "empty", "label": "Empty"},
                 {"value": "recoil_ads", "label": "Recoil, ADS"},
+                {"value": "ads", "label": "ADS up"},
                 {"value": "idle", "label": "Idle slot"},
                 {"value": "recoil", "label": "Recoil slot"},
                 {"value": "empty_left", "label": "Empty, left gun"},
@@ -566,6 +589,10 @@
             {
               "when": "(purpose == \"bullets_left\" || (purpose == \"bullets\" && side == \"left\")) && kind != \"bullet\"",
               "message": "The left gun's Bullets purpose takes a Bullets layer."
+            },
+            {
+              "when": "(purpose == \"ads\" && kind != \"ads\") || (kind == \"ads\" && purpose != \"ads\")",
+              "message": "ADS up requires both Kind and Purpose set to ADS up."
             }
           ]
         }
@@ -605,6 +632,84 @@
             {"value": "0", "label": "Off (0)"}
           ],
           "description": "Where a segmented (one round at a time) reload from empty chambers the round. Unset: weapon_tech.cfg's [segreload] list decides (none without one)."
+        },
+        {
+          "key": "wtRechamberBlend",
+          "kind": "choice",
+          "label": "Blend hip / ADS rechamber",
+          "choices": ["on", "off"],
+          "description": "Blends hip and ADS rechamber clips continuously by the ADS fraction. Unset: weapon_tech.cfg's [rechamber_blend] list decides."
+        },
+        {
+          "key": "wtScriptedReloadFallback",
+          "kind": "choice",
+          "label": "Scripted reload: missing count",
+          "choices": [{"value": "stock", "label": "Stock reload"}, {"value": "clamp", "label": "Nearest count (clamp)"}],
+          "description": "What happens when a reload count has no matching row: play the stock reload or clamp to the nearest count. Unset: stock."
+        }
+      ],
+      "records": [
+        {
+          "key": "wtScriptedReload#",
+          "label": "Scripted & fast reloads",
+          "max": 64,
+          "after": "wtScriptedReloadFallback",
+          "description": "Count-based reloads (loaded / old) and standard-mag fast or ADS reloads (any, with count 0). Fast clips only activate when the map enables scripted_reload_fast.",
+          "columns": [
+            {
+              "name": "key",
+              "kind": "choice",
+              "label": "Match",
+              "choices": [
+                {"value": "any", "label": "Any (standard mag)"},
+                {"value": "loaded", "label": "Rounds loaded"},
+                {"value": "old", "label": "Rounds left (old)"}
+              ],
+              "description": "any: standard-mag reload (any count); loaded: rounds loaded; old: rounds left before reload."
+            },
+            {
+              "name": "count",
+              "kind": "number",
+              "label": "Count",
+              "integer": true,
+              "min": 0,
+              "max": 1023,
+              "description": "Round count for loaded / old; 0 for any."
+            },
+            {"name": "anim", "kind": "anim", "label": "Anim", "description": "The reload xanim (must be in the zone)."},
+            {
+              "name": "addMs",
+              "kind": "number",
+              "label": "Add time (ms)",
+              "integer": true,
+              "optional": true,
+              "description": "Milliseconds until ammo is added; leave blank to use reload_add notetrack or stock ratio."
+            },
+            {
+              "name": "set",
+              "kind": "choice",
+              "label": "Set",
+              "prefix": "set:",
+              "named": true,
+              "optional": true,
+              "default": "hip",
+              "choices": [
+                {"value": "hip", "label": "Hip"},
+                {"value": "ads", "label": "ADS"},
+                {"value": "fast", "label": "Fast (Speed Cola)"},
+                {"value": "fast_ads", "label": "Fast ADS"}
+              ],
+              "description": "Which set this clip belongs to (fast sets require map-level scripted_reload_fast)."
+            },
+            {
+              "name": "empty",
+              "kind": "choice",
+              "label": "Empty only",
+              "optional": true,
+              "choices": [{"value": "empty", "label": "Empty clip only"}],
+              "description": "Set to empty so this row only applies when the clip is at 0."
+            }
+          ]
         }
       ]
     },
@@ -1444,6 +1549,13 @@
           "description": "Hides spent rounds for a weapon with a Bullets layer and no joints list. Unset: weapon_tech.cfg's ammohide_auto (on)."
         },
         {
+          "key": "wtTakeJukes",
+          "kind": "choice",
+          "label": "Layers: reclaim juke slots",
+          "choices": ["on", "off"],
+          "description": "On: lets purpose-slot layers use the juke anim roots even when all four juke anims are named in the GDT. Unset: weapon_tech.cfg's [additives] take_jukes list decides."
+        },
+        {
           "key": "wtAdditiveEmptyAnim",
           "kind": "anim",
           "label": "Old empty layer: anim",
@@ -1529,11 +1641,59 @@
           "description": "The magazine size the anim is made for (above 0; the layer is refused without it)."
         },
         {
+          "key": "wtMwSprint",
+          "kind": "text",
+          "label": "MW additive sprint",
+          "description": "in,loop,out[,weight][,rechamber]: three additive sprint xanims over idle (tools/gen_mw_layers.py). Unset: stock sprint."
+        },
+        {
+          "key": "wtMwSprintRechamber",
+          "kind": "text",
+          "label": "MW sprint: keep over rechamber",
+          "description": "1 (or 0 to override an alias), optionally followed by adsStart,adsEnd (default 0,1). Opt-in per gun."
+        },
+        {
+          "key": "wtMwPoseLeft",
+          "kind": "text",
+          "label": "MW hand pose: left",
+          "description": "xanim[,weight]: 2-frame additive support-hand pose driven by fingers_* notetracks."
+        },
+        {
+          "key": "wtMwPoseRight",
+          "kind": "text",
+          "label": "MW hand pose: right",
+          "description": "xanim[,weight]: 2-frame additive firing-hand pose driven by fingers_* notetracks."
+        },
+        {
+          "key": "wtSprintLayer",
+          "kind": "text",
+          "label": "Baked-sprint rechamber layer",
+          "description": "xanim[,weight[,adsStart,adsEnd]]: sprint-pose additive over rechamber for ports with baked sprints (tools/gen_sprint_additive.py)."
+        },
+        {
+          "key": "wtGestureOffhand",
+          "kind": "text",
+          "label": "Offhand grenade gesture",
+          "description": "pull=<xanim>,cook=<xanim>,throw=<xanim>[,cancel=<xanim>][,model=<xmodel>][,tag=<tag>][,release=<0..1>]: plays this offhand weapon as a left-hand MW grenade gesture."
+        },
+        {
+          "key": "wtGestureSlide",
+          "kind": "text",
+          "label": "Slide gesture (canonical)",
+          "description": "in=<xanim>,loop=<xanim>[,out=<xanim>][,blend=<s>]: MW slide gesture via the gesture system (needs slide and gestures enabled)."
+        },
+        {
+          "key": "wtSlideGestureAnims",
+          "kind": "text",
+          "label": "Slide gesture (legacy juke slots)",
+          "description": "in,loop,out: legacy juke-slot slide gesture xanims (prefer Slide gesture above for new ports)."
+        },
+        {
           "key": "wtIk",
           "kind": "choice",
-          "label": "Hand IK (experimental)",
+          "label": "Hand IK",
           "choices": ["on", "off"],
-          "description": "Keeps the hands on the gun with IK. Unset: on when another hand IK setting is set, else weapon_tech.cfg's [ik] list decides."
+          "description": "Keeps the hands on the gun with IK during non-rigid additive layers. Unset: on when another hand IK setting is set, else weapon_tech.cfg's [ik] list decides."
         },
         {
           "key": "wtIkHands",
@@ -1559,12 +1719,40 @@
           "choices": ["on", "off"],
           "visibleWhen": "wtIk == \"\" || wtIk",
           "description": "Also turns the hands to the gun. Unset: on."
+        },
+        {
+          "key": "wtIkTagLeft",
+          "kind": "text",
+          "label": "Hand IK: left target tag",
+          "visibleWhen": "wtIk == \"\" || wtIk",
+          "description": "Overrides tag_ik_loc_le for the left hand (e.g. tag_ik_loc_le_foregrip). Unset: tag_ik_loc_le."
+        },
+        {
+          "key": "wtIkTagRight",
+          "kind": "text",
+          "label": "Hand IK: right target tag",
+          "visibleWhen": "wtIk == \"\" || wtIk",
+          "description": "Overrides tag_ik_loc_ri for the right hand. Unset: tag_ik_loc_ri."
+        },
+        {
+          "key": "wtIkOffsetLeft",
+          "kind": "text",
+          "label": "Hand IK: left fixed offset",
+          "visibleWhen": "wtIk == \"\" || wtIk",
+          "description": "x,y,z[,qx,qy,qz,qw]: fixed wrist-to-locator offset in locator space (skips live calibration). Unset: calibrate live."
+        },
+        {
+          "key": "wtIkOffsetRight",
+          "kind": "text",
+          "label": "Hand IK: right fixed offset",
+          "visibleWhen": "wtIk == \"\" || wtIk",
+          "description": "x,y,z[,qx,qy,qz,qw]: fixed wrist-to-locator offset in locator space (skips live calibration). Unset: calibrate live."
         }
       ],
       "records": [
         {
           "key": "wtInterrupt#",
-          "label": "Interrupt rules (experimental)",
+          "label": "Interrupt rules",
           "max": 8,
           "description": "Which of this weapon's states its actions may cut short, and from when. Join several states or actions with +. A later rule for the same state replaces an earlier one.",
           "columns": [

@@ -8,7 +8,12 @@
 // points the gun's sprintIn/Loop/OutAnim at the idle. Each frame the three leaves under our additive root take the
 // engine's sprint nodes' weights (in 72 / 75, loop 73 / 76, out 74 / 77: ps anims 60-62 and their empty twins 64-66),
 // so BO3's own crossfades and timings drive them; in and out also take their node's time, the loop runs its own phase
-// (its node plays the idle).
+// (its node plays the idle). The layer fades with ADS as MW's movement root does (UpdateMovementAnimWeightRoot:
+// 1 - clamp((ads - start) / (end - start)), start >= end a step at start; docs/research/IW8_SPRINT_RECHAMBER.md), per
+// gun from adsMovementAnimLerpStart / End (default 0 -> 1, as sprint_layer=).
+// Rechamber hold (opt-in per gun): BO3 stops writing its sprint anims over a rechamber, so by default the layer drops
+// there as BO3's own sprint does; with mw_sprint_rechamber= the loop is held on over a rechamber mid-sprint (MW's base
+// idle + the sprint additive). Not every gun wants it (MW's own split is down to ADS and timing, not a flag).
 //
 // Poses (mw_pose=): IW8 has two additive layers, fingers_left_root 117 -> 118 (pose_l_<attachment>) and
 // fingers_right_root 119 -> 120 (pose_r_<stock>), weighted per frame by BG_CalcFingerPoseWeights: the anim-weighted
@@ -18,7 +23,12 @@
 // base and calibrates only while it is fully on (g_ikPoseW).
 //
 // Config (flat lines, read at start; a gun without a line takes its wop_alias source's):
-//   mw_sprint=<weapon>,<in xanim>,<loop xanim>,<out xanim>[,<weight>]
+//   mw_sprint=<weapon>,<in xanim>,<loop xanim>,<out xanim>[,<weight>][,rechamber]
+//                              `rechamber`: the same as a bare mw_sprint_rechamber=<weapon>
+//   mw_sprint_rechamber=<weapon>[,<0|1>][,<ads start>,<ads end>]
+//                              hold the sprint over a rechamber mid-sprint (on with no 0 / 1; 0 turns off one a wop_alias
+//                              source's line gives) and the layer's ADS fade (default 0, 1). A PaP without its own line
+//                              takes its source's
 //   mw_pose=<weapon>,<l|r>,<xanim>[,<weight>]
 //   mw_pose_baked=<xanim>[,...] clips that already have the pose in them (a port's attachment clip with no base clip):
 //                              the pose layers are off while one plays
@@ -38,6 +48,9 @@ namespace
 		float sprintWeight;
 		char pose[2][96];    // left, right ("" = none)
 		float poseWeight[2];
+		int8_t rechamber;    // the sprint held over a rechamber: -1 not set here (the alias source's, else off), 0 / 1
+		bool adsSet;         // adsStart / adsEnd given here (else the alias source's, else 0 -> 1)
+		float adsStart, adsEnd;
 	};
 	MwlGun g_mwlGuns[kMwlMaxGuns];
 	int g_mwlCount;
@@ -57,12 +70,15 @@ namespace
 		memset(&g, 0, sizeof(g));
 		strcpy_s(g.weapon, weapon);
 		g.sprintWeight = g.poseWeight[0] = g.poseWeight[1] = 1.0f;
+		g.rechamber = -1;
+		g.adsStart = 0.0f, g.adsEnd = 1.0f;
 		return &g;
 	}
 
 	bool ParseMwLayersLine(const char *line, bool &known)
 	{
-		known = strncmp(line, "mw_sprint=", 10) == 0 || strncmp(line, "mw_pose", 7) == 0 || strncmp(line, "mw_layers_", 10) == 0;
+		known = strncmp(line, "mw_sprint=", 10) == 0 || strncmp(line, "mw_sprint_", 10) == 0 || strncmp(line, "mw_pose", 7) == 0 ||
+		        strncmp(line, "mw_layers_", 10) == 0;
 		if (!known)
 			return true;
 		int v;
@@ -80,11 +96,43 @@ namespace
 				IkAddPoseBaked(t);
 			return true;
 		}
-		char f[6][96] = {};
+		char f[7][96] = {};
+		auto isNum = [](const char *t) {
+			char *end;
+			strtod(t, &end);
+			return end != t && !*end;
+		};
+		if (strncmp(line, "mw_sprint_rechamber=", 20) == 0)
+		{
+			// <weapon>[,<0|1>][,<ads start>,<ads end>]
+			const int n = SlotSplit(line + 20, f, 5);
+			if (n < 1 || n > 4 || !f[0][0])
+				return false;
+			for (int k = 1; k < n; k++)
+				if (!isNum(f[k]))
+					return false;
+			const bool sw = n == 2 || n == 4;  // the on / off field is there
+			if (sw && strcmp(f[1], "0") && strcmp(f[1], "1"))
+				return false;
+			MwlGun *g = MwlGunNamed(f[0], true);
+			if (!g)
+				return false;
+			g->rechamber = sw ? static_cast<int8_t>(f[1][0] == '1') : 1;
+			if (n >= 3)
+			{
+				g->adsSet = true;
+				g->adsStart = static_cast<float>(atof(f[n - 2]));
+				g->adsEnd = static_cast<float>(atof(f[n - 1]));
+			}
+			return true;
+		}
 		if (strncmp(line, "mw_sprint=", 10) == 0)
 		{
-			const int n = SlotSplit(line + 10, f, 6);
-			if (n < 4 || n > 5 || !f[0][0] || !f[1][0] || !f[2][0] || !f[3][0])
+			int n = SlotSplit(line + 10, f, 7);
+			// a trailing `rechamber` (the hold, as mw_sprint_rechamber=<weapon>)
+			const bool rech = n >= 5 && !_stricmp(f[n - 1], "rechamber");
+			n -= rech;
+			if (n < 4 || n > 5 || !f[0][0] || !f[1][0] || !f[2][0] || !f[3][0] || (n == 5 && f[4][0] && !isNum(f[4])))
 				return false;
 			MwlGun *g = MwlGunNamed(f[0], true);
 			if (!g)
@@ -92,6 +140,8 @@ namespace
 			for (int k = 0; k < 3; k++)
 				strcpy_s(g->sprint[k], f[1 + k]);
 			g->sprintWeight = n == 5 && f[4][0] ? static_cast<float>(atof(f[4])) : 1.0f;
+			if (rech)
+				g->rechamber = 1;
 			if (g_mwlSprintRootIdx < 0)
 				g_mwlSprintRootIdx = VnClaimRoot();
 			VnRequire(kVnPoolMwSprint, 3);
@@ -174,7 +224,9 @@ namespace
 		float fingE[2] = {0, 0};  // the fingers average of the clips without the pose baked in, eased
 		float loopPhase = 0;
 		bool hold = false;  // sprinting through a rechamber (and the engine's way back into the loop): the loop stays on
-		float holdW = 0;
+		float holdW = 0, adsW = 1;
+		bool rechamber = false;           // the hold is on for this gun (mw_sprint_rechamber=, own line else the source's)
+		float adsStart = 0, adsEnd = 1;   // the layer's ADS fade (the same chain)
 		double last = -1, nextTrace = 0;
 		bool waitLogged = false;
 	} g_mwlView;
@@ -193,10 +245,24 @@ namespace
 			f.variant = variant, f.xa = xa;
 			const uint8_t *vdef = variant ? At<uint8_t *>(kWeaponVariants)[variant] : nullptr;
 			const char *name = vdef && FastReadable(vdef, 8) ? *reinterpret_cast<const char *const *>(vdef) : nullptr;
-			for (int pass = 0; pass < 2 && name && FastReadable(name, 1) && !f.gun; pass++, name = WtAliasSource(name))
-				f.gun = MwlGunNamed(name, false);
+			// the layers: the first gun in the chain (own, then the wop_alias source) with a sprint or a pose; the rechamber
+			// hold and the ADS fade: the first one that sets them (a gun can have just a mw_sprint_rechamber= line)
+			bool rechSet = false, adsSet = false;
+			for (int pass = 0; pass < 2 && name && FastReadable(name, 1); pass++, name = WtAliasSource(name))
+			{
+				const MwlGun *g = MwlGunNamed(name, false);
+				if (!g)
+					continue;
+				if (!f.gun && (g->sprint[0][0] || g->pose[0][0] || g->pose[1][0]))
+					f.gun = g;
+				if (!rechSet && g->rechamber >= 0)
+					rechSet = true, f.rechamber = g->rechamber > 0;
+				if (!adsSet && g->adsSet)
+					adsSet = true, f.adsStart = g->adsStart, f.adsEnd = g->adsEnd;
+			}
 			if (g_mwlDebug)
-				Log("mw_layers: holding variant %d: %s", variant, f.gun ? f.gun->weapon : "no mw_sprint / mw_pose line");
+				Log("mw_layers: holding variant %d: %s (rechamber hold %s, ADS fade %.2f -> %.2f)", variant,
+				    f.gun ? f.gun->weapon : "no mw_sprint / mw_pose line", f.rechamber ? "on" : "off", f.adsStart, f.adsEnd);
 		}
 		g_ikPoseW[0] = g_ikPoseW[1] = -1.0f;
 		if (!f.gun && xa && tree && VnGrownXa(tree))
@@ -252,16 +318,17 @@ namespace
 					total += sw[k];
 				}
 				// MW keeps the sprint additive on over whatever the base plays; BO3 stops writing its sprint anims while the
-				// weapon is busy. Over a rechamber mid-sprint (states 8 / 9), and on the engine's way back (the idle, the
-				// sprint in, then the loop, which starts from time 0), the loop is held on and the in's dip isn't replayed;
-				// our loop runs its own phase, so the cycle carries through (sprint_layer= does this for baked sprints).
-				// Reload, melee, raise and the like drop the sprint there too, as in BO3.
+				// weapon is busy. With the rechamber hold on (mw_sprint_rechamber=), over a rechamber mid-sprint (states
+				// 8 / 9), and on the engine's way back (the idle, the sprint in, then the loop, which starts from time 0),
+				// the loop is held on and the in's dip isn't replayed; our loop runs its own phase, so the cycle carries
+				// through (sprint_layer= does this for baked sprints). Without it the layer follows BO3's own sprint nodes
+				// down. Reload, melee, raise and the like drop the sprint there too, as in BO3.
 				const int state = *reinterpret_cast<int32_t *>(ps + kPsWeaponState);
 				const int sprintState = *reinterpret_cast<int32_t *>(ps + 0x8C);
 				const bool sprinting = (*reinterpret_cast<uint64_t *>(ps + 0x10) & 0x20) || (sprintState >= 11 && sprintState <= 13);
 				const bool rech = state == 8 || state == 9;
 				const int playing = *reinterpret_cast<int32_t *>(vm + kVmRightAnim);
-				if (rech && sprinting && !f.hold)
+				if (rech && sprinting && !f.hold && f.rechamber)
 					f.hold = true, f.holdW = total > f.holdW ? total : f.holdW;
 				if (f.hold)
 				{
@@ -281,7 +348,11 @@ namespace
 					total = sw[0] + sw[1] + sw[2];
 				}
 				total = total > 1 ? 1 : total;
-				const float rootW = total * g.sprintWeight;
+				// MW's ADS fade (UpdateMovementAnimWeightRoot): start >= end is a step at start, as there
+				const float ads = Clamp01(*reinterpret_cast<float *>(ps + kPsAdsFraction));
+				const float span = f.adsEnd - f.adsStart;
+				f.adsW = span > 0 ? 1.0f - Clamp01((ads - f.adsStart) / span) : ads < f.adsStart ? 1.0f : 0.0f;
+				const float rootW = total * g.sprintWeight * f.adsW;
 				setGoal(dobj, R, rootW < 0.001f ? 0.0f : rootW, 0.0f, 1.0f, 0, 0, 0);
 				for (int k = 0; k < 3; k++)
 				{
@@ -341,9 +412,9 @@ namespace
 		if (g_mwlDebug && now >= f.nextTrace)
 		{
 			f.nextTrace = now + (g_mwlDebug > 1 ? 0.05 : 0.5);
-			Log("mw_layers: %s state %d sprint %d hold %.2f | sprint in %.2f@%.2f loop %.2f (phase %.2f) out %.2f@%.2f | fingers L %.2f R %.2f "
+			Log("mw_layers: %s state %d sprint %d hold %.2f ads fade %.2f | sprint in %.2f@%.2f loop %.2f (phase %.2f) out %.2f@%.2f | fingers L %.2f R %.2f "
 			    "baked %.2f pose L %.2f R %.2f | roots %.2f / %.2f %.2f",
-			    g.weapon, *reinterpret_cast<int32_t *>(ps + kPsWeaponState), *reinterpret_cast<int32_t *>(ps + 0x8C), f.holdW, sw[0], st[0], sw[1],
+			    g.weapon, *reinterpret_cast<int32_t *>(ps + kPsWeaponState), *reinterpret_cast<int32_t *>(ps + 0x8C), f.holdW, f.adsW, sw[0], st[0], sw[1],
 			    f.loopPhase, sw[2], st[2], fw[0], fw[1], baked[0], f.poseW[0], f.poseW[1],
 			    g_mwlSprintRootIdx >= 0 ? MwlInfoF(tree, MwlSprintRoot(), 0x20) : -1.0f,
 			    g_mwlPoseRootIdx[0] >= 0 ? MwlInfoF(tree, MwlPoseRoot(0), 0x20) : -1.0f,
@@ -365,16 +436,20 @@ namespace
 		g_mwlInstalled = true;
 		if (g_mwlSprintRootIdx >= 0)
 			IkAddAdditiveRoot(MwlSprintRoot());  // the sprint moves the arms: no IK calibration under it (poses count as base)
-		int sprints = 0, poses = 0;
+		int sprints = 0, poses = 0, holds = 0;
 		for (int i = 0; i < g_mwlCount; i++)
-			sprints += g_mwlGuns[i].sprint[0][0] != 0, poses += (g_mwlGuns[i].pose[0][0] != 0) + (g_mwlGuns[i].pose[1][0] != 0);
-		Log("mw_layers: on for %d gun(s): %d additive sprint(s), %d pose layer(s); sprint root %d, pose roots %d / %d, pose blend %.2f",
-		    g_mwlCount, sprints, poses, g_mwlSprintRootIdx >= 0 ? static_cast<int>(MwlSprintRoot()) : -1,
+			sprints += g_mwlGuns[i].sprint[0][0] != 0, poses += (g_mwlGuns[i].pose[0][0] != 0) + (g_mwlGuns[i].pose[1][0] != 0),
+			    holds += g_mwlGuns[i].rechamber > 0;
+		Log("mw_layers: on for %d gun(s): %d additive sprint(s) (%d with the rechamber hold), %d pose layer(s); sprint root %d, pose roots "
+		    "%d / %d, pose blend %.2f",
+		    g_mwlCount, sprints, holds, poses, g_mwlSprintRootIdx >= 0 ? static_cast<int>(MwlSprintRoot()) : -1,
 		    g_mwlPoseRootIdx[0] >= 0 ? static_cast<int>(MwlPoseRoot(0)) : -1, g_mwlPoseRootIdx[1] >= 0 ? static_cast<int>(MwlPoseRoot(1)) : -1,
 		    g_mwlPoseBlend);
 		if (g_mwlDebug)
 			for (int i = 0; i < g_mwlCount; i++)
-				Log("mw_layers:   %s: sprint '%s' / '%s' / '%s' x %.2f | pose l '%s' r '%s'", g_mwlGuns[i].weapon, g_mwlGuns[i].sprint[0],
-				    g_mwlGuns[i].sprint[1], g_mwlGuns[i].sprint[2], g_mwlGuns[i].sprintWeight, g_mwlGuns[i].pose[0], g_mwlGuns[i].pose[1]);
+				Log("mw_layers:   %s: sprint '%s' / '%s' / '%s' x %.2f, rechamber hold %s, ADS fade %s%.2f -> %.2f | pose l '%s' r '%s'",
+				    g_mwlGuns[i].weapon, g_mwlGuns[i].sprint[0], g_mwlGuns[i].sprint[1], g_mwlGuns[i].sprint[2], g_mwlGuns[i].sprintWeight,
+				    g_mwlGuns[i].rechamber < 0 ? "-" : g_mwlGuns[i].rechamber ? "on" : "off", g_mwlGuns[i].adsSet ? "" : "(default) ",
+				    g_mwlGuns[i].adsStart, g_mwlGuns[i].adsEnd, g_mwlGuns[i].pose[0], g_mwlGuns[i].pose[1]);
 	}
 }

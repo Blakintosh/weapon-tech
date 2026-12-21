@@ -103,6 +103,23 @@ namespace
 		float returnSpeedCurveScale;    // *KickReturnSpeedCurveScale
 		float kickPitchScale = 1.0f;    // IW8 always passes 1,1 here (the scalars are applied to the output)
 		float kickYawScale = 1.0f;
+		float maxRoll = 0.0f;           // MW4 NEW gun/view max roll (deg)
+		float yawToRoll = 0.0f;         // MW4 NEW yaw-to-roll scale
+	};
+
+	// MW4 implicit-Euler damped harmonic spring (0x14356c66d..0x14356c8c0 / 0x145180950).
+	struct Iw8HarmonicParams
+	{
+		bool enabled = false;
+		float k = 0.0f, c = 0.0f, wHip = 0.0f, wAds = 0.0f, fireScale = 1.0f, snapFrac = 1.0f;
+		int fireMs = 0;
+		bool resetOnFire = false;
+	};
+
+	struct Iw8HarmonicState
+	{
+		float pos[2] = {}, vel[2] = {}, prevRaw[2] = {};
+		bool resetPending = false;
 	};
 
 	struct Iw8KickState
@@ -145,7 +162,9 @@ namespace
 	}
 
 	// BG_CalculateKickMovement: one substep of the 2D recentring spring [C]. Returns true when it snapped to 0.
-	inline bool Iw8KickStep(Iw8KickState &s, const Iw8KickParams &p, float dt)
+	// When newReturnMath is true (MW4 tun+0x4BC9 / 30055191: +0x4F58 == 1), removes the 1.066 fudge, clamps
+	// inward braking to [-acc, +acc], and splits turnaround acceleration between stopping and returning.
+	inline bool Iw8KickStep(Iw8KickState &s, const Iw8KickParams &p, float dt, bool newReturnMath = false)
 	{
 		float *ang = s.angles, *vel = s.vel;
 		const float dist = sqrtf(ang[0] * ang[0] + ang[1] * ang[1]);
@@ -168,7 +187,8 @@ namespace
 			uP = vel[0] / speed;
 			uY = vel[1] / speed;
 		}
-		float acc = dt * p.accel * g_iw8kc->fudge;  // this step's acceleration budget (deg/s)
+		const float fudge = newReturnMath ? 1.0f : g_iw8kc->fudge;
+		float acc = dt * p.accel * fudge;  // this step's acceleration budget (deg/s)
 
 		// Damp the sideways part of the velocity (perpendicular to the centre direction).
 		const float rP = cY, rY = -cP;  // "rightAngDirection"
@@ -186,33 +206,50 @@ namespace
 			const float farDist = g_iw8kc->farDist * p.returnSpeedCurveScale;
 			const float t = farDist > 0.0f ? Iw8Clamp((farDist - dist) / farDist, 0.0f, 1.0f) : 0.0f;
 			const float t2 = t * t;
-			const float target = ((1.0f - t2) * g_iw8kc->edgeMult + t2 * g_iw8kc->centerMult) * acc;
+			const float targetAcc = (IW8KICK_TIME_STEP_MS * 0.001f) * p.accel * fudge;
+			const float target = ((1.0f - t2) * g_iw8kc->edgeMult + t2 * g_iw8kc->centerMult) * targetAcc;
 			const float want = target - (cP * vel[0] + cY * vel[1]);
-			acc = g_iw8kc->clampReturn ? Iw8Clamp(want, -acc, acc) : want;  // [C] PDB build: the clamped value is used
+			// Cap return acceleration at +acc (IW8) and clamp inward braking unconditionally (MW4 0x1433cc447: vmaxss -acc, want)
+			// so sub-5ms remainders never stall on high-return springs.
+			acc = (newReturnMath || g_iw8kc->clampReturn) ? Iw8Clamp(want, -acc, acc) : want;
 		}
 		float recP = cP * acc, recY = cY * acc;
-		if (!headingIn && g_iw8kc->scalesReturn)
+		if (newReturnMath)
 		{
-			recP *= p.kickPitchScale;
-			recY *= p.kickYawScale;
-			sideP *= p.kickPitchScale;
-			sideY *= p.kickYawScale;
-			acc = sqrtf(recP * recP + recY * recY);
+			if (dist >= 1e-6f)
+			{
+				const float vIn = cP * vel[0] + cY * vel[1];
+				const float stopB = (vIn < 0.0f) ? fminf(acc, -vIn) : 0.0f;
+				acc = stopB + (acc - stopB) * p.returnAccelScale;
+			}
+			recP = cP * acc;
+			recY = cY * acc;
 		}
-		// Returning (the new velocity points inward and we are speeding up toward the centre): scale by
-		// returnAccelScale. Braking (acc < 0) and the outward phase keep the full value.
-		const float nP = recP + vel[0], nY = recY + vel[1];
-		const float nLen = sqrtf(nP * nP + nY * nY);
-		float nuP = 1.0f, nuY = 0.0f;
-		if (nLen > 1e-6f)
+		else
 		{
-			nuP = nP / nLen;
-			nuY = nY / nLen;
-		}
-		if (dist > 0.0f && nLen > 0.0f && (cY * nuY + nuP * cP) > 0.0f && (cP * nP + cY * nY) * acc > 0.0f)
-		{
-			recP = cP * (acc * p.returnAccelScale);
-			recY = cY * (acc * p.returnAccelScale);
+			if (!headingIn && g_iw8kc->scalesReturn)
+			{
+				recP *= p.kickPitchScale;
+				recY *= p.kickYawScale;
+				sideP *= p.kickPitchScale;
+				sideY *= p.kickYawScale;
+				acc = sqrtf(recP * recP + recY * recY);
+			}
+			// Returning (the new velocity points inward and we are speeding up toward the centre): scale by
+			// returnAccelScale. Braking (acc < 0) and the outward phase keep the full value.
+			const float nP = recP + vel[0], nY = recY + vel[1];
+			const float nLen = sqrtf(nP * nP + nY * nY);
+			float nuP = 1.0f, nuY = 0.0f;
+			if (nLen > 1e-6f)
+			{
+				nuP = nP / nLen;
+				nuY = nY / nLen;
+			}
+			if (dist > 0.0f && nLen > 0.0f && (cY * nuY + nuP * cP) > 0.0f && (cP * nP + cY * nY) * acc > 0.0f)
+			{
+				recP = cP * (acc * p.returnAccelScale);
+				recY = cY * (acc * p.returnAccelScale);
+			}
 		}
 		vel[0] = (sideP + vel[0]) + recP;
 		vel[1] = (sideY + vel[1]) + recY;
@@ -252,7 +289,7 @@ namespace
 	// BG_KickAngles substep loop (view kick) [C]. frameMs = cg->frametime.
 	// frameMs is fractional: IW8's cg->frametime is whole ms at its own tick, but rounding BO3's variable frames
 	// to whole ms skews the integrated climb by up to ~20% at high fps.
-	inline void Iw8KickAdvance(Iw8KickState &s, const Iw8KickParams &p, float frameMs)
+	inline void Iw8KickAdvance(Iw8KickState &s, const Iw8KickParams &p, float frameMs, bool newReturnMath = false)
 	{
 		const float total = frameMs + s.timeRemainingMs;
 		int steps = static_cast<int>(total / IW8KICK_TIME_STEP_MS);
@@ -265,14 +302,14 @@ namespace
 			s.timeRemainingMs = total - steps * static_cast<float>(IW8KICK_TIME_STEP_MS);
 		const float dt = IW8KICK_TIME_STEP_MS * 0.001f;
 		for (; steps > 0; steps--)
-			Iw8KickStep(s, p, dt);  // IW8 ignores the return value here
+			Iw8KickStep(s, p, dt, newReturnMath);  // IW8 ignores the return value here
 	}
 
 	// BG_CalculateWeaponMovement_Recoil substep loop (gun kick, useNewGunKick) [C]. Stops once it snaps to 0.
-	inline void Iw8KickAdvanceGun(Iw8KickState &s, const Iw8KickParams &p, float frameSec)
+	inline void Iw8KickAdvanceGun(Iw8KickState &s, const Iw8KickParams &p, float frameSec, bool newReturnMath = false)
 	{
 		float left = frameSec;
-		while (left > 0.0f)
+		while (left > 1e-6f)
 		{
 			float dt;
 			if (left <= 0.005f)
@@ -285,9 +322,65 @@ namespace
 				dt = 0.005f;
 				left -= 0.005f;
 			}
-			if (Iw8KickStep(s, p, dt))
+			if (Iw8KickStep(s, p, dt, newReturnMath))
 				break;
 		}
+	}
+
+	// MW4 implicit-Euler damped harmonic spring filter (0x14356c66d..0x14356c8c0 / 0x145180950).
+	inline void Iw8HarmonicSpringUpdate(Iw8HarmonicState &st, const Iw8HarmonicParams &sp, const float rawPos[2],
+	                                    const float rawVel[2], float dt, float ads, double now, double lastShot,
+	                                    float outPos[2])
+	{
+		if (!sp.enabled || sp.k <= 0.0f)
+		{
+			outPos[0] = rawPos[0];
+			outPos[1] = rawPos[1];
+			return;
+		}
+		if (st.resetPending)
+		{
+			st.resetPending = false;
+			for (int i = 0; i < 2; i++)
+			{
+				st.pos[i] += sp.snapFrac * (rawPos[i] - st.pos[i]);
+				st.vel[i] = 0.0f;
+			}
+		}
+		else
+		{
+			float left = dt;
+			for (int steps = 0; left > 0.0f && steps < 20; steps++)
+			{
+				const float step = left <= 0.005f ? left : 0.005f;
+				left = left <= 0.005f ? 0.0f : left - 0.005f;
+				const float denom = 1.0f + sp.k * step * step + sp.c * step;
+				for (int i = 0; i < 2; i++)
+				{
+					st.vel[i] = (st.vel[i] - sp.k * step * (st.pos[i] - rawPos[i]) + sp.c * step * rawVel[i]) / denom;
+					st.pos[i] += step * st.vel[i];
+				}
+				if (rawVel[0] == 0.0f && rawVel[1] == 0.0f && st.vel[0] * st.vel[0] <= 1e-8f &&
+				    st.vel[1] * st.vel[1] <= 1e-8f)
+				{
+					st.pos[0] = rawPos[0];
+					st.pos[1] = rawPos[1];
+					st.vel[0] = st.vel[1] = 0.0f;
+					break;
+				}
+			}
+		}
+		const float wBase = sp.wHip + (sp.wAds - sp.wHip) * (1.0f - cosf(ads * 1.5707963f));
+		float tFire = 0.0f;
+		if (sp.fireMs > 0 && lastShot > -1e8 && now >= lastShot)
+		{
+			const float u = static_cast<float>((now - lastShot) * 1000.0 / sp.fireMs);
+			const float lin = 1.0f - Iw8Clamp(u, 0.0f, 1.0f);
+			tFire = 0.5f + 0.5f * sinf((lin - 0.5f) * 3.14159265f);
+		}
+		const float blend = wBase + (wBase * sp.fireScale - wBase) * tFire;
+		for (int i = 0; i < 2; i++)
+			outPos[i] = rawPos[i] + blend * (st.pos[i] - rawPos[i]);
 	}
 
 	// CgViewSystem::UpdateViewKickState: moves the maintained part of the view kick into the player's
@@ -329,6 +422,7 @@ namespace
 		else if (r.prevKick[0] * r.prevKick[0] + r.prevKick[1] * r.prevKick[1] > kickSq && r.state == 1)
 		{
 			const float mag = sqrtf(kickSq);
+			r.counterMag = fminf(r.counterMag, mag);
 			float cp = 0.0f, cy = 0.0f;
 			if (mag > 0.001f)
 			{

@@ -973,7 +973,7 @@ namespace
 		if (!text)
 			return;
 		SlideSettings s;
-		char line[512];
+		char line[4096];
 		int bad = 0;
 		for (const char *p = text; (p = NextCfgLine(p, line, sizeof(line))) != nullptr;)
 		{

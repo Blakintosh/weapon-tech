@@ -189,12 +189,10 @@ Technique( "lit" )
 		stencilRef = 128
 	}
 
-	// Same vertex shader and defines as distorted_scope so the stock compiled thermal_scope VS is found
-	defines = "USE_VERTCOL 0"
-
+	// Custom VS supplies native BO3 weaponParam[0].w continuous ADS fraction + GPU-skinned infinity-focus aim
 	vs = VertexShader()
 	{
-		source = "specialty/thermal_scope.hlsl"
+		source = "blak/blak_scope_vs.hlsl"
 	}
 	ps = PixelShader()
 	{

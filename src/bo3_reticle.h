@@ -18,6 +18,10 @@
 //   adsFraction    0 hip .. 1 aimed;  cooking: a cookable grenade is held (the engine drew its cook-off reticle)
 //   weapon, fireType, weaponClass, weaponState, aspect (the real viewport's width / height)
 //   isReloading / isFiring / isRechambering / isSwitching / isMelee
+//   weaponUseLUI   0 or 1: whether the currently held weapon opted into a LUI reticle (reticle_weapon= /
+//                  reticle_default_weapons=). A modular LUI reticle host watches this + widget and flips useLUI
+//                  accordingly (if no LUI host is loaded, useLUI stays 0 and stock BO3 crosshairs keep drawing).
+//   widget         string: custom LUI widget name for the held weapon ("" = map's default LUI reticle widget).
 //
 // CG_DrawCrosshair and the functions that draw the centre, sides and cook-off reticle can't be wrapped: each decrypts
 // the cg pointer with a key that includes its own return address and checks for a direct call. So the plain helpers
@@ -30,8 +34,13 @@
 //
 // The centre dot writes its render command itself, so when LUI draws, its rect is collapsed to zero size instead.
 //
-// Config: reticle_lui=0|1 (start only), reticle_debug=1 (a short trace in weapon_tech.log), reticle_test_hide=1 (tests:
-// hide the engine crosshair as if LUI had set useLUI).
+// Config:
+//   reticle_lui=0|1                             enable publishing (start only)
+//   reticle_default_weapons=0|1                 default weaponUseLUI for weapons without a reticle_weapon= line (default 0)
+//   reticle_weapon=<weapon>,<0|1>[,<widget>]    per-weapon LUI reticle opt-in/out and optional custom widget name
+//                                               (inherits via wop_alias=)
+//   reticle_debug=0|1                           a short trace in weapon_tech.log
+//   reticle_test_hide=0|1                       tests: hide the engine crosshair as if LUI had set useLUI
 #pragma once
 
 namespace
@@ -73,10 +82,43 @@ namespace
 	// The engine lays the crosshair out on a 640x480 virtual screen, LUI on 1280x720; both scale by height.
 	constexpr float kRtVirtualToLui = 720.0f / 480.0f;
 
+	constexpr int kRtMaxWeapons = 256, kRtMaxAliases = 256;
+	struct RtWeapon
+	{
+		char weapon[64];
+		bool useLui;
+		char widget[96];
+	};
+	struct RtAlias
+	{
+		char weapon[64], source[64];
+	};
+	RtWeapon g_rtWeapons[kRtMaxWeapons];
+	int g_rtWeaponCount;
+	RtAlias g_rtAliases[kRtMaxAliases];
+	int g_rtAliasCount;
+	bool g_rtDefaultWeapons;  // reticle_default_weapons=0|1: default weaponUseLUI for weapons without reticle_weapon=
 	bool g_rtEnable, g_rtDebug, g_rtTestHide, g_rtInstalled;
+
+	// Per-variant cache for weaponUseLUI / widget (refreshed when g_perfGen changes).
+	uint32_t g_rtVarGen[512];
+	bool g_rtVarUse[512];
+	const char *g_rtVarWidget[512];
 
 	bool ParseReticleLine(const char *line, bool &known)
 	{
+		if (strncmp(line, "wop_alias=", 10) == 0)
+		{
+			known = false;  // record and pass on
+			char w[64] = {}, s[64] = {};
+			if (sscanf_s(line + 10, "%63[^,],%63[^, \t#]", w, static_cast<unsigned>(sizeof(w)), s, static_cast<unsigned>(sizeof(s))) == 2 &&
+			    g_rtAliasCount < kRtMaxAliases)
+			{
+				strcpy_s(g_rtAliases[g_rtAliasCount].weapon, w);
+				strcpy_s(g_rtAliases[g_rtAliasCount++].source, s);
+			}
+			return true;
+		}
 		known = false;
 		if (strncmp(line, "reticle_", 8) != 0)
 			return true;
@@ -86,13 +128,112 @@ namespace
 			return false;
 		const char *v = eq + 1;
 		auto is = [&](const char *k) { return static_cast<size_t>(eq - line) == strlen(k) && !strncmp(line, k, eq - line); };
+		auto parseBool = [](const char *s, bool &out) -> bool {
+			while (*s == ' ' || *s == '\t')
+				s++;
+			auto end = [](char c) { return !c || c == ' ' || c == '\t' || c == '#' || c == '\r' || c == '\n'; };
+			if ((!_strnicmp(s, "on", 2) && end(s[2])) || (!_strnicmp(s, "true", 4) && end(s[4])) ||
+			    (!_strnicmp(s, "yes", 3) && end(s[3])) || (s[0] == '1' && end(s[1])))
+				return (out = true), true;
+			if ((!_strnicmp(s, "off", 3) && end(s[3])) || (!_strnicmp(s, "false", 5) && end(s[5])) ||
+			    (!_strnicmp(s, "no", 2) && end(s[2])) || (s[0] == '0' && end(s[1])))
+				return (out = false), true;
+			return false;
+		};
 		if (is("reticle_lui"))
-			return (g_rtEnable = atoi(v) != 0), true;
+			return parseBool(v, g_rtEnable);
+		if (is("reticle_default_weapons"))
+			return parseBool(v, g_rtDefaultWeapons);
 		if (is("reticle_debug"))
-			return (g_rtDebug = atoi(v) != 0), true;
+			return parseBool(v, g_rtDebug);
 		if (is("reticle_test_hide"))
-			return (g_rtTestHide = atoi(v) != 0), true;
+			return parseBool(v, g_rtTestHide);
+		if (is("reticle_weapon"))
+		{
+			char buf[256];
+			strncpy_s(buf, v, _TRUNCATE);
+			buf[strcspn(buf, "#\r\n")] = 0;
+			char *c1 = strchr(buf, ',');
+			if (!c1)
+				return false;
+			*c1++ = 0;
+			char *c2 = strchr(c1, ',');
+			char *widget = nullptr;
+			if (c2)
+				*c2++ = 0, widget = c2;
+			auto trim = [](char *s) {
+				while (*s == ' ' || *s == '\t')
+					s++;
+				size_t n = strlen(s);
+				while (n && (s[n - 1] == ' ' || s[n - 1] == '\t'))
+					s[--n] = 0;
+				return s;
+			};
+			char *weapon = trim(buf);
+			char *mode = trim(c1);
+			if (widget)
+				widget = trim(widget);
+			bool on = false;
+			if (!weapon[0] || strlen(weapon) >= 64 || !parseBool(mode, on))
+				return false;
+			if (widget && strlen(widget) >= 96)
+				return false;
+			RtWeapon *dst = nullptr;
+			for (int i = 0; i < g_rtWeaponCount; i++)
+				if (_stricmp(g_rtWeapons[i].weapon, weapon) == 0)
+					dst = &g_rtWeapons[i];
+			if (!dst)
+			{
+				if (g_rtWeaponCount >= kRtMaxWeapons)
+					return false;
+				dst = &g_rtWeapons[g_rtWeaponCount++];
+				memset(dst, 0, sizeof(*dst));
+				strcpy_s(dst->weapon, weapon);
+			}
+			dst->useLui = on;
+			strcpy_s(dst->widget, (on && widget) ? widget : "");
+			return true;
+		}
 		return false;
+	}
+
+	void RtLookupWeapon(int variantIdx, const char *weaponName, bool &useLui, const char *&widget)
+	{
+		const int idx = variantIdx & 0x1FF;
+		const uint32_t gen = g_perfGen ? g_perfGen : 1;
+		if (g_rtVarGen[idx] == gen)
+		{
+			useLui = g_rtVarUse[idx];
+			widget = g_rtVarWidget[idx] ? g_rtVarWidget[idx] : "";
+			return;
+		}
+		useLui = g_rtDefaultWeapons;
+		widget = "";
+		if (weaponName && weaponName[0] && g_rtWeaponCount > 0)
+		{
+			const char *look = weaponName;
+			for (int pass = 0; pass < 4 && look; pass++)
+			{
+				const RtWeapon *hit = nullptr;
+				for (int i = 0; i < g_rtWeaponCount && !hit; i++)
+					if (_stricmp(g_rtWeapons[i].weapon, look) == 0)
+						hit = &g_rtWeapons[i];
+				if (hit)
+				{
+					useLui = hit->useLui;
+					widget = hit->useLui ? hit->widget : "";
+					break;
+				}
+				const char *src = nullptr;
+				for (int i = 0; i < g_rtAliasCount; i++)
+					if (_stricmp(g_rtAliases[i].weapon, look) == 0)
+						src = g_rtAliases[i].source;
+				look = src;
+			}
+		}
+		g_rtVarGen[idx] = gen;
+		g_rtVarUse[idx] = useLui;
+		g_rtVarWidget[idx] = widget;
 	}
 
 	template <typename T> T RtRead(const uint8_t *base, size_t off)
@@ -143,6 +284,7 @@ namespace
 		uint16_t spread, spreadDegrees, adsFraction, cooking;
 		uint16_t weapon, fireType, weaponClass, weaponState, aspect;
 		uint16_t isReloading, isFiring, isRechambering, isSwitching, isMelee;
+		uint16_t weaponUseLui, widget;
 	} g_rtModel;
 
 	using RtCreateFn = uint16_t(__fastcall *)(uint16_t, const char *, bool, int);
@@ -180,6 +322,7 @@ namespace
 		m.weaponClass = make("weaponClass"), m.aspect = make("aspect"), m.weaponState = make("weaponState");
 		m.isReloading = make("isReloading"), m.isFiring = make("isFiring"), m.isRechambering = make("isRechambering");
 		m.isSwitching = make("isSwitching"), m.isMelee = make("isMelee");
+		m.weaponUseLui = make("weaponUseLUI"), m.widget = make("widget");
 		Log("reticle: models created under root %u", root);
 		return true;
 	}
@@ -306,6 +449,11 @@ namespace
 		setReal(m.spread, spread);
 		const char *weaponName = variant ? RtRead<const char *>(variant, 0) : nullptr;
 		setString(m.weapon, weaponName ? weaponName : "");
+		bool wpnUseLui = g_rtDefaultWeapons;
+		const char *wpnWidget = "";
+		RtLookupWeapon(static_cast<int>(weapon & 0x1FF), weaponName, wpnUseLui, wpnWidget);
+		setInt(m.weaponUseLui, wpnUseLui ? 1 : 0);
+		setString(m.widget, wpnWidget);
 		if (!def)
 		{
 			setString(m.centerImage, "");
@@ -357,10 +505,11 @@ namespace
 		static int s_frames;
 		if (++s_frames % 120 == 1)
 			RtLog("vis %d centre %d/%d sides %d cook %d | x %.2f y %.2f scale %.3f | %s fireType %d state %d ads %.3f spread %.3f "
-			      "(%.3f deg) | centre '%s' side '%s' size %.1f inner %.2f alpha %.3f engineEdge %.2f useLUI %d",
+			      "(%.3f deg) | centre '%s' side '%s' size %.1f inner %.2f alpha %.3f engineEdge %.2f useLUI %d wpnUseLUI %d widget '%s'",
 			      visible, f.centerDrawn, f.centerAdsDrawn, f.sidesDrawn, f.cooking, x, y, scale, weaponName ? weaponName : "?",
 			      RtRead<int>(def, kRtDefFireType), state, adsFraction, spread, spreadDegrees, g_rtCenterName.Get(centerImage),
-			      g_rtSideName.Get(sideImage), sideSize, innerEdge, f.sideAlpha, f.sideRects >= 2 ? f.sideX[1] - x : 0.0f, g_rtSuppress);
+			      g_rtSideName.Get(sideImage), sideSize, innerEdge, f.sideAlpha, f.sideRects >= 2 ? f.sideX[1] - x : 0.0f, g_rtSuppress,
+			      wpnUseLui ? 1 : 0, wpnWidget);
 	}
 
 	// ---- the redirected calls ----------------------------------------------------------------------------------------
@@ -538,7 +687,7 @@ namespace
 		n += RedirectCall(kRtShouldDrawSite, kRtShouldDraw, reinterpret_cast<void *>(&RtShouldDrawHook), reinterpret_cast<void **>(&g_rtShouldDraw),
 		                  "reticle: crosshair frame");
 		g_rtInstalled = true;
-		Log("reticle: on: %d call sites redirected; hudItems.reticle.* published every frame, the engine crosshair hidden while "
-		    "LUI sets hudItems.reticle.useLUI", n);
+		Log("reticle: on: %d call sites redirected; hudItems.reticle.* published every frame (default_weapons %d, %d weapon line(s)), "
+		    "the engine crosshair hidden while LUI sets hudItems.reticle.useLUI", n, g_rtDefaultWeapons, g_rtWeaponCount);
 	}
 }

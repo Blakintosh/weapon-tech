@@ -19,23 +19,31 @@ configures the DLL identically (see [Migrating](#migrating-a-flat-cfg)).
 # lines before the first [section] are read the flat way (old files, or anything you want kept as is)
 
 [features]            # master switches: an off feature installs nothing, even with its lines in the file
-additives   = on
-ammo_hide   = on
-kick        = on      # IW8 WOP kick + patterns
-kick_return = off
-camera      = on      # cam_shake / camera_free
-locomotion  = on      # idle_active / walk / jog / sway
-inspect     = on
-last_shot   = auto    # auto | iw | hold: the default for every gun
-empty_melee = on
-interrupts  = off     # experimental
-segreload   = on
-slide       = off     # map-wide
-vmfov       = off     # off | mw | <deg>
-ik          = off     # experimental
-stencil     = off     # scope lenses can stencil-cut the gun (section 11)
-scopeview   = off     # experimental: the scope renders as a second view (section 12)
-ammo_cap    = off     # stock ammo past 1023 (section 13); every player in a game needs the same
+additives        = on
+ammo_hide        = on
+kick             = on      # IW8 WOP kick + patterns
+kick_return      = off
+camera           = on      # cam_shake / camera_free
+locomotion       = on      # idle_active / walk / jog / sway
+inspect          = on
+last_shot        = auto    # auto | iw | hold: the default for every gun
+empty_melee      = on
+interrupts       = off
+segreload        = on
+scripted_reload  = on      # count reloads & standard-mag fast / ADS reloads (section 14)
+sprint_layer     = on      # baked-sprint rechamber pose layer (section 15)
+rechamber_blend  = on      # continuous hip / ADS rechamber crossfade (section 15)
+mw_layers        = on      # MW additive sprints & per-hand pose layers (section 19)
+gestures         = on      # viewmodel, offhand grenade & slide gestures (section 16)
+slide            = off     # map-wide
+vmfov            = off     # off | mw | <deg>
+ik               = off     # hand IK for additive layering (section 5)
+reticle          = off     # LUI crosshair UI models (section 17)
+stencil          = off     # scope lenses can stencil-cut the gun (section 11)
+scopeview        = off     # experimental (Enhanced only): scope as a second view (section 12)
+ammo_cap         = off     # stock ammo past 1023 (section 13); every player in a game needs the same
+ads_fire_scale   = on      # IW7 / IW8 per-weapon ADS fire-time scalar (section 20)
+laser_fix        = on      # auto-fix: kill stale laser end effects when a gun is put away (section 18)
 
 [inspect]
 key  = I              # short for inspect_key
@@ -65,9 +73,17 @@ wtFireTimeMs = 80
 | `[empty_melee]` | `empty_melee_fix`, `interrupt_empty_melee`, `additive_melee_fade` | `fix`, `raise`, `additive_fade` |
 | `[interrupts]` | `interrupt*` | `interrupt_` |
 | `[segreload]` | `segreload*` | `segreload_` |
+| `[scripted_reload]` | `scripted_reload*` | `scripted_reload_` (`fast`, `fallback`, `toggle_ads`, ...) |
+| `[sprint_layer]` | `sprint_layer*` | `sprint_layer_` |
+| `[rechamber_blend]` | `rechamber_blend*`, `guns` | `rechamber_blend_` |
+| `[mw_layers]` | `mw_sprint*`, `mw_pose*`, `mw_layers_*` | `mw_` (`sprint`, `sprint_rechamber`, `pose`, `pose_baked`, `pose_blend`, `layers_debug`) |
+| `[gestures]` | `gesture=`, `gesture_offhand=`, `gesture_slide=`, `gestures_*` | `gestures_` (`gesture` stays `gesture`) |
 | `[slide]` | `slide_*` | `slide_` (`suit`, `dvars`, `gesture`, ...) |
 | `[vmfov]` | `vmfov_*` | `vmfov_` (`ads`, `depth`, `max`, `debug`); `mode` = `vmfov` |
-| `[ik]` | `ik*` | `ik_` (`notes`, `alias`, `debug`, `blend`, ...) |
+| `[ik]` | `ik*` | `ik_` (`notes`, `tag`, `offset`, `alias`, `debug`, `blend`, ...) |
+| `[reticle]` | `reticle_*`, `guns` | `reticle_` (`lui`, `default_weapons`, `weapon`, `debug`, `test_hide`) |
+| `[scopeview]` | `scopeview*` | `scopeview_` |
+| `[ads_fire_scale]` | `ads_fire_scale*` | `ads_fire_scale_` (`enable`, `debug`) |
 | `[weapon:<name>]` | one weapon's settings (below) | |
 
 * **Keys:** `key = value` (spaces around `=` are fine in a section). Inside a section the feature prefix may be left
@@ -78,8 +94,8 @@ wtFireTimeMs = 80
 * **Unknown sections** are logged once (`unknown section(s): [name]`); their lines are read with the keys as written.
 * **Comments:** `#` lines and blank lines are dropped. A detail line keeps a trailing `# ...` (the parsers ignore it
   where they did before); `[features]` values and guns lists drop it.
-* **Line length:** lines are still read 255 characters at a time, and `<key>=<weapon>,+,...` still continues a long
-  `ammohide_order=` / `ammohide_spend=` list. Split a long guns list over several `guns =` lines: they add up.
+* **Line length:** lines are read up to 4095 characters at a time, and `<key>=<weapon>,+,...` still continues a
+  `ammohide_order=` / `ammohide_spend=` / `ammohide=` list for older files. Split a long guns list over several `guns =` lines: they add up.
 * **`[features]` is read at start.** Change it and restart; the live keys inside the sections stay live.
 
 ### `[features]`
@@ -97,12 +113,20 @@ wtFireTimeMs = 80
 | `empty_melee` | on / off | `empty_melee_fix=1` | no empty-melee fix and no `interrupt_empty_melee` |
 | `interrupts` | on / off | | `interrupt_enable=0` |
 | `segreload` | on / off | | `segreload_enable=0` |
+| `scripted_reload` | on / off | | no count / fast / ADS scripted reloads (`scripted_reload_enable=0`) |
+| `sprint_layer` | on / off | | no baked-sprint rechamber pose layer |
+| `rechamber_blend` | on / off | | no hip / ADS rechamber crossfade |
+| `mw_layers` | on / off | | no MW additive sprints or hand pose layers |
+| `gestures` | on / off | | no viewmodel, offhand grenade or slide gestures |
 | `slide` | on / off | `slide_enable=1` | `slide_enable=0` |
 | `vmfov` | off / mw / <deg> | the mode, as `vmfov=` | `vmfov=off` |
-| `ik` | on / off | `ik_enable=1` | no IK lines at all (no hooks) |
+| `ik` | on / off | `ik_enable=1` | no IK lines at all (no hooks; `mw_pose_baked=` is kept) |
+| `reticle` | on / off | `reticle_lui=1` | `reticle_lui=0` |
 | `stencil` | on / off | `stencil=1` | `stencil=0` |
 | `scopeview` | on / off | the `scopeview=` lines | no scope view |
 | `ammo_cap` | on / off | `ammo_cap=1` | `ammo_cap=0` |
+| `ads_fire_scale` | on / off | | no ADS fire-time scaling (`ads_fire_scale_enable=0`) |
+| `laser_fix` | on / off | `laser_fix=1` (default on) | `laser_fix=0` |
 
 A feature `[features]` doesn't name keeps the old keys' behaviour, so a file without `[features]` works as it always
 did. Each `*_enable` key maps onto its feature: `cfg_migrate.py` folds them into `[features]`. The A/B switches that fade
@@ -128,6 +152,8 @@ as the first parameter sets the switch.
 | `[last_shot]` | `guns` | `<gun>:<auto\|iw\|hold>` | `empty_lastshot=<gun>,<mode>` |
 | `[ammo_hide]` | `auto_off` | `<gun>` | `ammohide_auto=<gun>,0` |
 | `[additives]` | `take_jukes` | `<gun>` | `slots_take_jukes=<gun>` |
+| `[rechamber_blend]` | `guns` | `<gun>` | `rechamber_blend=<gun>` |
+| `[reticle]` | `guns` | `<gun>[:off][:<widget>]` | `reticle_weapon=<gun>,<1\|0>[,<widget>]` |
 
 Per-gun data that doesn't fit a list (additive layers, WOP blocks, sway blocks, `wop_kickreturn` per gun, which has to
 come before the gun's `wop_alias` lines) stays as detail lines in its section.
@@ -141,8 +167,10 @@ Any per-weapon cfg key also works here with the weapon left out (`wop = 1,0,2,..
 
 | Key | Becomes |
 |---|---|
+| `wtEnabled` | `off`: the section is left out whole (its guns-list entries apply again); absent or `on`: read |
 | `wtSource` | `wop_alias=<w>,<source>`, written first so the weapon's own lines override the copy |
 | `wtFireTimeMs` | `wop_weapon=<w>,<ms>` |
+| `wtAdsFireScale` | `ads_fire_scale=<w>,<v>` |
 | `wtKickPct` | `wop_kickpct=<w>,<v>` |
 | `wtKick1` ... `wtKick24` | `wop_kick=<w>,<v>` (file order) |
 | `wtSpringViewHip` / `ViewAds` / `GunHip` / `GunAds` | `wop_spring=<w>,0,0,<v>` / `0,1` / `1,0` / `1,1` |
@@ -162,9 +190,23 @@ Any per-weapon cfg key also works here with the weapon left out (`wop = 1,0,2,..
 | `wtAdditiveSlot1` ... | `additive=<w>,<v>`: a purpose-slot line (`bullet,slot:bullets,<anim>,1,30,side:left`) |
 | `wtAmmoHide` / `Order` / `Spend` / `Reverse` | `ammohide` / `ammohide_order` / `_spend` / `_reverse` `=<w>,<v>` |
 | `wtAmmoHideAuto` | `ammohide_auto=<w>,<1\|0>` |
+| `wtTakeJukes` | `slots_take_jukes=<w>` when `on` |
 | `wtIk`, `wtIkHands`, `wtIkNotelessWeight`, `wtIkOrient` | `ik=<w>,<on>[,<hands>[,<w>[,<orient>]]]` |
+| `wtIkTagLeft` / `Right` | `ik_tag=<w>,l\|r,<tag>` |
+| `wtIkOffsetLeft` / `Right` | `ik_offset=<w>,l\|r,<x>,<y>,<z>[,<qx>,<qy>,<qz>,<qw>]` |
 | `wtSegReloadEmpty` | `segreload_empty=<w>,<v>` |
+| `wtScriptedReload1` ... `wtScriptedReload64` | `scripted_reload=<w>,<v>` (file order) |
+| `wtScriptedReloadFallback` | `scripted_reload_fallback=<w>,<v>` |
+| `wtRechamberBlend` | `rechamber_blend=<w>` when `on` |
+| `wtSprintLayer` | `sprint_layer=<w>,<v>` |
+| `wtMwSprint` | `mw_sprint=<w>,<v>` |
+| `wtMwSprintRechamber` | `mw_sprint_rechamber=<w>,<v>` |
+| `wtMwPoseLeft` / `Right` | `mw_pose=<w>,l\|r,<v>` |
+| `wtGestureOffhand` | `gesture_offhand=<w>,<v>` |
+| `wtGestureSlide` | `gesture_slide=<w>,<v>` |
+| `wtSlideGestureAnims` | `slide_gesture_anims=<w>,<v>` |
 | `wtInspect`, `wtInspectTime` | `inspect=<w>,<on>[,<seconds>]` |
+| `wtReticleLui`, `wtReticleWidget` | `reticle_weapon=<w>,<on>[,<widget>]` |
 | `wtInterrupt1` ... `wtInterrupt8` | `interrupt=<w>,<v>` |
 | `wtEmptyLastShot` | `empty_lastshot=<w>,<v>` |
 | `wtRecoil`, `wtSway`, `wtLoco`, `wtInterrupt` = off | that group's keys in this section are left out |
@@ -241,9 +283,9 @@ writes them every 100 ms.
 
 ## Line syntax
 
-* `key=value`, one per line (inside a `[section]`, `key = value` also works: see above). `\r\n` and `\n` both work. Lines can be up to 255 characters; anything longer is cut off
-  and the rest is read as a new line. A few keys have a continuation form for long lists (`ammohide_order=` and
-  `ammohide_spend=`: `<weapon>,+,...` continues that weapon's earlier line of the same key).
+* `key=value`, one per line (inside a `[section]`, `key = value` also works: see above). `\r\n` and `\n` both work. Lines can be up to 4095 characters; anything longer is cut off
+  and the rest is read as a new line. Legacy `<weapon>,+,...` continuation lines (`ammohide=`, `ammohide_order=`,
+  `ammohide_spend=`) are still accepted for compatibility.
 * **Unknown keys are ignored**, but not silently: each distinct unknown key is logged once at load as
   `unknown key '<key>' ... (ignored; typo?)` and counted in the load summary line. Two prefixes are claimed by their
   feature, so a typo under them is logged as a *bad line* on every occurrence instead: `sway_*`, `slide_*` (and any key
@@ -281,7 +323,7 @@ sees and ignores them all. stub_boot's `stencil=1` is read here (section 11), so
 | `empty_lastshot=` | `<auto\|iw\|hold>` (default for all guns) or `<weapon>,<auto\|iw\|hold>` (repeatable, up to 64) | auto | yes; a removed line is auto again | When the empty layer (legacy `empty` 193/195 lines and `slot:empty`, both akimbo sides) comes on after the last round. **hold**: off while the last-shot anim plays (node 10 hip, 106 ADS, 167 left gun), because a real `fire_last` ends in the locked pose; when that anim ends the layer takes `1 - <last-shot node weight>` each frame, so the clip's lock and the layer never add up to two locks and nothing pops. **iw**: MW2019's rule: on as soon as the clip is 0, with a 0.05 s blend, whatever anim plays. Use it for a gun whose last-shot anim is only its fire anim. **auto**: decides per weapon and per hip / ADS / left gun from the WeaponDef's anim names. It uses hold when the last-shot slot is set and differs from the fire slot, and iw when it is blank or the same name. Each decision is logged once (`empty_lastshot: variant ... node ...`). If the names can't be read it falls back to hold. Reloads and melee still turn the layer off. |
 | `additive_enable=` | `0\|1` | 1 | yes; a removed line counts as 1 | A/B switch: 0 fades the layers out. |
 | `additive_debug=names` | exact text | off | no | Patches the slot names and sets no weights. Also skips **every** per-frame feature (wop, locomotion, IK, ammohide), not only the additive layers. |
-| `ammohide=` | `<weapon>,<joint1>,<joint2>,...` (up to 48 joints) | none | no | Joint k is hidden while the clip holds fewer than k rounds. Up to 512 lines. A cfg line is 255 characters at most: continue a long list on the next line as `ammohide=<weapon>,+,<joint>,...` (it extends that weapon's latest `ammohide=` line). |
+| `ammohide=` | `<weapon>,<joint1>,<joint2>,...` (up to 48 joints) | none | no | Joint k is hidden while the clip holds fewer than k rounds. Up to 512 lines. Legacy `ammohide=<weapon>,+,<joint>,...` continuations are also accepted. |
 | `ammohide_auto=` | `0\|1`, or `<weapon>,0` | 1 | no | Spent-round hide for every gun with a bullet line (`additive=...,bullet,...` or `slot:bullets`) and no `ammohide=` line: DObj hide bits on the round joints (plus each round's first non-round child, its link). `<weapon>,0` opts one gun out (up to 32). Round joints are recognised **by name**: `bullet`, `round`, `shell`, `j_b_<n>`, and `j_ammo*` (BO7 / IW9 `j_ammo_01`..; left gun `j_ammo_01_le`, `j_ammo_011`). Names containing `follower`, `linkempty` or `mag` are not rounds, and `tag_ammo_*` attach tags are not rounds. The joints come from the bullets anim's round-named parts, or from the `ammohide_order` / `ammohide_spend` list. |
 | `ammohide_order=` | `<weapon>,<joint>,<joint>,...` | none | no | Spend order, first spent first: the last `<clip>` joints of the list stay shown. Generated by `tools/ammohide_order.py` for stack mags whose bullets anim parks every round on the same frame (nearest the follower / pusher at rest first). Joints need not be in the compiled anim (the linker drops parts its skeleton lacks). Up to 48 lines, 128 joints per weapon; use the `+` continuation for long lists. |
 | `ammohide_spend=` | `<weapon>,<joint>:<clip>,...` | none | no | Per-joint spend clip: the joint is hidden while the clip holds `<clip>` rounds or fewer; unlisted joints are never hidden. Generated by `tools/ammohide_order.py` when the bullets anim brings rounds to their final pose at different frames (belts, the P90 stack): clip = mag + 1 - the export frame from which the round stays at its final pose. Same limits and `+` continuation as `ammohide_order=`. |
@@ -378,12 +420,15 @@ install). The whole sway table is rebuilt on each reload, so a removed line goes
 | `ik_debug=` | `0\|1` | 0 | yes | Also logs every solve that swings the arm (elbow moved over 1.5, shoulder over 12 deg, elbow bend over 20 deg) as `ik: BIG ... solve`, with what it was given; at most 80 lines. |
 | `ik_tag=` | `<weapon>,<l\|r>,<tag>` | `tag_ik_loc_le` / `tag_ik_loc_ri` | yes | The joint that hand reaches for (MW's targets: `tag_ik_loc_le_foregrip`, `_shotgun`, `_launcher`, `_akimbo`, ...). A tag the viewmodel lacks falls back to the plain one, with a log line. Follows `wop_alias` / `ik_alias` like `ik=`. |
 | `ik_fingers_fallback=` | `0\|1` | 1 | yes | A hand with no `ik_*` notes in a clip takes that clip's `fingers_*` window as its IK window (MW4 rechambers carry only fingers notes, as AutoPort's IK reads them). |
+| `ik_offset=` | `<weapon>,<l\|r>,<x>,<y>,<z>[,<qx>,<qy>,<qz>,<qw>]` | none | yes | Fixed wrist-to-locator offset in the locator's frame (identity rotation if `q` omitted). Skips live calibration for that hand when set; inherits from `ik_alias` / `wop_alias`. |
 
 Notes are read per clip from its notetracks: `ik_{in,out}_{start,end}_{left,right}_hand` (MW2019 and MWII use the same
-names). Two markers on one frame: the END wins (bo7 puts `*_out_start` and `*_out_end` on frame 0 to mean "off from the
-start"). The weight per hand is the anim-weighted average over the playing base clips; BO3's ADS up / down leaves
-(nodes 173..175, held at weight 1 even at the hip, no notes) are left out of it. The IK solves after the MW pose layers
-(section 19) and calibrates only while a pose layer is fully on or absent.
+names). Active `[start, end)` ramps are evaluated first (out before in, matching IW8, so back-to-back windows sharing a
+frame ramp smoothly); outside an active ramp, a shared-frame pair lets END win (BO7 puts `*_out_start` and `*_out_end`
+on frame 0 to mean "off from the start"). The weight per hand is the anim-weighted average over playing base clips that
+animate that hand's arm chain (or carry notes for it); non-arm clips and BO3's ADS up/down leaves (nodes 173..175) are
+excluded so they don't pull the average toward 1. The IK solves after the MW pose layers (section 19) and calibrates
+only while a pose layer is fully on or absent (unless `ik_offset=` supplies a fixed offset).
 
 BO3 builds only the bones a skeleton pass asks for, and nothing asks for `tag_ik_loc_*`; the IK'd viewmodel's passes
 ask for the arm chains and the targets, each with its ancestors as BO3's own requests do (asked for alone, a bone is
@@ -482,7 +527,7 @@ loose file (the slide code has its own watcher, 0.5 s). Unknown `slide_*` keys a
 | `slide_camera=` | `0\|1` | 0 | IW8 camera: pitch eased to `cameraPitchOffset` over `cameraRotateTimeMs` (0 = BO3's 10 degrees / 500 ms). |
 | `slide_view=` | `0\|1` | 0 | IW8 view angle offsets blended `viewBlendIn/Out` (0 = BO3's -8 / -7 and roll bounce). |
 | `slide_snap_round=` | `0\|1` | 1 | While sliding, BO3's per-step velocity truncation becomes round-to-nearest. 0 keeps BO3's truncation, which drains roughly 150-300 u/s^2 at high frame rates. |
-| `slide_gesture=` | `0|1` | 1 | The viewmodel gesture layer (only with `slide_enable=1`). 0 turns this layer off but not `gesture_slide=` (section 16), which then covers every gun its lines name.\|1` | 1 | The viewmodel gesture layer (only with `slide_enable=1`). The gesture xanims (in / loop / out; frame 0 = the gun's idle as the additive reference) sit in the juke slots under additive root 184. A gun takes part when those leaves hold real anims. |
+| `slide_gesture=` | `0\|1` | 1 | The legacy juke-slot slide gesture layer (only with `slide_enable=1`). Prefer `gesture_slide=` (section 16) for new ports; 0 turns this legacy layer off while leaving `gesture_slide=` active. |
 | `slide_gesture_nodes=` | `in,loop,out` | `187,188,191` | Leaves under root 184. |
 | `slide_gesture_blend=` | `fadeIn,fadeOut,crossfade` (s) | `0.1,0.15,0.12` | Root fade in, root fade out, leaf crossfade. |
 | `slide_gesture_weight=` | float | 1 | Root weight. |
@@ -690,20 +735,20 @@ mid-game (the harness) flips the format between two snapshots.
 Tested on Enhanced in the harness. The retail sites were found by the same byte patterns in the decrypted retail dump and
 are checked before patching, but they haven't been run.
 
-## 14. Scripted reloads: flat `scripted_reload=` lines (bo3_screload.h, bo3_vmnodes.h)
+## 14. Scripted reloads (count, fast mag & ADS): `[scripted_reload]` (bo3_screload.h, bo3_vmnodes.h)
 
-**New, not live.** Retail: the addresses are mapped and checked against the decrypted retail dump, and it installs there (log checked);
-not yet played in game on retail. MW2019+ count reloads: a reload plays the clip for its round count, with optional
-ADS and fast (Speed Cola) versions. For example, a 5-round MW4 Mosin at 2 rounds plays `reload_3`. Design and research:
-`docs/research/SCRIPTED_RELOAD.md`.
+**Not live.** Retail: mapped and installs; not yet played in game on retail. Supports both MW2019+ count reloads (e.g. a
+5-round Mosin at 2 rounds plays `reload_3`) and standard-magazine fast (Speed Cola) and ADS reloads (`any` / `*` key).
+Design and research: `docs/research/SCRIPTED_RELOAD.md`.
 
 Section `[scripted_reload]`: short keys get the `scripted_reload_` prefix (`fast = perk`, `fallback = <gun>,clamp`),
-and full keys (`scripted_reload = <gun>,loaded,...`) work there or anywhere. Flat lines above the first `[section]` work
-too. A gun with no lines of its own takes its `wop_alias` source's.
+and full keys (`scripted_reload = <gun>,loaded,...` or `scripted_reload = <gun>,any,...`) work there or anywhere. A gun
+with no lines of its own takes its `wop_alias` source's (a PaP with only a `fallback` line keeps its fallback and
+inherits its source's clips).
 
 | Key | Format | Default | Notes |
 |---|---|---|---|
-| `scripted_reload=` | `<weapon>,<old\|loaded>,<count>,<xanim>[,<add ms>][,set:<hip\|ads\|fast\|fast_ads>][,empty]` | none | One line per count and set (up to 64 per gun, 32 guns). A second line with the same key, count, set and `empty` flag replaces the first. `empty`: the line applies only when the clip is 0, and then beats the plain line for that count (MW's `reload_empty_N`). Keys are explained below. `<add ms>` is when the rounds are added (`hip` / `fast` lines); without it, a `reload_add` notetrack in the clip is used, else the stock `reloadAddTime / reloadTime` ratio. The xanims must be in the zone (`xanim,<name>`). |
+| `scripted_reload=` | `<weapon>,<old\|loaded>,<count>,<xanim>[,<add ms>][,set:<hip\|ads\|fast\|fast_ads>][,empty]` or `<weapon>,any,<xanim>[,<add ms>][,set:...][,empty]` | none | Up to 64 lines per gun, 192 guns. `any` (or `*`; `any,0,<xanim>` also accepted) matches any round count for standard-mag fast / ADS reloads. Priority within the active set: exact count (`empty` first), clamped count, `any,empty` (at clip 0), plain `any`, then stock (if the `fast` set has no match, falls back to `hip`, then stock). With `scripted_reload_fast=off`, a gun with only `fast`/`fast_ads` lines stays completely stock. A `set:ads`-only gun crossfades its ADS clip over the stock hip reload. `<add ms>` is when rounds are added; without it, a `reload_add` notetrack is used, else the stock ratio. |
 | `scripted_reload_fallback=` | `<weapon>,<clamp\|stock>` | stock | A count with no line: `clamp` takes the line with the nearest count (in rounds loaded; the larger on a tie), `stock` plays the stock reload. Example: a 12-round PaP whose clips stop at 10. |
 | `scripted_reload_account=` | `0\|1` | 1 | 1: an `old` key counts the rounds the stock can actually supply (below). 0: it matches the clip as it is. |
 | `scripted_reload_toggle_ads=` | `0\|1` | 1 | Keeps toggle-ADS through a reload on guns with `reloadWhileAds`; BO3 cancels it on every gun. Installs with the viewmodel hook, even without `scripted_reload=` lines. Start only. |
@@ -920,30 +965,41 @@ also steer the player (AutoPort's gesture bake keeps them):
 
 Grenades keep their tuned blends; their throw and cancel fade from the notes.
 
-## 17. LUI crosshair models: `reticle_lui=` (bo3_reticle.h)
+## 17. LUI crosshair models: `[reticle]` (bo3_reticle.h)
 
-**New, opt-in.** Publishes the engine's crosshair every frame as UI models under `hudItems.reticle.*`, so the map's LUI
-can draw its own, such as Karelia's `WeaponReticle` widget with its MW-style side pieces. The engine crosshair is only
-hidden while LUI sets `hudItems.reticle.useLUI` (the widget does, for as long as it exists). Publishing alone changes
-nothing on screen.
+**Opt-in.** Publishes the engine's crosshair every frame as UI models under `hudItems.reticle.*`, so the map's LUI
+can draw its own, such as Karelia's `WeaponReticle` widget with its MW-style side pieces or per-weapon custom widgets.
+The engine crosshair is only hidden while LUI sets `hudItems.reticle.useLUI` (the widget does, for as long as it is
+active), so maps without a LUI reticle host always fall back safely to BO3's stock crosshair even if a gun pack sets
+`wtReticleLui = on`.
 
 This moved here from T7Overcharged's `reticle_models` component, which was Enhanced only. The model names are the
-same, so the map's widgets work unchanged. Both supported exes. Tested on both: Enhanced in the harness, retail on zm_repl (the published values match on both, and the hide works on both).
+same, so the map's widgets work unchanged. Both supported exes. Tested on both: Enhanced in the harness, retail on
+zm_repl (the published values match on both, and the hide works on both).
 
 | Key | Format | Default | Notes |
 |---|---|---|---|
-| `reticle_lui=` | `0\|1` | 0 | Install it. Start only. |
-| `reticle_debug=` | `0\|1` | 0 | A short trace: what the engine drew, the published layout, the viewport. |
+| `reticle_lui=` | `0\|1` (or `on\|off`) | 0 | Install it. Start only. |
+| `reticle_default_weapons=` | `0\|1` (or `on\|off`) | 0 | Default value of `hudItems.reticle.weaponUseLUI` for guns without a `reticle_weapon=` entry. `0`: guns opt in per weapon (modular packs). `1`: every gun uses the default LUI crosshair unless opted out (`reticle_weapon=<gun>,0`). |
+| `reticle_weapon=` | `<weapon>,<1\|0\|on\|off>[,<widget>]` | none | Per-weapon opt-in/out and optional custom LUI widget name (up to 256 guns). Off (`0`) forces stock BO3 crosshair (`weaponUseLUI=0`, `widget=""`). On (`1`) publishes `weaponUseLUI=1` and `widget=""` (map default) or `<widget>` (custom widget name). A gun without its own line follows its `wop_alias` source. In `[reticle]`, `guns = gun_a, gun_b:CustomWidget, gun_c:off` expands to this key. |
+| `reticle_debug=` | `0\|1` | 0 | A short trace: what the engine drew, the published layout, the viewport, and `weaponUseLUI` / `widget`. |
 | `reticle_test_hide=` | `0\|1` | 0 | Testing: hide the engine crosshair as if LUI had set `useLUI`. |
 
 Published (sizes and positions in LUI units, 1280x720, relative to the screen centre):
-- `useLUI` (written by LUI), `visible`, `x`, `y`, `scale` (the ADS shrink, 1 down to 0.5).
+- `useLUI` (written by LUI to hide the engine crosshair), `visible`, `x`, `y`, `scale` (the ADS shrink, 1 down to 0.5).
+- `weaponUseLUI` (`0` / `1`, per-weapon opt-in from `reticle_weapon=` / `wtReticleLui` / `reticle_default_weapons`), `widget` (string: `""` for the map's default LUI crosshair widget, or the custom widget name from `reticle_weapon=` / `wtReticleWidget`).
 - `centreImage`, `centreSize`, `centreVisible`.
 - `sideImage`, `sideSize`, `sideOffset` (centre to the inner edge), `sideAlpha`, `sideVisible`. The engine draws the
   side image four times: as-is on top, then turned 90, 180 and 270 degrees clockwise.
 - `spread` (0..1), `spreadDegrees`, `adsFraction`, `cooking`.
 - `weapon`, `fireType`, `weaponClass`, `weaponState`, `aspect`.
 - `isReloading`, `isFiring`, `isRechambering`, `isSwitching`, `isMelee`.
+
+**Modular LUI host pattern:** a map's LUI crosshair host subscribes to `weaponUseLUI` and `widget`:
+- `weaponUseLUI == 0`: hide the LUI widget and set `useLUI = 0` → stock BO3 crosshair draws.
+- `weaponUseLUI == 1` and `widget == ""`: show the map's default LUI crosshair and set `useLUI = 1`.
+- `weaponUseLUI == 1` and `widget != ""`: instantiate/show `CoD[widget]` (falling back to the default LUI crosshair if
+  the named widget isn't loaded) and set `useLUI = 1`.
 
 How: the crosshair draw functions can't be wrapped (they decrypt cg with a return-address key). Instead, the helper
 calls inside them are redirected: ScrPlace_ApplyRect, CG_DrawRotatedPic, CG_DrawReticleCenterAds and
@@ -985,15 +1041,39 @@ needs its own clip set.
 
 | Key | Format | Default | Notes |
 |---|---|---|---|
-| `mw_sprint=` | `<weapon>,<in>,<loop>,<out>[,<weight>]` | none | Three `"type" "additive"` xanims: frame 0 the reference (the idle), frames 1..N the clip. A gun without a line takes its `wop_alias` source's. |
+| `mw_sprint=` | `<weapon>,<in>,<loop>,<out>[,<weight>][,rechamber]` | none | Three `"type" "additive"` xanims: frame 0 the reference (the idle), frames 1..N the clip. Fades out with ADS (`adsStart`→`adsEnd`, default `0`→`1`). Keeping the sprint pose over a rechamber is **opt-in** per gun (add `,rechamber` or `mw_sprint_rechamber=`). A gun without a line takes its `wop_alias` source's. |
+| `mw_sprint_rechamber=` | `<weapon>[,<0\|1>][,<ads start>,<ads end>]` | off (0,1) | Opt-in per gun: hold the `mw_sprint` loop pose over a rechamber mid-sprint, fading out across `<ads start>`→`<ads end>` (default `0`→`1`; start ≥ end cuts at start). `,0` opts out of an inherited `wop_alias` setting. |
 | `mw_pose=` | `<weapon>,<l\|r>,<xanim>[,<weight>]` | none | One additive per hand, 2 frames: frame 0 the unposed idle, frame 1 posed. The last frame is held. |
-| `mw_pose_baked=` | `<xanim>[,<xanim>...]` | none | Clips that already have the pose in them (a port's attachment clip with no base clip to swap to): the pose layers are off while one plays, following the engine's crossfade weight at once (not eased). Several lines add up; keep each under 255 characters. |
+| `mw_pose_baked=` | `<xanim>[,<xanim>...]` | none | Clips that already have the pose in them (a port's attachment clip with no base clip to swap to): the pose layers are off while one plays, following the engine's crossfade weight at once (not eased). Several lines add up. Preserved across `[features] ik = off` and live reloads. |
 | `mw_pose_blend=` | seconds, 0-2 | 0.1 | The ease time of the fingers weight (IW8's goal time). |
 | `mw_layers_debug=` | `0\|1\|2` | 0 | Bind lines, and a trace at 2 Hz (1; it also lists each base leaf counted) or 20 Hz (2): weapon state, sprint state (11 in / 12 loop / 13 out), the three sprint weights and times, the fingers and baked weights, the pose and root weights, and the rechamber hold. |
 
 Additives for a gun that was ported with baked sprints and pose sets can be derived from its own clips:
 `tools/gen_mw_layers.py sprint|pose` (PyCoD). Dual wield: one sprint additive over both hands' idles
 (`--idle2`), each gun's sprint fields at its own idle (`idleAnim` / `idleAnimLeft`).
+
+## 20. ADS fire-time scalar: `[ads_fire_scale]` (bo3_adsfire.h)
+
+**Enhanced only (not live).** IW7 / IW8-style per-weapon ADS fire-time scaling: scales `BG_GetFireTime` smoothly with
+the player's ADS fraction (`m = 1 + (scalar - 1) * clamp(adsFrac, 0, 1)`), so weapons can fire faster (`< 1.0`) or
+slower (`> 1.0`, e.g. IW7's X-Eon) while aiming down sights. Runs in BG (server Pmove and client prediction match) and
+stacks multiplicatively with BO3's Double Tap (`specialty_rof` / `specialty_doubletap2`), which drains `weaponTime`
+separately in `BG_UpdateWeaponTimers`. WOP recoil timing and cadence checks also apply the live ADS scalar and Double
+Tap factor automatically. Retail addresses are not yet mapped (fails closed with a log line on retail).
+
+| Key | Format | Default | Notes |
+|---|---|---|---|
+| `ads_fire_scale=` | `<weapon>,<scalar>` | none | Fire-time multiplier at full ADS (range `0.05..10.0`; `< 1` = faster RPM, `> 1` = slower RPM, `1` = off). Up to 192 guns. A gun without a line takes its `wop_alias` source's. |
+| `ads_fire_scale_enable=` | `0\|1` | 1 | 0 means not installed. |
+| `ads_fire_scale_debug=` | `0\|1` | 0 | Logs bound variants, warns if WeaponDef `lastFireTime` (`+0xA20`) or initial-shot override (`+0x14C8`) bypasses `BG_GetFireTime`, and logs per-shot scaling with `perf_hotlog=1`. |
+
+Example (a gun firing 20% slower in ADS and a gun firing 20% faster in ADS):
+
+```ini
+[ads_fire_scale]
+ads_fire_scale = ar_xeon_zm,1.25
+ads_fire_scale = smg_rpr_zm,0.833
+```
 
 ## What installs, by configuration
 
@@ -1010,6 +1090,7 @@ Additives for a gun that was ported with baked sprints and pose sets can be deri
 | `reticle_lui=1` | the helper calls inside the crosshair functions: on Enhanced 13 ScrPlace_ApplyRect, 12 CG_DrawRotatedPic, 1 CG_DrawReticleCenterAds and 1 CG_ShouldDrawCrosshair site (27 in all; retail's list is in bo3_retail.h) |
 | `gesture=` / `gesture_offhand=` / `gestures_enable=1` (Enhanced) | the viewmodel tree growth (as for scripted reloads), the 4 bone-map rebind call redirects (+0x23F586D, +0x23F5D2A, +0x2423648, +0x242AAFB) and a 5-byte jmp at the CSC SetDvar's entry (+0x4C4C30); with `gesture_offhand=` also the hook before CG_UpdateViewWeaponAnim (shared with inspect, +0x4F384A), a 6-byte detour at BG_GetViewmodelWeapon's entry (+0x27A79C0) and, with a `model=`, the 15 bytes before the viewmodel's DObjCreate (+0x12138A5) |
 | `scripted_reload=` (and `scripted_reload_enable` not 0; Enhanced) | 3 BG call redirects (the reload begin, chained onto segreload's), 2 more on the bolt reload's delay re-arm (+0x27B2DCE, +0x27B2FBD), the anim hook, and the viewmodel tree growth: three immediates in the tree build's XAnim_s allocation (+0x4ECA7D, +0x4ECA8A, +0x4ECAA5) and the 3 node-rate call redirects (+0x4DCEC8, +0x4EA851, +0x4F3933) |
+| `ads_fire_scale=` (and `ads_fire_scale_enable` not 0; Enhanced) | 1 required BG call redirect on `BG_GetFireTime` in `BeginFiring` (+0x27B6324) plus 2 optional reduced-kick window calls (+0x27B6466, +0x27B6480) |
 | `rechamber_blend=` | the anim hook only (node weights each frame; no patch of its own) |
 | `inspect_enable=1` plus `inspect=` | a 17-byte jmp at Enhanced +0x4F384A |
 | `interrupt=` (and `interrupt_enable` not 0) | 2 PM_Weapon call redirects |
@@ -1041,7 +1122,7 @@ Environment variables of the game process, not cfg keys; for bisecting crashes.
 | Variable | Effect |
 |---|---|
 | `WEAPONTECH_CRASHLOG=1` | access violations are written to `weapon_tech.log` as they happen (exe+RVA, stack) |
-| `WEAPONTECH_SKIP=a,b,...` | leaves install groups out: `melee`, `recoil`, `anim`, `perf`, `ik`, `inspect`, `intmelee`, `interrupt`, `segreload`, `slide`, `vmfov`, `vmnodes`, `screload`, `sprintlayer`, `gestures`, `reticle`, `arxan` |
+| `WEAPONTECH_SKIP=a,b,...` | leaves install groups out: `melee`, `recoil`, `anim`, `perf`, `ik`, `inspect`, `intmelee`, `interrupt`, `segreload`, `slide`, `vmfov`, `vmnodes`, `screload`, `adsfire`, `sprintlayer`, `mwlayers`, `gestures`, `reticle`, `arxan` |
 
 ## Known quirks
 

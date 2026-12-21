@@ -36,13 +36,13 @@ weapon_tech.cfg. The filter finds rows by either, and by section title ("recoil"
 
 | Section | What |
 |---|---|
-| Weapon tech | Enabled |
-| Recoil | Recoil from (another weapon to start from), Fire time, the **Kick** table right under it (a row per mode, Applies to: Hip view, Hip gun, ADS view, ADS gun, and starting shot, with Direction, Spread and Strength), and Burst kick scale |
+| Weapon tech | Enabled (`wtEnabled`), **LUI reticle** (`wtReticleLui`) and optional custom widget (`wtReticleWidget`) |
+| Recoil | Recoil from (another weapon to start from), Fire time, **ADS fire-time scalar** (`wtAdsFireScale`), the **Kick** table right under Fire time (a row per mode, Applies to: Hip view, Hip gun, ADS view, ADS gun, and starting shot, with Direction, Spread and Strength), and Burst kick scale |
 | Recoil recovery | the four springs (View and Gun, hip and ADS), each as Stiffness, Return speed, Return curve, Max climb and Max drift, and Gun roll with kick |
 | Animation layers | when the empty layer comes on, and the **Layers** table (kind, purpose, anim, weight, mag size or rate, side) |
-| Inspect & reloads | Inspect, its length, and where an empty segmented reload chambers the round |
+| Inspect & reloads | Inspect, its length, empty segmented reload chambering, **Blend hip / ADS rechamber**, missing-count fallback, and the **Scripted & fast reloads** table (count reloads and `any` standard-mag fast / ADS clips) |
 | Offset patterns | the six curves, the **Patterns** table right under them (IW8 offset patterns), free camera and camera shake scales |
-| More | kick return, sway, walk / jog / idle active, ammo hide, the older form of the animation layers, hand IK (experimental) and interrupt rules (experimental) |
+| More | kick return, sway, walk / jog / idle active, ammo hide, **reclaim juke slots** (`wtTakeJukes`), the older form of the animation layers, **MW additive sprints / rechamber hold / hand poses**, **baked-sprint rechamber layer**, **offhand grenade & slide gestures** (`wtGestureOffhand`, `wtGestureSlide` and legacy), **hand IK** (hands, tags, fixed offsets), and **interrupt rules** |
 
 Offset patterns and More fold to their header until they hold a value; then they open by themselves. Nothing you set
 is ever hidden. The tooltip on each row says what it does, its units, and what it means when left empty.
@@ -116,8 +116,8 @@ see them. Install the weapon-tech linker patch, or copy this weapon's section in
 
 2. Paste it into your map's weapon_tech.cfg, replacing that weapon's old `[weapon:...]` section if it has one.
 
-The keys are the same in both places. The Enabled switch (`wtEnabled`) is left out of the copy: the section itself
-means weapon tech is on for that weapon.
+The keys are the same in both places. `wtEnabled = off` is also understood directly by `weapon_tech.dll` (and drops the
+whole `[weapon:...]` section), so a `.gdtx` compiler can emit disabled sections safely or omit them.
 
 ## What the extension can't show exactly
 

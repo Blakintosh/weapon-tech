@@ -15,6 +15,10 @@
  *   - [weapon:<name>] the per-weapon form a GDT compiler emits: wt* keys named as in gdt_schema\DESIGN_weapontech_gdt.md
  *                  (kWtcTails / the composites below), or any per-weapon cfg key without the weapon (wop = 1,0,2,...).
  *                  Lines for that weapon there replace its entries in the feature sections' guns lists.
+ *                  wtEnabled = off drops the whole section (it then overrides no guns list either); absent or on, the
+ *                  section counts as before (hand-written sections predate the key). The group switches (wtRecoil,
+ *                  wtSway, wtLoco, wtInterrupt = off) apply wherever they are in the section: a GDT compiler, like
+ *                  Apex's .gdtx, may sort the keys.
  *   - "# ==== BEGIN generated:<tool> ====" ... "# ==== END generated:<tool> ====" fence a generator's block; the
  *     section in force before BEGIN is restored at END, so a block can open its own [section].
  * Comments (#, //) and blank lines inside sections are dropped; a value keeps its trailing "# comment" (the parsers
@@ -81,10 +85,10 @@ static void wtc_warn(WtcInfo *info, const char *fmt, const char *a, const char *
 /* One canonical line: key=value\n (value may be empty). */
 static void wtc_line(WtcBuf *out, WtcInfo *info, const char *key, const char *value)
 {
-	char line[1024];
+	char line[8192];
 	int n = snprintf(line, sizeof(line), "%s=%s", key, value);
-	if (n > 255)
-		wtc_warn(info, "line longer than 255 characters after normalising (the parsers split it): '%.200s'", line, NULL);
+	if (n > 8191)
+		wtc_warn(info, "line longer than 8191 characters after normalising (the parsers split it): '%.200s'", line, NULL);
 	wtc_puts(out, line);
 	wtc_puts(out, "\n");
 	info->lines++;
@@ -119,8 +123,9 @@ static int wtc_family(const char *key, const char *fam)
 static const char *const kWtcFamilies[] = {
     "additive", "slots", "belt_dump", "ammohide", "wop", "cam_shake", "camera_free", "locomotion", "idle_active", "sway",
     "inspect", "empty_lastshot", "empty_melee_fix", "additive_melee_fade", "interrupt", "segreload", "slide", "vmfov",
-    "ik", "perf", "cfg_dump", "feature", "stencil", "scopeview", "ammo_cap", "scripted_reload", "sprint_layer", "rechamber_blend",
-    "vmnodes", "anim_debug", "gesture_offhand", "gesture_slide", "gestures", "reticle", "mw"};
+    "ik", "perf", "cfg_dump", "feature", "stencil", "scopeview", "scope_relief", "scope_lui", "ammo_cap", "scripted_reload", "ads_fire_scale",
+    "sprint_layer", "rechamber_blend", "vmnodes", "anim_debug", "gesture_offhand", "gesture_slide", "gestures",
+    "reticle", "mw", "laser"};
 /* Not "gesture": [slide] has short keys gesture / gesture_nodes / ... (slide_gesture*); a gesture= line in [gestures]
  * keeps its name through the alias below. */
 
@@ -131,10 +136,10 @@ typedef struct
 } WtcSection;
 static const WtcSection kWtcSections[] = {
     {"features", NULL},   {"general", NULL},       {"additives", "additive"}, {"ammo_hide", "ammohide"},
-    {"kick", "wop"},      {"camera", NULL},        {"locomotion", "locomotion"}, {"inspect", "inspect"},
+    {"kick", "wop"},      {"wop_curves", NULL},    {"wop_pat_tables", NULL}, {"camera", NULL},        {"locomotion", "locomotion"}, {"inspect", "inspect"},
     {"last_shot", "empty_lastshot"}, {"empty_melee", NULL}, {"interrupts", "interrupt"}, {"segreload", "segreload"},
-    {"slide", "slide"},   {"vmfov", "vmfov"},      {"ik", "ik"},              {"scopeview", "scopeview"},
-    {"scripted_reload", "scripted_reload"}, {"sprint_layer", "sprint_layer"},
+    {"slide", "slide"},   {"vmfov", "vmfov"},      {"ik", "ik"},              {"scopeview", "scopeview"}, {"scope_relief", "scope_relief"}, {"scope_lui", "scope_lui"},
+    {"scripted_reload", "scripted_reload"}, {"ads_fire_scale", "ads_fire_scale"}, {"sprint_layer", "sprint_layer"},
     {"rechamber_blend", "rechamber_blend"}, {"gestures", "gestures"}, {"reticle", "reticle"},
     {"mw_layers", "mw"}};
 
@@ -162,7 +167,9 @@ static const WtcList kWtcLists[] = {
     {"segreload", "guns", "segreload_empty", WTC_MODE, "end", "segreload"},
     {"last_shot", "guns", "empty_lastshot", WTC_MODE, NULL, "last_shot"},
     {"ammo_hide", "auto_off", "ammohide_auto", WTC_FIXED0, NULL, "ammohide_auto"},
-    {"additives", "take_jukes", "slots_take_jukes", WTC_BARE, NULL, "take_jukes"}};
+    {"additives", "take_jukes", "slots_take_jukes", WTC_BARE, NULL, "take_jukes"},
+    {"rechamber_blend", "guns", "rechamber_blend", WTC_BARE, NULL, "rechamber_blend"},
+    {"reticle", "guns", "reticle_weapon", WTC_ONOFF, NULL, "reticle"}};
 
 /* [weapon:<w>] keys whose value is the cfg line's tail: wtKey = v -> cfgkey=<w>,<pre><v>. A '#' at the end of the name
  * = numbered (wtKick1..wtKick24); they keep their file order. group: the mode key that can switch them off. */
@@ -182,8 +189,14 @@ static const WtcTail kWtcTails[] = {
     {"wtSpringGunHip", "wop_spring", "1,0,", WG_RECOIL, NULL},
     {"wtSpringGunAds", "wop_spring", "1,1,", WG_RECOIL, NULL},
     {"wtTilt", "wop_tilt", "", WG_RECOIL, NULL},
+    {"wtGunKickScale", "wop_gunkick_scale", "", WG_RECOIL, NULL},
+    {"wtGunKickPivot", "wop_gunkick_pivot", "", WG_RECOIL, NULL},
+    {"wtKickMode", "wop_kick_mode", "", WG_RECOIL, NULL},
+    {"wtGunKickSpring", "wop_kick_spring", "1,", WG_RECOIL, NULL},
+    {"wtViewKickSpring", "wop_kick_spring", "0,", WG_RECOIL, NULL},
     {"wtWopCurveHoldSlow", "wop_curve", "0,", WG_RECOIL, NULL},
     {"wtWopCurveHoldFast", "wop_curve", "1,", WG_RECOIL, NULL},
+    {"wtWopCurveHold3", "wop_curve", "7,", WG_RECOIL, NULL},
     {"wtWopCurveKick", "wop_curve", "2,", WG_RECOIL, NULL},
     {"wtWopCurveSnapDecay", "wop_curve", "3,", WG_RECOIL, NULL},
     {"wtWopCurveAds", "wop_curve", "4,", WG_RECOIL, NULL},
@@ -206,6 +219,23 @@ static const WtcTail kWtcTails[] = {
     {"wtAmmoHideSpend", "ammohide_spend", "", WG_NONE, NULL},
     {"wtAmmoHideReverse", "ammohide_reverse", "", WG_NONE, NULL},
     {"wtSegReloadEmpty", "segreload_empty", "", WG_NONE, "segreload"},
+    {"wtScriptedReload#", "scripted_reload", "", WG_NONE, NULL},
+    {"wtScriptedReloadFallback", "scripted_reload_fallback", "", WG_NONE, NULL},
+    {"wtAdsFireScale", "ads_fire_scale", "", WG_NONE, NULL},
+    {"wtSprintLayer", "sprint_layer", "", WG_NONE, NULL},
+    {"wtMwSprint", "mw_sprint", "", WG_NONE, NULL},
+    {"wtMwSprintRechamber", "mw_sprint_rechamber", "", WG_NONE, NULL},
+    {"wtMwPoseLeft", "mw_pose", "l,", WG_NONE, NULL},
+    {"wtMwPoseRight", "mw_pose", "r,", WG_NONE, NULL},
+    {"wtGestureOffhand", "gesture_offhand", "", WG_NONE, NULL},
+    {"wtGestureSlide", "gesture_slide", "", WG_NONE, NULL},
+    {"wtSlideGestureAnims", "slide_gesture_anims", "", WG_NONE, NULL},
+    {"wtIkTagLeft", "ik_tag", "l,", WG_NONE, NULL},
+    {"wtIkTagRight", "ik_tag", "r,", WG_NONE, NULL},
+    {"wtIkOffsetLeft", "ik_offset", "l,", WG_NONE, NULL},
+    {"wtIkOffsetRight", "ik_offset", "r,", WG_NONE, NULL},
+    {"wtScopeRelief", "scope_relief", "", WG_NONE, NULL},
+    {"wtScopeLui", "scope_lui_weapon", "", WG_NONE, NULL},
     {"wtInterrupt#", "interrupt", "", WG_INTR, NULL},
     {"wtEmptyLastShot", "empty_lastshot", "", WG_NONE, "last_shot"}};
 
@@ -215,7 +245,8 @@ enum
 	CF_SRC, CF_KR_ON, CF_KR_MAINT, CF_KR_NODAMP, CF_CAM_A, CF_CAM_R, CF_CAM_O, CF_CAM_PU, CF_WALK_N, CF_WALK_RATE,
 	CF_JOG_LEAF, CF_JOG_W, CF_JOG_RATE, CF_JOG_N, CF_IA_ANIM, CF_IA_LEAF, CF_IA_W, CF_IA_RATE, CF_AE_ANIM, CF_AE_ROOT,
 	CF_AE_W, CF_AR_ANIM, CF_AR_ROOT, CF_AR_W, CF_AR_RATE, CF_AB_ANIM, CF_AB_ROOT, CF_AB_W, CF_AB_MAG, CF_IK_ON,
-	CF_IK_HANDS, CF_IK_W, CF_IK_ORIENT, CF_INS_ON, CF_INS_T, CF_AUTOHIDE, CF_RECOIL, CF_SWAY, CF_LOCO, CF_INTR, CF_COUNT
+	CF_IK_HANDS, CF_IK_W, CF_IK_ORIENT, CF_INS_ON, CF_INS_T, CF_AUTOHIDE, CF_TAKE_JUKES, CF_RECH_BLEND, CF_RT_ON,
+	CF_RT_WIDGET, CF_RECOIL, CF_SWAY, CF_LOCO, CF_INTR, CF_ENABLED, CF_COUNT
 };
 static const char *const kWtcComposite[CF_COUNT] = {
     "wtSource", "wtKickReturn", "wtKickMaintain", "wtKickNoDampening", "wtCamShakeAngles", "wtCamShakeRoll",
@@ -224,7 +255,11 @@ static const char *const kWtcComposite[CF_COUNT] = {
     "wtAdditiveEmptyAnim", "wtAdditiveEmptyRoot", "wtAdditiveEmptyWeight", "wtAdditiveRecoilAnim", "wtAdditiveRecoilRoot",
     "wtAdditiveRecoilWeight", "wtAdditiveRecoilRate", "wtAdditiveBulletAnim", "wtAdditiveBulletRoot",
     "wtAdditiveBulletWeight", "wtAdditiveBulletMag", "wtIk", "wtIkHands", "wtIkNotelessWeight", "wtIkOrient", "wtInspect",
-    "wtInspectTime", "wtAmmoHideAuto", "wtRecoil", "wtSway", "wtLoco", "wtInterrupt"};
+    "wtInspectTime", "wtAmmoHideAuto", "wtTakeJukes", "wtRechamberBlend", "wtReticleLui", "wtReticleWidget", "wtRecoil",
+    "wtSway", "wtLoco", "wtInterrupt", "wtEnabled"};
+
+/* WG_* -> the composite mode key that switches that group off */
+static const int kWtcGroupMode[] = {-1, CF_RECOIL, CF_SWAY, CF_LOCO, CF_INTR};
 
 /* -1 not a mode word, 0 off, 1 on */
 static int wtc_mode(const char *v)
@@ -311,18 +346,30 @@ static void wtc_weapon_flush(WtcWeapon *w, WtcBuf *out, WtcInfo *info)
 {
 	if (!w->active)
 		return;
-	char v[1024];
+	if (wtc_group_off(w, CF_ENABLED))  /* wtEnabled = off: the section says nothing */
+	{
+		wtc_weapon_reset(w);
+		return;
+	}
+	char v[8192];
 	const char *n = w->name;
 	if (w->comp[CF_SRC])  /* first: the alias copies the source's wop block, so the weapon's own lines go on top */
 	{
 		snprintf(v, sizeof(v), "%s,%s", n, w->comp[CF_SRC]);
 		wtc_line(out, info, "wop_alias", v);
 	}
-	if (w->tails.p)
+	/* each tail line starts with its group's digit: a group switched off anywhere in the section drops its lines */
+	for (const char *p = w->tails.p; p && *p;)
 	{
-		wtc_puts(out, w->tails.p);
-		for (const char *p = w->tails.p; *p; p++)
-			info->lines += *p == '\n';
+		const char *e = strchr(p, '\n');
+		const size_t len = e ? (size_t)(e - p) + 1 : strlen(p);
+		const int g = p[0] - '0';
+		if (g == WG_NONE || !wtc_group_off(w, kWtcGroupMode[g]))
+		{
+			wtc_put(out, p + 1, len - 1);
+			info->lines++;
+		}
+		p += len;
 	}
 	if (!wtc_group_off(w, CF_RECOIL) && (w->comp[CF_KR_ON] || w->comp[CF_KR_MAINT] || w->comp[CF_KR_NODAMP]))
 	{
@@ -417,6 +464,19 @@ static void wtc_weapon_flush(WtcWeapon *w, WtcBuf *out, WtcInfo *info)
 		snprintf(v, sizeof(v), "%s,%s", n, wtc_onoff(w, CF_AUTOHIDE, 1));
 		wtc_line(out, info, "ammohide_auto", v);
 	}
+	if (w->comp[CF_TAKE_JUKES] && wtc_mode(w->comp[CF_TAKE_JUKES]) != 0)
+		wtc_line(out, info, "slots_take_jukes", n);
+	if (w->comp[CF_RECH_BLEND] && wtc_mode(w->comp[CF_RECH_BLEND]) != 0)
+		wtc_line(out, info, "rechamber_blend", n);
+	if (w->comp[CF_RT_ON] || (w->comp[CF_RT_WIDGET] && w->comp[CF_RT_WIDGET][0]))
+	{
+		const char *on = wtc_onoff(w, CF_RT_ON, 1);
+		if (on[0] == '1' && w->comp[CF_RT_WIDGET] && w->comp[CF_RT_WIDGET][0])
+			snprintf(v, sizeof(v), "%s,1,%s", n, w->comp[CF_RT_WIDGET]);
+		else
+			snprintf(v, sizeof(v), "%s,%s", n, on);
+		wtc_line(out, info, "reticle_weapon", v);
+	}
 	wtc_weapon_reset(w);
 }
 
@@ -455,7 +515,7 @@ static int wtc_composite(const char *key)
 /* One key = value inside [weapon:<w>]. */
 static void wtc_weapon_key(WtcWeapon *w, const char *key, const char *value, WtcInfo *info)
 {
-	char line[1024];
+	char line[8192];
 	int c = wtc_composite(key);
 	if (c >= 0)
 	{
@@ -469,10 +529,25 @@ static void wtc_weapon_key(WtcWeapon *w, const char *key, const char *value, Wtc
 	const WtcTail *t = wtc_tail(key);
 	if (t)
 	{
-		const int groupMode[] = {-1, CF_RECOIL, CF_SWAY, CF_LOCO, CF_INTR};
-		if (t->group != WG_NONE && wtc_group_off(w, groupMode[t->group]))
-			return;
-		snprintf(line, sizeof(line), "%s=%s,%s%s\n", t->cfgkey, w->name, t->pre, value);
+		snprintf(line, sizeof(line), "%c%s=%s,%s%s\n", '0' + t->group, t->cfgkey, w->name, t->pre, value);
+		wtc_puts(&w->tails, line);
+		return;
+	}
+	/* wtWopCurveAsset / wtWopCurveAsset# / wop_curve_asset inside [weapon:<w>]: global asset, no weapon prefix. */
+	if (strcmp(key, "wop_curve_asset") == 0 ||
+	    (strncmp(key, "wtWopCurveAsset", 15) == 0 &&
+	     (key[15] == 0 || strspn(key + 15, "0123456789") == strlen(key + 15))))
+	{
+		snprintf(line, sizeof(line), "%c%s=%s\n", '0' + WG_NONE, "wop_curve_asset", value);
+		wtc_puts(&w->tails, line);
+		return;
+	}
+	/* wtWopPatTable / wtWopPatTable# / wop_pat_table inside [weapon:<w>]: global asset, no weapon prefix. */
+	if (strcmp(key, "wop_pat_table") == 0 ||
+	    (strncmp(key, "wtWopPatTable", 13) == 0 &&
+	     (key[13] == 0 || strspn(key + 13, "0123456789") == strlen(key + 13))))
+	{
+		snprintf(line, sizeof(line), "%c%s=%s\n", '0' + WG_NONE, "wop_pat_table", value);
 		wtc_puts(&w->tails, line);
 		return;
 	}
@@ -482,7 +557,7 @@ static void wtc_weapon_key(WtcWeapon *w, const char *key, const char *value, Wtc
 		return;
 	}
 	/* any per-weapon cfg key, the weapon left out: wop = 1,0,2,... -> wop=<w>,1,0,2,... */
-	snprintf(line, sizeof(line), "%s=%s,%s\n", key, w->name, value);
+	snprintf(line, sizeof(line), "%c%s=%s,%s\n", '0' + WG_NONE, key, w->name, value);
 	wtc_puts(&w->tails, line);
 }
 
@@ -503,7 +578,11 @@ static int wtc_weapon_has_tag(const char *key, const char *tag)
 	if (strcmp(tag, "ammohide_auto") == 0)
 		return !strcmp(key, "wtAmmoHideAuto") || !strcmp(key, "ammohide_auto");
 	if (strcmp(tag, "take_jukes") == 0)
-		return !strcmp(key, "slots_take_jukes");
+		return !strcmp(key, "wtTakeJukes") || !strcmp(key, "slots_take_jukes");
+	if (strcmp(tag, "rechamber_blend") == 0)
+		return !strcmp(key, "wtRechamberBlend") || !strcmp(key, "rechamber_blend");
+	if (strcmp(tag, "reticle") == 0)
+		return !strcmp(key, "wtReticleLui") || !strcmp(key, "wtReticleWidget") || !strcmp(key, "reticle_weapon");
 	return 0;
 }
 
@@ -673,17 +752,22 @@ static void wtc_feature(const char *name, char *value, WtcBuf *out, WtcInfo *inf
 static char *wtc_normalise(const char *text, WtcInfo *info)
 {
 	memset(info, 0, sizeof(*info));
-	char line[256];
+	char line[8192];
 	/* pass 1: sectioned at all? which guns does a [weapon:] section claim? */
 	WtcTags tags = {NULL, 0, 0};
 	char weapon[64] = {0};
+	int sectionTags = 0, sectionOff = 0;  /* the [weapon:] section's first tag; it has wtEnabled = off */
 	for (const char *p = text; (p = wtc_next(p, line, sizeof(line))) != NULL;)
 	{
-		char tmp[256];
+		char tmp[8192];
 		memcpy(tmp, line, sizeof(tmp));
 		char *h = wtc_header(tmp);
 		if (h)
 		{
+			if (sectionOff)
+				tags.n = sectionTags;  /* a section set off overrides no guns list */
+			sectionTags = tags.n;
+			sectionOff = 0;
 			info->sectioned = 1;
 			weapon[0] = 0;
 			if (strncmp(h, "weapon:", 7) == 0)
@@ -698,11 +782,15 @@ static char *wtc_normalise(const char *text, WtcInfo *info)
 			continue;
 		*eq = 0;
 		s = wtc_trim(s);
-		static const char *const kTags[] = {"inspect", "ik", "segreload", "last_shot", "ammohide_auto", "take_jukes"};
+		if (strcmp(s, "wtEnabled") == 0 && wtc_mode(wtc_nocomment(eq + 1)) == 0)
+			sectionOff = 1;
+		static const char *const kTags[] = {"inspect", "ik", "segreload", "last_shot", "ammohide_auto", "take_jukes", "rechamber_blend", "reticle"};
 		for (size_t i = 0; i < sizeof(kTags) / sizeof(kTags[0]); i++)
 			if (wtc_weapon_has_tag(s, kTags[i]))
 				wtc_tags_add(&tags, kTags[i], weapon);
 	}
+	if (sectionOff)
+		tags.n = sectionTags;
 	if (!info->sectioned)
 	{
 		free(tags.names);
@@ -719,7 +807,7 @@ static char *wtc_normalise(const char *text, WtcInfo *info)
 	{
 		if (!inSection)
 		{
-			char tmp[256];
+			char tmp[8192];
 			memcpy(tmp, line, sizeof(tmp));
 			if (!wtc_header(tmp))
 			{
@@ -751,7 +839,7 @@ static char *wtc_normalise(const char *text, WtcInfo *info)
 			}
 			continue;
 		}
-		char tmp[256];
+		char tmp[8192];
 		memcpy(tmp, line, sizeof(tmp));
 		char *h = wtc_header(tmp);
 		if (h)
@@ -789,6 +877,34 @@ static char *wtc_normalise(const char *text, WtcInfo *info)
 		if (wtc_ieq(cur, "features"))
 		{
 			wtc_feature(key, value, &out, info);
+			continue;
+		}
+		if (wtc_ieq(cur, "wop_curves"))
+		{
+			if (strcmp(key, "curve") == 0 || strcmp(key, "wop_curve_asset") == 0)
+				wtc_line(&out, info, "wop_curve_asset", value);
+			else if (*key && strspn(key, "0123456789abcdefABCDEF") == strlen(key))
+			{
+				char combined[8192];
+				snprintf(combined, sizeof(combined), "%s,%s", key, value);
+				wtc_line(&out, info, "wop_curve_asset", combined);
+			}
+			else
+				wtc_warn(info, "[wop_curves]: unknown key '%s' (ignored)", key, NULL);
+			continue;
+		}
+		if (wtc_ieq(cur, "wop_pat_tables"))
+		{
+			if (strcmp(key, "table") == 0 || strcmp(key, "wop_pat_table") == 0)
+				wtc_line(&out, info, "wop_pat_table", value);
+			else if (*key && strspn(key, "0123456789abcdefABCDEF") == strlen(key))
+			{
+				char combined[8192];
+				snprintf(combined, sizeof(combined), "%s,%s", key, value);
+				wtc_line(&out, info, "wop_pat_table", combined);
+			}
+			else
+				wtc_warn(info, "[wop_pat_tables]: unknown key '%s' (ignored)", key, NULL);
 			continue;
 		}
 		const WtcList *list = NULL;

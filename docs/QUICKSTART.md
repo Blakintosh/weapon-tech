@@ -405,9 +405,10 @@ interrupt_empty_melee = 1
 - Expecting a per-gun switch: these patches apply to every gun.
 - `empty_melee = off` in `[features]` drops both the empty-melee fix and `interrupt_empty_melee`.
 
-## Interrupts *(experimental)*
+## Interrupts
 
-Raises, reloads and rechambers can end early when the player fires, aims, sprints, melees, reloads or switches.
+Raises, reloads and rechambers can end early when the player fires, aims, sprints, melees, reloads or switches. Syncs
+with `scripted_reload` and `reloadWhileAds`.
 
 **You need**
 - The cut-off point: an `interruptible` or `state_timer_end` notetrack on the anim, or a time or fraction.
@@ -432,7 +433,7 @@ actions, e.g. `...,fire+ads`.
 **Common mistakes**
 - Commas inside the states field: use `+`.
 - Expecting it live: interrupts are read once at start.
-- Little in-game testing so far: keep it off unless you want to try it.
+- Writing `0` or `1` as a fraction source: use `0.0` / `1.0`.
 
 ## Segmented reloads
 
@@ -526,13 +527,15 @@ vmfov = mw
 - Switching it on live in a game that started with it off: the log says `restart the game`.
 - Expecting it to change your guns per weapon: it is map-wide.
 
-## Hand IK *(experimental)*
+## Hand IK
 
-Keeps the hands on the gun while non-rigid additives move it. It has seen little in-game testing.
+Keeps the hands pinned to `tag_ik_loc_*` during non-rigid additive layers (`idle_active`, `walk`, `mw_sprint`, `mw_pose`).
 
 **You need**
 - IK notetracks on the anims: `ik_in_start_<hand>` / `ik_in_end_<hand>` / `ik_out_start_<hand>` / `ik_out_end_<hand>`
-  (`<hand>` is `l` or `r`), or an `ik_notes=` line that supplies them.
+  (`<hand>` is `left_hand` or `right_hand`), `fingers_*` notetracks (used as fallback), or an `ik_notes=` line.
+- Optional: `ik_tag=` if the viewmodel uses an attachment locator (e.g. `tag_ik_loc_le_foregrip`), and `ik_offset=` for
+  a fixed wrist-to-locator offset (skips live calibration).
 
 **Minimal cfg**
 
@@ -542,14 +545,116 @@ ik = on
 
 [ik]
 guns = ar_valpha_kar_zm:lr
+# ik_tag = ar_valpha_kar_zm,l,tag_ik_loc_le_foregrip
+# ik_offset = ar_valpha_kar_zm,l,0.35,0,0
 ```
 
 The hands are `l`, `r` or `lr`.
 
 **Confirm** (Log)
-- `ik: hooked; ik_enable 1, 1 weapon line(s), 0 ik_notes line(s)`. With `debug = 1` in `[ik]` it logs the measurements.
+- `ik: hooked; ik_enable 1, 1 weapon line(s), 0 ik_notes line(s)`. With `debug = 1` in `[ik]` it logs measurements.
 
 **Common mistakes**
 - Leaving `ik = off`: the lines do nothing.
 - An anim with no IK notetracks and no `ik_notes=` line.
 - `only one call site hooked: IK OFF`: the exe didn't match; check the exe build in the log.
+
+## Scripted & fast-mag reloads
+
+Plays dedicated clips for count-based reloads (`loaded`/`old`) and standard-magazine Speed Cola fast or ADS reloads
+(`any`). Maps control globally whether Speed Cola uses fast clips via `fast = off | perk | perk2x`.
+
+**Minimal cfg**
+
+```ini
+[features]
+scripted_reload = on
+
+[scripted_reload]
+fast = perk
+scripted_reload = ar_mike16_kar_zm,any,vm_ar_mike16_reload_fast,set:fast
+scripted_reload = ar_mike16_kar_zm,any,vm_ar_mike16_reload_empty_fast,set:fast,empty
+```
+
+**Confirm** (Log)
+- `scripted_reload: hooked ...` and `vmnodes: viewmodel XAnim_s grown ...`.
+
+## ADS fire-time scalar *(Enhanced only)*
+
+Scales `fireTime` smoothly by the ADS fraction (`< 1.0` fires faster in ADS, `> 1.0` fires slower), stacking
+multiplicatively with Double Tap and updating WOP recoil timing automatically.
+
+**Minimal cfg**
+
+```ini
+[features]
+ads_fire_scale = on
+
+[ads_fire_scale]
+ads_fire_scale = ar_xeon_zm,1.25
+```
+
+**Confirm** (Log)
+- `ads_fire_scale: hooked 3 BeginFiring call site(s); 1 weapon line(s), ...`.
+
+## MW additive sprints, hand poses & rechamber blend
+
+Additive `in`/`loop`/`out` sprints (`mw_sprint=`), opt-in rechamber-in-sprint (`mw_sprint_rechamber=` or `sprint_layer=`
+for legacy baked sprints), 2-frame per-hand attachment poses (`mw_pose=`), and continuous hip/ADS rechamber crossfades
+(`rechamber_blend=`).
+
+**Minimal cfg**
+
+```ini
+[features]
+mw_layers       = on
+rechamber_blend = on
+
+[mw_layers]
+mw_sprint = smg_charlie9_kar_zm,vm_sm_charlie9_sprint_in_add,vm_sm_charlie9_sprint_loop_add,vm_sm_charlie9_sprint_out_add
+mw_sprint_rechamber = marksman_moscar_kar_zm,1,0,1
+mw_pose = smg_charlie9_kar_zm,l,vm_sm_charlie9_pose_l_grip
+
+[rechamber_blend]
+guns = marksman_moscar_kar_zm
+```
+
+**Confirm** (Log)
+- `mw_layers: ...`, `rechamber_blend: ...`.
+
+## Gestures (script, offhand grenades, slide)
+
+Left-arm override gestures with `_rhand` gun additives, MW-style offhand grenade throws, and canonical slide gestures.
+
+**Minimal cfg**
+
+```ini
+[features]
+gestures = on
+slide    = on
+
+[gestures]
+gesture_offhand = frag_grenade,pull=vm_equip_concussion_grenade_pull,cook=vm_equip_concussion_grenade_cook,throw=vm_equip_concussion_grenade_throw,cancel=vm_equip_concussion_grenade_cancel,model=offhand_vm_grenade_concussion,tag=j_wrist_le
+gesture_slide = *,in=vm_slide_in,loop=vm_slide_loop,out=vm_slide_out
+```
+
+**Confirm** (Log)
+- `gestures: installed ...`.
+
+## LUI crosshair, stencilled scopes & ammo cap
+
+Map-wide utility switches in `[features]`:
+
+```ini
+[features]
+reticle  = on    # publishes hudItems.reticle.* UI models for LUI crosshairs
+stencil  = on    # lets scope lenses stencil-cut the gun and camos (kit/share/raw materials)
+ammo_cap = on    # widens reserve ammo past 1023 (co-op: every player must match)
+
+[reticle]
+default_weapons = off                                   # on = all guns use default LUI crosshair unless opted out
+guns = my_gun_zm, my_energy_gun_zm:IW7EnergyReticle     # per-weapon opt-in / optional custom widget (or wtReticleLui / wtReticleWidget in Apex)
+```
+
+`laser_fix` (Enhanced only) is **on by default** and cleans up stale laser impact dots automatically; set
+`laser_fix = off` in `[features]` to opt out.

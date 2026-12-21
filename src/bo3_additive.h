@@ -294,6 +294,7 @@ namespace
 	void (*g_slideVmFrame)(uint8_t *ps, uint8_t *vm, double now);  // bo3_slide.h sets it when the MW slide is installed
 	void (*g_slideBeforeTreeBuild)(int variant, uint8_t *def);      // bo3_slide.h too: gesture slot names before a build
 	void (*g_intVmFrame)(uint8_t *ps, uint8_t *vm);  // bo3_interrupt.h sets it with the PM_Weapon hook (state_timer_end rate)
+	float (*g_wopFireScaleFn)(uint64_t weapon, const uint8_t *ps);  // bo3_adsfire.h: ADS fire scalar x Double Tap
 	// bo3_slots.h (included by weapon_tech.h): purpose slots
 	int ParseSlotAdditive(const char *value, AdditiveConfig &c);
 	bool SlotLiveTuning(const char *value);
@@ -304,6 +305,8 @@ namespace
 	// bo3_vmnodes.h / bo3_screload.h (included by weapon_tech.h): extra viewmodel nodes, scripted reloads
 	bool VmNodesConfigured();
 	void (*g_vnVmFrame)(uint8_t *ps, uint8_t *vm, double now);  // set by InstallScriptedReload
+	bool (*g_srlActiveLeaf)(uint8_t *ps, void *tree, int playing, const uint8_t *&parts, float &time, int &node);  // hub 40/41 -> active leaf
+	void (*g_srVmFrame)(uint8_t *ps, uint8_t *vm, double now);  // set by InstallSegReload (chamber mode hubs)
 	void (*g_slyVmFrame)(uint8_t *ps, uint8_t *vm, double now);  // set by InstallSprintLayer (bo3_sprintlayer.h)
 	void (*g_mwlVmFrame)(uint8_t *ps, uint8_t *vm, double now);  // set by InstallMwLayers (bo3_mwlayers.h)
 	void (*g_rbVmFrame)(uint8_t *ps, uint8_t *vm, double now);   // set by InstallRechamberBlend (bo3_rechblend.h)
@@ -338,6 +341,7 @@ namespace
 	// bo3_roundguard.h (FLOATROUND): spent-round guard, shares the IK skeleton hook
 	int g_rgDebug;                          // ammohide_debug=1
 	std::atomic<void *> g_rgDObj{nullptr};  // the held viewmodel DObj (set by ApplyAmmoHides every frame)
+	std::atomic<bool> g_rgReloading{false}; // true while ps weaponState is in 12..18 (reload)
 	bool g_rgEnable = true;                 // ammohide_guard=
 	float g_rgPark = 12.0f;                 // ammohide_park=
 	uint32_t g_rgAnimBits[12];              // the DObj hide bits ApplyAmmoHides wrote this frame (engine's | ours)
@@ -348,6 +352,19 @@ namespace
 	// bo3_vmfov.h (included by weapon_tech.h after this file)
 	void VmFovReloadText(const char *text);
 	void ScopeViewReloadText(const char *text);  // bo3_scopeview.h
+	// bo3_scoperelief.h (included by weapon_tech.h after bo3_scopeview.h)
+	extern std::atomic<void *> g_srlfDObj;
+	bool SrlfWantsSkelHook();
+	void SrlfForceBoneBits(uint8_t *obj, uint32_t *partBits);
+	void SrlfAfterSkel(uint8_t *obj, const float *origin);
+	void SrlfFrame(uint8_t *ps, uint8_t *vm);
+	void SrlfOff();
+	void ScopeReliefReloadText(const char *text);
+	// bo3_scope_lui.h (included by weapon_tech.h after bo3_scoperelief.h)
+	bool ScopeLuiWantsAnimHook();
+	void ScopeLuiFrame(uint8_t *ps);
+	void ScopeLuiOff();
+	void ScopeLuiReloadText(const char *text);
 	char g_cfgPath[MAX_PATH];  // set by the host DLL: re-read when it changes (live tuning)
 	FILETIME g_cfgTime;
 
@@ -617,12 +634,16 @@ namespace
 		IkReloadText(text);  // every ik line is live (bo3_ik.h)
 		VmFovReloadText(text);  // every vmfov line is live (bo3_vmfov.h)
 		ScopeViewReloadText(text);  // every scopeview line is live (bo3_scopeview.h)
-		char line[256];
+		ScopeReliefReloadText(text);  // every scope_relief line is live (bo3_scoperelief.h)
+		ScopeLuiReloadText(text);  // every scope_lui line is live (bo3_scope_lui.h)
+		char line[8192];
 		memset(g_wopDebug, 0, sizeof(g_wopDebug));  // wop_debug= lines are live too
 		ResetCameraTuning();  // cam_shake= / camera_free= are live too
 		g_iw8kc = &kIw8KickReal;  // wop_kick_consts= is live too (a removed line is iw8 again)
 		const bool timing = g_perfTiming;
 		g_additiveEnable = g_locoEnable = g_idleActiveEnable = true;  // the A/B switches: a removed line is 1 again
+		g_wopFadeEnabled = false;
+		g_wopSwitchDecayMs = 200;
 		g_perfTiming = false;
 		// sway_* lines are live whenever the sway hooks went in at start, not only when the last reload found some (one
 		// reload without sway_ lines used to turn sway reloading off for the rest of the process)
@@ -676,6 +697,20 @@ namespace
 			if (kc)
 			{
 				Log("additive: live %s", line);
+				continue;
+			}
+			if (strncmp(line, "wop_fade=", 9) == 0 && !strchr(line, ','))
+			{
+				int on;
+				if (sscanf_s(line + 9, "%d", &on) == 1)
+					g_wopFadeEnabled = on != 0;
+				continue;
+			}
+			if (strncmp(line, "wop_switch_decay_ms=", 20) == 0 && !strchr(line, ','))
+			{
+				int ms;
+				if (sscanf_s(line + 20, "%d", &ms) == 1)
+					g_wopSwitchDecayMs = ms < 0 ? 0 : ms > 500 ? 500 : ms;
 				continue;
 			}
 			if (strncmp(line, "wop_debug=", 10) == 0)
@@ -1013,6 +1048,22 @@ namespace
 			return ParseHideOrder(line + 17, 2);
 		if (strncmp(line, "ammohide=", 9) == 0)
 			return ParseAmmoHide(line + 9);
+		if (strncmp(line, "wop_fade=", 9) == 0 && !strchr(line, ','))
+		{
+			int on;
+			if (sscanf_s(line + 9, "%d", &on) != 1)
+				return false;
+			g_wopFadeEnabled = on != 0;
+			return true;
+		}
+		if (strncmp(line, "wop_switch_decay_ms=", 20) == 0 && !strchr(line, ','))
+		{
+			int ms;
+			if (sscanf_s(line + 20, "%d", &ms) != 1)
+				return false;
+			g_wopSwitchDecayMs = ms < 0 ? 0 : ms > 500 ? 500 : ms;
+			return true;
+		}
 		if (strncmp(line, "wop_kickreturn=", 15) == 0 && !strchr(line, ','))  // the global switch; per weapon below
 		{
 			int on;
@@ -1021,11 +1072,16 @@ namespace
 			g_wopKickReturn = on != 0;
 			return true;
 		}
-		for (const char *key : {"wop_weapon", "wop_curve", "wop_kickpct", "wop_kickreturn", "wop_kick", "wop_spring", "wop_tilt", "wop_alias", "wop"})
+		for (const char *key : {"wop_curve_asset", "wop_pat_table", "wop_weapon", "wop_curve", "wop_kickpct", "wop_kickreturn", "wop_kick", "wop_spring", "wop_tilt", "wop_gunkick_scale", "wop_gunkick_pivot", "wop_kick_mode", "wop_kick_spring", "wop_alias", "wop"})
 		{
 			size_t n = strlen(key);
 			if (strncmp(line, key, n) == 0 && line[n] == '=')
-				return ParseWop(key, line + n + 1);
+			{
+				const bool ok = ParseWop(key, line + n + 1);
+				if (!ok && g_wopLastError[0])
+					Log("wop: %s", g_wopLastError);
+				return ok;
+			}
 		}
 		bool cam;
 		bool camOk = ParseCameraLine(line, cam);
@@ -1380,6 +1436,8 @@ namespace
 				if (clip < 0)
 					continue;
 				clip = ShownClip(ps, vm, clip);  // RELOADVIEW: frozen / full / live through a reload (gramien notes)
+				const bool reloading = Reloading(ps, vm);
+				const bool hideFull = reloading && clip == kShownFull;
 				int k = c.magSize - (clip > c.magSize ? c.magSize : clip);
 				k = k < 0 ? 0 : k > c.magSize ? c.magSize : k;
 				float t = static_cast<float>(k + 1) / static_cast<float>(c.magSize + 1);
@@ -1390,7 +1448,7 @@ namespace
 				}
 				setGoal(dobj, c.root + 1, 1.0f, 0.0f, 0.0f, 0, 0, 0);
 				SetNodeTime(dobj, c.root + 1, t > 0.999f ? 0.999f : t);
-				setGoal(dobj, c.root, (Reloading(ps, vm) && !g_ammoHideReload) || meleeOff ? 0.0f : c.weight, 0.15f, 1.0f, 0, 0, 0);
+				setGoal(dobj, c.root, (reloading && (!g_ammoHideReload || hideFull)) || meleeOff ? 0.0f : c.weight, hideFull ? 0.0f : 0.15f, 1.0f, 0, 0, 0);
 				if (g_beltDump)
 				{
 					static int s_dumpClip = -999;
@@ -1452,6 +1510,34 @@ namespace
 	constexpr size_t kCgPredictedPsOffset = 0x11A8B0, kCgKickAngles = 0x2E74D8;  // cg = ps - 0x11A8B0 (NOTES_view.txt)
 	WopWeapon *g_wopHeld;
 	double g_wopHeldTime = -1;  // when g_wopHeld was last updated (outputs are stale after a pause)
+	WopSwitchDecay g_switchDecay;
+	double g_switchDecayTime = -1;
+	float g_switchVA[3], g_switchVO[3], g_switchWA[3], g_switchWO[3], g_switchKA[3];
+	WopWeapon *g_prevWop;
+	const uint8_t *g_prevWopPs;
+	int g_lastWopVariant = -1;
+	double g_prevWopTime = -1;
+	bool g_wopKickWasLive;
+	const WopWeapon *g_kickReturnWeapon;
+	float CamShake(const WopWeapon &w, int i);
+	bool CamPitchUp(const WopWeapon &w);
+
+	void ResetWopSwitchDecay()
+	{
+		g_switchDecay = {};
+		g_switchDecayTime = -1;
+		memset(g_switchVA, 0, sizeof(g_switchVA));
+		memset(g_switchVO, 0, sizeof(g_switchVO));
+		memset(g_switchWA, 0, sizeof(g_switchWA));
+		memset(g_switchWO, 0, sizeof(g_switchWO));
+		memset(g_switchKA, 0, sizeof(g_switchKA));
+		g_prevWop = nullptr;
+		g_prevWopPs = nullptr;
+		g_lastWopVariant = -1;
+		g_prevWopTime = -1;
+		g_wopKickWasLive = false;
+		g_kickReturnWeapon = nullptr;
+	}
 
 	// ---- IW8 view-kick return ------------------------------------------------------------------------
 	// BO3 aims like IW8: CL_FinishMove sends usercmd angles = clientActive viewangles (+0xB8C8) + clientActive
@@ -1680,7 +1766,6 @@ namespace
 	// maintain fraction: nothing is written and the kick recentres fully, as before.
 	void KickReturn(WopWeapon &w, uint8_t *ps, float ads, double now, float frame)
 	{
-		static const WopWeapon *s_weapon;
 		static uint8_t *s_cl;
 		static float s_prev[2];
 		static double s_last = -1;
@@ -1690,16 +1775,16 @@ namespace
 		{
 			if (++s_missing == 120)  // the stub runs later in the frame than this, so not on the first frames
 				Log("additive: kick return: clientActive not caught for this cg (%p, %p); skipped", g_clCapture.cl, g_clCapture.cg);
-			s_weapon = nullptr;
+			g_kickReturnWeapon = nullptr;
 			return;
 		}
 		s_missing = 0;
 		float *view = reinterpret_cast<float *>(cl + kClViewAngles);
 		// Another weapon, clientActive or a gap (menu, death, a weapon without a spring): check it again and start
 		// over, so no abandoned return carries over.
-		if (&w != s_weapon || cl != s_cl || now - s_last > 0.25)
+		if (&w != g_kickReturnWeapon || cl != s_cl || now - s_last > 0.25)
 		{
-			s_weapon = nullptr;
+			g_kickReturnWeapon = nullptr;
 			if (!FastReadable(cl + kClKickAngles, kClViewAngles + 12 - kClKickAngles))
 			{
 				Log("additive: kick return: clientActive %p isn't readable; skipped", cl);
@@ -1724,7 +1809,7 @@ namespace
 			w.viewReturn = {};
 			s_prev[0] = view[0];
 			s_prev[1] = view[1];
-			s_weapon = &w;
+			g_kickReturnWeapon = &w;
 			s_cl = cl;
 		}
 		s_last = now;
@@ -1733,14 +1818,11 @@ namespace
 		// The player's own aim movement this frame: s_prev is taken after our last write.
 		const float look[2] = {Iw8AngleNormalize180(view[0] - s_prev[0]), Iw8AngleNormalize180(view[1] - s_prev[1])};
 		const bool input = fabsf(look[0]) + fabsf(look[1]) > 1e-4f;
-		// IW8 counts while weaponState == FIRING, which lasts a fire time after each shot (w.sustained runs 1.5x to
-		// bridge frame jitter, and would hold the transfer back while the kick is already returning). One frame of
-		// slack bridges automatic fire.
-		const bool firing = now - w.lastShot < w.fireTime + frame + 0.005;
+		const bool firing = w.lastShot > -1e8 && now - w.lastShot < WopFireTime(w) + frame + 0.005f;
 		const int before = w.viewReturn.state;
 		const float pulled = w.viewReturn.counterMag;
 		float out[2];
-		Iw8ViewKickReturnUpdate(w.viewReturn, w.viewKick.angles, firing, input, look, w.kickMaintain, w.kickNoDampening,
+		Iw8ViewKickReturnUpdate(w.viewReturn, w.viewKickOut, firing, input, look, w.kickMaintain, w.kickNoDampening,
 		                        static_cast<int>(fmod(now * 1000.0, 1e9)), static_cast<int>(frame * 1000.0f + 0.5f), out);
 		if (std::isfinite(out[0]) && std::isfinite(out[1]))
 		{
@@ -1753,7 +1835,7 @@ namespace
 		{
 			s_logs++;
 			Log("additive: kick return %s: kick %.2f %.2f at release, player pulled %.2f deg, keeping %.2f %.2f (ads %.2f)",
-			    w.weapon, w.viewKick.angles[0], w.viewKick.angles[1], pulled, w.viewReturn.correction[0],
+			    w.weapon, w.viewKickOut[0], w.viewKickOut[1], pulled, w.viewReturn.correction[0],
 			    w.viewReturn.correction[1], ads);
 		}
 	}
@@ -1761,16 +1843,86 @@ namespace
 	void ApplyWeaponOffsets(uint8_t *ps)
 	{
 		g_wopHeld = nullptr;
-		uint64_t weapon = *reinterpret_cast<uint64_t *>(ps + kPsWeapon);
-		int variant = static_cast<int>(weapon & 0x1FF);
+		if (!ps)
+		{
+			ResetWopSwitchDecay();
+			return;
+		}
+		const double now = GameNow();
+		// Map reload / cg change / large gap (menu, death, spectate) / unbound variant: clear stale carry-over.
+		if ((g_prevWopPs && g_prevWopPs != ps) ||
+		    (g_prevWopTime >= 0.0 && (now < g_prevWopTime || now - g_prevWopTime > 0.25)) ||
+		    (g_prevWop && g_prevWop->variant != g_lastWopVariant))
+		{
+			if (g_prevWop)
+				ZeroWopWeaponState(*g_prevWop, now);
+			ResetWopSwitchDecay();
+		}
+		g_prevWopPs = ps;
+
+		float frameDt = g_prevWopTime < 0.0 ? 0.0f : static_cast<float>(now - g_prevWopTime);
+		if (frameDt < 0.0f)
+			frameDt = 0.0f;
+		if (frameDt > 0.1f)
+			frameDt = 0.1f;
+		g_prevWopTime = now;
+
+		const uint64_t weapon = *reinterpret_cast<uint64_t *>(ps + kPsWeapon);
+		const int variant = static_cast<int>(weapon & 0x1FF);
+		WopWeapon *curW = nullptr;
 		for (int i = 0; i < g_wopCount; i++)
 		{
-			WopWeapon &w = g_wops[i];
-			if (w.variant != variant)
-				continue;
-			float ads = *reinterpret_cast<float *>(ps + kPsAdsFraction);
-			double now = GameNow();
-			UpdateWop(w, ClipAmmo(ps, weapon), ads < 0 ? 0 : ads > 1 ? 1 : ads, now);
+			if (g_wops[i].variant == variant)
+			{
+				curW = &g_wops[i];
+				break;
+			}
+		}
+
+		// Weapon switch away from a WOP weapon: snapshot exact live offsets (accumulating into any active decay),
+		// then zero the stowed weapon immediately so re-equipping it later never pops stale recoil.
+		if (g_prevWop != nullptr && g_prevWop != curW)
+		{
+			const WopWeapon &prev = *g_prevWop;
+			float va[3], vo[3], wa[3], wo[3], ka[3];
+			const float py = CamShake(prev, 0), roll = CamShake(prev, 1), os = CamShake(prev, 2);
+			va[0] = prev.viewAngles[0] * py;
+			if (CamPitchUp(prev))
+				va[0] = -fabsf(va[0]);
+			va[1] = prev.viewAngles[1] * py;
+			va[2] = prev.viewAngles[2] * roll;
+			for (int i = 0; i < 3; i++)
+				vo[i] = prev.viewOrigin[i] * os;
+			WopComputeGunOffsets(prev, wa, wo);
+			if (prev.hasSpring[0])
+			{
+				ka[0] = prev.viewKickOut[0];
+				ka[1] = prev.viewKickOut[1];
+				ka[2] = prev.viewKickOut[2];
+			}
+			else
+				ka[0] = ka[1] = ka[2] = 0.0f;
+
+			BeginWopSwitchDecay(g_switchDecay, va, vo, wa, wo, ka, static_cast<float>(g_wopSwitchDecayMs) * 0.001f);
+			ZeroWopWeaponState(*g_prevWop, now);
+			g_kickReturnWeapon = nullptr;
+		}
+		g_prevWop = curW;
+		g_lastWopVariant = variant;
+
+		StepWopSwitchDecay(g_switchDecay, frameDt, g_switchVA, g_switchVO, g_switchWA, g_switchWO, g_switchKA);
+		if (g_switchDecay.active)
+			g_switchDecayTime = now;
+
+		float curFrame = 0.0f;
+		float curAds = 0.0f;
+		if (curW)
+		{
+			WopWeapon &w = *curW;
+			const float ads = *reinterpret_cast<float *>(ps + kPsAdsFraction);
+			curAds = ads < 0 ? 0 : ads > 1 ? 1 : ads;
+			w.fireTimeEff = w.fireTime * (g_wopFireScaleFn ? g_wopFireScaleFn(weapon, ps) : 1.0f);
+			UpdateWop(w, ClipAmmo(ps, weapon), curAds, now);
 			g_wopHeld = &w;
 			g_wopHeldTime = now;
 
@@ -1778,54 +1930,103 @@ namespace
 			// the engine adds to the aim after this hook; BO3's own integrator only ever sees zero velocity from
 			// our fire hook. Gun: BG_CalculateWeaponMovement_Recoil (params lerped by ADS), added to the gun in
 			// CalcWeaponPosHook.
-			float frame = w.lastSpringTime < 0 ? 0.0f : static_cast<float>(now - w.lastSpringTime);
+			curFrame = w.lastSpringTime < 0 ? 0.0f : static_cast<float>(now - w.lastSpringTime);
 			w.lastSpringTime = now;
-			if (frame > 0.2f)
-				frame = 0.2f;
-			float a = ads < 0 ? 0 : ads > 1 ? 1 : ads;
+			if (curFrame > 0.2f)
+				curFrame = 0.2f;
+			w.live = false;
 			if (w.hasSpring[0])
 			{
-				Iw8KickAdvance(w.viewKick, w.springs[0][a > 0.5f ? 1 : 0], frame * 1000.0f);
-				// Only while our spring is live (plus one frame to land on 0), so BO3's own uses of kickAngles
-				// (damage flinch) still work between bursts.
-				static bool s_wasLive;
-				const Iw8KickState &k = w.viewKick;
-				bool live = k.angles[0] != 0 || k.angles[1] != 0 || k.vel[0] != 0 || k.vel[1] != 0 ||
-				            g_wopDebug[4][0] != 0 || g_wopDebug[4][1] != 0;
-				if (live || s_wasLive)
+				const Iw8KickParams &vh = w.springs[0][0], &vd = w.springs[0][1];
+				Iw8KickParams vp = w.springs[0][curAds > 0.5f ? 1 : 0];
+				const float ca = 1.0f - cosf(curAds * 1.5707963f);
+				vp.maxPitch = vh.maxPitch + (vd.maxPitch - vh.maxPitch) * ca;
+				vp.maxYaw = vh.maxYaw + (vd.maxYaw - vh.maxYaw) * ca;
+				vp.maxRoll = vh.maxRoll + (vd.maxRoll - vh.maxRoll) * ca;
+				vp.yawToRoll = vh.yawToRoll + (vd.yawToRoll - vh.yawToRoll) * ca;
+				// Smoothly accelerate ultra-sluggish return tails (e.g. returnAccelScale=0.001) once firing has stopped
+				// and the player reloads or sprints, avoiding multi-second drift without any single-frame snap.
+				const float sinceShot = w.lastShot > -1e8 ? static_cast<float>(now - w.lastShot) : 999.0f;
+				const int wState = *reinterpret_cast<const int32_t *>(ps + kPsWeaponState);
+				const bool reloading = (wState >= 12 && wState <= 20);
+				const bool sprinting = (*reinterpret_cast<const uint64_t *>(ps + 0x10) & 0x20ull) != 0;
+				if ((reloading || sprinting) && sinceShot > 0.35f && sinceShot > WopFireTime(w) + curFrame + 0.005f &&
+				    vp.returnAccelScale < 0.5f)
+					vp.returnAccelScale = 0.5f;
+				Iw8KickAdvance(w.viewKick, vp, curFrame * 1000.0f, w.newKickReturnMath);
+				Iw8HarmonicState &vst = w.kickHarmonicState[0];
+				const float rawViewVel[2] = {
+				    curFrame > 1e-5f ? (w.viewKick.angles[0] - vst.prevRaw[0]) / curFrame : 0.0f,
+				    curFrame > 1e-5f ? (w.viewKick.angles[1] - vst.prevRaw[1]) / curFrame : 0.0f,
+				};
+				vst.prevRaw[0] = w.viewKick.angles[0];
+				vst.prevRaw[1] = w.viewKick.angles[1];
+				Iw8HarmonicSpringUpdate(vst, w.kickHarmonic[0], w.viewKick.angles, rawViewVel, curFrame, curAds, now, w.lastKick,
+				                        w.viewKickOut);
+				float effYaw = w.viewKickOut[1];
+				if (w.kickReturn && w.viewReturn.counterMag > 0.0f)
 				{
-					float *kick = reinterpret_cast<float *>(ps - kCgPredictedPsOffset + kCgKickAngles);
-					kick[0] = k.angles[0] + g_wopDebug[4][0];
-					kick[1] = k.angles[1] + g_wopDebug[4][1];
-					kick[2] = 0.0f;
+					const float vlen = sqrtf(w.viewKickOut[0] * w.viewKickOut[0] + w.viewKickOut[1] * w.viewKickOut[1]);
+					if (vlen > 1e-6f)
+						effYaw = w.viewKickOut[1] - fminf(w.viewReturn.counterMag, vlen) * (w.viewKickOut[1] / vlen);
 				}
-				s_wasLive = live;
-				if (g_kickReturnHooked && w.kickReturn)
-					KickReturn(w, ps, a, now, frame);
+				w.viewKickOut[2] = (vp.maxRoll > 0.0f && vp.yawToRoll != 0.0f)
+				                       ? Iw8Clamp(Iw8AngleNormalize180(effYaw) * vp.yawToRoll, -vp.maxRoll, vp.maxRoll)
+				                       : 0.0f;
+				const Iw8KickState &k = w.viewKick;
+				w.live = k.angles[0] != 0 || k.angles[1] != 0 || k.vel[0] != 0 || k.vel[1] != 0 ||
+				         w.viewKickOut[0] != 0 || w.viewKickOut[1] != 0 || w.viewKickOut[2] != 0 ||
+				         vst.vel[0] != 0 || vst.vel[1] != 0 ||
+				         g_wopDebug[4][0] != 0 || g_wopDebug[4][1] != 0;
 			}
 			if (w.hasSpring[1])
 			{
 				const Iw8KickParams &h = w.springs[1][0], &d = w.springs[1][1];
 				Iw8KickParams g = h;
-				auto lerp = [a](float x, float y) { return x + (y - x) * a; };
+				auto lerp = [curAds](float x, float y) { return x + (y - x) * curAds; };
 				g.accel = lerp(h.accel, d.accel);
 				g.returnAccelScale = lerp(h.returnAccelScale, d.returnAccelScale);
 				g.returnSpeedCurveScale = lerp(h.returnSpeedCurveScale, d.returnSpeedCurveScale);
-				Iw8KickAdvanceGun(w.gunKick, g, frame);
+				g.maxPitch = lerp(h.maxPitch, d.maxPitch);
+				g.maxYaw = lerp(h.maxYaw, d.maxYaw);
+				g.maxRoll = lerp(h.maxRoll, d.maxRoll);
+				g.yawToRoll = lerp(h.yawToRoll, d.yawToRoll);
+				Iw8KickAdvanceGun(w.gunKick, g, curFrame, w.newKickReturnMath);
+				Iw8HarmonicSpringUpdate(w.kickHarmonicState[1], w.kickHarmonic[1], w.gunKick.angles, w.gunKick.vel, curFrame,
+				                        curAds, now, w.lastKick, w.gunKickOut);
+				w.gunKickOut[2] = (g.maxRoll > 0.0f && g.yawToRoll != 0.0f)
+				                      ? Iw8Clamp(Iw8AngleNormalize180(w.gunKickOut[1]) * g.yawToRoll, -g.maxRoll, g.maxRoll)
+				                      : 0.0f;
 			}
-			static double s_next;
-			if (g_hotLog && w.sustained && now > s_next)
-			{
-				s_next = now + 0.1;
-				const float *kick = reinterpret_cast<const float *>(ps - 0x11A8B0 + 0x2E74D8);  // cg kickAngles (aim)
-				Log("additive: kickAngles pitch %.2f yaw %.2f roll %.2f  +2E74E4 %.2f %.2f %.2f  gunSpeed %.1f %.1f", kick[0], kick[1],
-				    kick[2], kick[3], kick[4], kick[5], kick[-0x2E74D8 / 4 + 0x2D9110 / 4], kick[-0x2E74D8 / 4 + 0x2D9110 / 4 + 1]);
-				Log("additive: wop ads %.2f gunAng %.2f %.2f %.2f gunOrg %.2f %.2f %.2f viewAng %.2f %.2f %.2f viewOrg %.2f %.2f %.2f",
-				    ads, w.weaponAngles[0], w.weaponAngles[1], w.weaponAngles[2], w.weaponOrigin[0], w.weaponOrigin[1],
-				    w.weaponOrigin[2], w.viewAngles[0], w.viewAngles[1], w.viewAngles[2], w.viewOrigin[0], w.viewOrigin[1],
-				    w.viewOrigin[2]);
-			}
-			return;
+		}
+
+		// Write cg->kickAngles while the held weapon's spring is live, while switch decay is active, or for one final
+		// settle frame to exact 0.0; when idle, zero writes preserve BO3's own kickAngles (damage flinch).
+		const bool curLive = curW && curW->live;
+		if (curLive || g_switchDecay.active || g_wopKickWasLive)
+		{
+			float *kick = reinterpret_cast<float *>(ps - kCgPredictedPsOffset + kCgKickAngles);
+			kick[0] = (curLive ? curW->viewKickOut[0] + g_wopDebug[4][0] : 0.0f) + g_switchKA[0];
+			kick[1] = (curLive ? curW->viewKickOut[1] + g_wopDebug[4][1] : 0.0f) + g_switchKA[1];
+			kick[2] = (curLive ? curW->viewKickOut[2] : 0.0f) + g_switchKA[2];
+		}
+		g_wopKickWasLive = curLive || g_switchDecay.active;
+
+		if (curW && curW->hasSpring[0] && g_kickReturnHooked && curW->kickReturn)
+			KickReturn(*curW, ps, curAds, now, curFrame);
+
+		static double s_next;
+		if (curW && g_hotLog && curW->sustained && now > s_next)
+		{
+			const WopWeapon &w = *curW;
+			s_next = now + 0.1;
+			const float *kick = reinterpret_cast<const float *>(ps - 0x11A8B0 + 0x2E74D8);  // cg kickAngles (aim)
+			Log("additive: kickAngles pitch %.2f yaw %.2f roll %.2f  +2E74E4 %.2f %.2f %.2f  gunSpeed %.1f %.1f", kick[0], kick[1],
+			    kick[2], kick[3], kick[4], kick[5], kick[-0x2E74D8 / 4 + 0x2D9110 / 4], kick[-0x2E74D8 / 4 + 0x2D9110 / 4 + 1]);
+			Log("additive: wop ads %.2f gunAng %.2f %.2f %.2f gunOrg %.2f %.2f %.2f viewAng %.2f %.2f %.2f viewOrg %.2f %.2f %.2f",
+			    curAds, w.weaponAngles[0], w.weaponAngles[1], w.weaponAngles[2], w.weaponOrigin[0], w.weaponOrigin[1],
+			    w.weaponOrigin[2], w.viewAngles[0], w.viewAngles[1], w.viewAngles[2], w.viewOrigin[0], w.viewOrigin[1],
+			    w.viewOrigin[2]);
 		}
 	}
 
@@ -1884,14 +2085,36 @@ namespace
 		uint8_t *dobj = *reinterpret_cast<uint8_t **>(vm + kVmDObj);
 		void *tree = dobj ? *reinterpret_cast<void **>(dobj) : nullptr;
 		const int playing = *reinterpret_cast<int32_t *>(vm + kVmRightAnim);
+		int leafNode = playing;
 		if (tree && playing > 0 && playing < 197)
 		{
 			const uint32_t info = XGetInfo(tree, static_cast<uint32_t>(playing));
 			const uint8_t *in = info ? At<uint8_t>(kXAnimInfo + 0x58 * info) : nullptr;
 			const uint8_t *parts = in ? *reinterpret_cast<const uint8_t *const *>(in + 0x08) : nullptr;
-			if (parts && *reinterpret_cast<const uint32_t *>(in + 0x30) != 0 && FastReadable(parts, 0xD0))
+			float time = in ? *reinterpret_cast<const float *>(in + 0x10) : 0.0f;
+			const bool isLeaf = in && *reinterpret_cast<const uint32_t *>(in + 0x30) != 0;
+			if (in && !isLeaf && g_srlActiveLeaf)
 			{
-				const float time = *reinterpret_cast<const float *>(in + 0x10);
+				const uint8_t *leafParts = nullptr;
+				float leafTime = 0.0f;
+				int resolved = 0;
+				if (g_srlActiveLeaf(ps, tree, playing, leafParts, leafTime, resolved))
+				{
+					parts = leafParts;
+					time = leafTime;
+					leafNode = resolved;
+				}
+				else
+				{
+					parts = nullptr;
+				}
+			}
+			else if (!isLeaf)
+			{
+				parts = nullptr;
+			}
+			if (parts && FastReadable(parts, 0xD0))
+			{
 				const uint8_t *notes = *reinterpret_cast<const uint8_t *const *>(parts + 0xC0);
 				const int count = parts[0xC8];
 				static const uint8_t *s_dumped[64];  // GRAMNOTES debug (perf_hotlog=1): one dump per reload XAnimParts
@@ -1909,7 +2132,7 @@ namespace
 						const char *t = reinterpret_cast<const char *>(sl + 28 * static_cast<size_t>(id) + 4);
 						return FastReadable(t, 64) && strnlen(t, 64) < 64 ? t : "?";
 					};
-					Log("gramnotes: anim %d parts %p '%s' notify %p count %d (+0xC8) frames %u; raw +0xB0..+0xD8:", playing, parts,
+					Log("gramnotes: anim %d parts %p '%s' notify %p count %d (+0xC8) frames %u; raw +0xB0..+0xD8:", leafNode, parts,
 					    FastReadable(*reinterpret_cast<const char *const *>(parts), 8) ? *reinterpret_cast<const char *const *>(parts) : "?",
 					    notes, count, *reinterpret_cast<const uint16_t *>(parts + 0x20));
 					for (int o = 0xB0; o < 0xE0; o += 8)
@@ -1955,7 +2178,7 @@ namespace
 		{
 			r.lastLogged = logKey;
 			HotLog("additive: reload view: %s (clip %d, frozen %d, anim %d, %s)", r.mode == 1 ? "frozen" : r.mode == 2 ? "full" : "live",
-			       live, r.frozen, playing, noted ? (lifts ? "gramien notes" : "gramien hide only: ammo-add for the rest") : "no notes: ammo-add fallback");
+			       live, r.frozen, leafNode, noted ? (lifts ? "gramien notes" : "gramien hide only: ammo-add for the rest") : "no notes: ammo-add fallback");
 		}
 		return shown;
 	}
@@ -2313,6 +2536,8 @@ namespace
 		uint8_t *dobj = *reinterpret_cast<uint8_t **>(vm + kVmDObj);
 		// FLOATROUND (bo3_roundguard.h): the skeleton hook's viewmodel and the hide bits it rebuilds from
 		g_rgAnimSet = 0;
+		const int rgState = *reinterpret_cast<int32_t *>(ps + kPsWeaponState);
+		g_rgReloading.store(dobj && rgState >= 12 && rgState <= 18, std::memory_order_release);
 		g_rgDObj.store(dobj, std::memory_order_release);
 		if (!dobj)
 			return;
@@ -2455,6 +2680,11 @@ namespace
 					PerfScope t2(kPtVnVm);
 					g_vnVmFrame(ps, vm, game);  // scripted reload hubs (bo3_screload.h)
 				}
+				if (g_srVmFrame)
+				{
+					PerfScope t2(kPtVnVm);
+					g_srVmFrame(ps, vm, game);  // segmented reload chamber-mode hubs (bo3_segreload.h)
+				}
 				if (g_slyVmFrame)
 				{
 					PerfScope t2(kPtSlyVm);
@@ -2497,8 +2727,21 @@ namespace
 				else
 					IkFrame(ps, vm);
 			}
+			if (otherTree)
+				SrlfOff();
+			else
+			{
+				SrlfFrame(ps, vm);
+				ScopeLuiFrame(ps);
+			}
 			if (!otherTree)
 				AnimDebugFrame(ps, vm, game);  // anim_debug=1: the tree's live nodes (bo3_animdebug.h)
+		}
+		else
+		{
+			ScopeLuiOff();
+			g_wopHeld = nullptr;
+			ResetWopSwitchDecay();
 		}
 		if (g_afterAnimLast && ps)
 			g_afterAnimLast(ps);
@@ -2578,6 +2821,7 @@ namespace
 	constexpr size_t kCgRefdefViewAngles = 0x2D88E0, kCgViewOrg = 0x131D78, kCgViewAxis = 0x131D94, kCgGunBasis = 0x2E7514, kCgPredictedPs = 0x11A8B0;
 
 	bool WopLive() { return g_wopHeld && GameNow() - g_wopHeldTime < 0.25; }
+	bool SwitchDecayLive() { return g_switchDecay.active && GameNow() - g_switchDecayTime < 0.25; }
 
 	// Points the call at `rva` (E8 rel32) through a near stub at `fn`; `*orig` gets the old target.
 	// `expect` (an RVA, or 0) must be the current target.
@@ -2696,39 +2940,20 @@ namespace
 		PerfScope all(kPtGunHook);
 		if (WopLive())
 		{
+			float gunAng[3], gunOrg[3];
+			WopComputeGunOffsets(*g_wopHeld, gunAng, gunOrg);
 			for (int i = 0; i < 3; i++)
 			{
-				ang[i] += g_wopHeld->weaponAngles[i];
-				placement[4 + i] += g_wopHeld->weaponOrigin[i];
+				ang[i] += gunAng[i] + g_wopDebug[3][i];
+				placement[4 + i] += gunOrg[i] + g_wopDebug[2][i];
 			}
-			if (g_wopHeld->hasSpring[1])  // IW8 gun kick (BO3's own is cancelled in the fire hook)
-			{
-				const WopWeapon &w = *g_wopHeld;
-				const float *k = w.gunKick.angles;
-				ang[0] += k[0];
-				ang[1] += k[1];
-				// Gun tilt (BG_ComputeAndApplyWeaponMovement_TiltAngles): pitch*P, yaw*Y, roll = yaw*R, factors lerped
-				// hip -> ADS, rotated about a point <offset> forward (CG_CalculateWeaponMovement_CalcAngles), so
-				// the rear of the gun moves against the muzzle.
-				float a = w.lastAds, t[4];
-				for (int i = 0; i < 4; i++)
-					t[i] = w.tilt[0][i] + (w.tilt[1][i] - w.tilt[0][i]) * a;
-				float tilt[3] = {t[0] * k[0], t[1] * k[1], t[2] * k[1]};
-				if (tilt[0] != 0 || tilt[1] != 0 || tilt[2] != 0)
-				{
-					float axis[3][3];
-					WopAnglesToAxis(tilt, axis);
-					for (int i = 0; i < 3; i++)
-					{
-						ang[i] += tilt[i];
-						placement[4 + i] += t[3] * ((i == 0 ? 1.0f : 0.0f) - axis[0][i]);
-					}
-				}
-			}
+		}
+		if (SwitchDecayLive())
+		{
 			for (int i = 0; i < 3; i++)
 			{
-				ang[i] += g_wopDebug[3][i];
-				placement[4 + i] += g_wopDebug[2][i];
+				ang[i] += g_switchWA[i];
+				placement[4 + i] += g_switchWO[i];
 			}
 		}
 		// MW19 sway (bo3_sway.h): its own gate (the held weapon has sway lines), independent of the WOPs
@@ -2744,10 +2969,11 @@ namespace
 	void ViewAxisHook(float *angles, float *axis)
 	{
 		HotScope hot;
-		bool live;
+		bool live, decay;
 		{
 			PerfScope t(kPtViewHook);
 			live = WopLive();
+			decay = SwitchDecayLive();
 			if (live)
 			{
 				const float py = CamShake(*g_wopHeld, 0), roll = CamShake(*g_wopHeld, 1);  // cam_shake=
@@ -2758,19 +2984,32 @@ namespace
 				for (int i = 1; i < 3; i++)
 					angles[i] += g_wopHeld->viewAngles[i] * (i == 2 ? roll : py) + g_wopDebug[1][i];
 			}
+			if (decay)
+			{
+				for (int i = 0; i < 3; i++)
+					angles[i] += g_switchVA[i];
+			}
 			SwayViewAngles(angles);  // the MW19 idle's camera part (visual only)
 			g_camAngles = angles;  // camera_free: the view before the tag_camera override
 			memcpy(g_camPre, angles, sizeof(g_camPre));
 		}
 		g_viewAnglesToAxis(angles, axis);
-		if (live)
+		if (live || decay)
 		{
 			PerfScope t(kPtViewHook);
 			float *org = reinterpret_cast<float *>(reinterpret_cast<uint8_t *>(angles) - kCgRefdefViewAngles + kCgViewOrg);
-			float o[3];
-			const float os = CamShake(*g_wopHeld, 2);
-			for (int i = 0; i < 3; i++)
-				o[i] = g_wopHeld->viewOrigin[i] * os + g_wopDebug[0][i];
+			float o[3] = {};
+			if (live)
+			{
+				const float os = CamShake(*g_wopHeld, 2);
+				for (int i = 0; i < 3; i++)
+					o[i] += g_wopHeld->viewOrigin[i] * os + g_wopDebug[0][i];
+			}
+			if (decay)
+			{
+				for (int i = 0; i < 3; i++)
+					o[i] += g_switchVO[i];
+			}
 			for (int j = 0; j < 3; j++)
 				org[j] += o[0] * axis[j] + o[1] * axis[3 + j] + o[2] * axis[6 + j];
 		}
@@ -2791,27 +3030,32 @@ namespace
 		PerfScope t(kPtFireHook);
 		SwayOnFire(ps);  // the MW19 sway's fire fraction
 		auto *p = static_cast<uint8_t *>(ps);
-		int variant = static_cast<int>(*reinterpret_cast<uint64_t *>(p + kPsWeapon) & 0x1FF);
+		uint64_t weapon = *reinterpret_cast<uint64_t *>(p + kPsWeapon);
+		int variant = static_cast<int>(weapon & 0x1FF);
 		WopWeapon *w = nullptr;
 		for (int i = 0; i < g_wopCount; i++)
 			if (g_wops[i].variant == variant && g_wops[i].kickCount)
 				w = &g_wops[i];
 		if (!w)
 			return;
+		const float effFt = w->fireTime * (g_wopFireScaleFn ? g_wopFireScaleFn(weapon, p) : 1.0f);
+		w->fireTimeEff = effFt;
 		double now = GameNow();
-		if (now - w->lastKick > w->fireTime * 1.5 + 0.05)
+		if (now - w->lastKick > effFt * 1.5 + 0.05)
 			w->kickShot = 0;
 		else if (!w->cadenceWarned)
 		{
 			// The IW8 view kick is very sensitive to the shot interval (malima: 80 vs 94 ms nearly doubles the ADS
 			// climb), so say so when wop_weapon's fire time doesn't match how fast the gun actually fires.
 			w->shotIntervalSum += now - w->lastKick;
+			w->shotExpectedSum += effFt;
 			if (++w->shotIntervals == 20)
 			{
-				double measured = w->shotIntervalSum / w->shotIntervals;
-				if (fabs(measured - w->fireTime) > 0.1 * w->fireTime)
-					Log("additive: %s fires every %.0f ms but wop_weapon says %.0f ms; the kick data was authored for the latter",
-					    w->weapon, measured * 1000.0, w->fireTime * 1000.0);
+				const double measured = w->shotIntervalSum / w->shotIntervals;
+				const double expected = w->shotExpectedSum / w->shotIntervals;
+				if (fabs(measured - expected) > 0.1 * expected)
+					Log("additive: %s fires every %.0f ms (expected %.0f ms, base wop_weapon %.0f ms); the kick data was authored for wop_weapon",
+					    w->weapon, measured * 1000.0, expected * 1000.0, w->fireTime * 1000.0);
 				w->cadenceWarned = true;
 			}
 		}
@@ -2832,6 +3076,8 @@ namespace
 			{
 				// IW8 spring: our own state takes the kick; BO3's integrator gets nothing (kickAngles is ours)
 				Iw8KickFire(w->viewKick, pitch, yaw);
+				if (w->kickHarmonic[0].enabled && w->kickHarmonic[0].resetOnFire)
+					w->kickHarmonicState[0].resetPending = true;
 				kickAVel[0] = kickAVel[1] = kickAVel[2] = 0.0f;
 			}
 			else
@@ -2846,6 +3092,8 @@ namespace
 			if (w->hasSpring[1])
 			{
 				Iw8KickFire(w->gunKick, pitch, yaw);
+				if (w->kickHarmonic[1].enabled && w->kickHarmonic[1].resetOnFire)
+					w->kickHarmonicState[1].resetPending = true;
 				gunSpeed[0] = gunBefore[0];  // cancel BO3's own gun kick
 				gunSpeed[1] = gunBefore[1];
 			}
@@ -2898,7 +3146,7 @@ namespace
 			LogSwayConfig("");
 		}
 		if (!g_additiveCount && !g_ammoHideCount && !g_wopCount && !g_emptyMeleeFix && !loco && !sway && !IkConfigured() &&
-		    !VmNodesConfigured() && !GesturesWanted() && !g_rbWanted)
+		    !VmNodesConfigured() && !GesturesWanted() && !g_rbWanted && !SrlfWantsSkelHook() && !ScopeLuiWantsAnimHook())
 			return;
 		if (!WtExeSupported())
 		{
@@ -2912,7 +3160,7 @@ namespace
 			PatchClipEmptyCall(kEmptyDropCall, "empty drop: normal/quick drop");
 		}
 		if ((!g_additiveCount && !g_ammoHideCount && !g_wopCount && !loco && !sway && !IkConfigured() && !VmNodesConfigured() &&
-		     !GesturesWanted() && !g_rbWanted) ||
+		     !GesturesWanted() && !g_rbWanted && !SrlfWantsSkelHook() && !ScopeLuiWantsAnimHook()) ||
 		    g_additiveHooked)
 			return;
 		// Tie the fixed data RVAs to code that uses them (IDA 2026-10-01; the empty-melee

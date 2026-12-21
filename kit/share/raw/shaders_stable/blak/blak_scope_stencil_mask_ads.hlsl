@@ -2,43 +2,51 @@
 
 /*
     Scope Stencil Mask (ADS only) - like blak_scope_stencil_mask, but the disc discards itself until the scope is
-    most of the way into ADS. In hip there is then no stencil, so the lit hip lens and the gun parts draw as normal;
+    handing over into ADS. In hip there is then no stencil, so the lit hip lens and the gun parts draw as normal;
     in ADS the mask writes 128 and they are cut out of the lens, so the lens does not magnify them.
 
-    How far into ADS comes from the disc's on-screen radius, worked out the same way as blak_scope_lens
-    (the disc must be the same size as the lens, with a 0-1 planar UV).
+    Uses live extraCamParam.z (ADS fraction) when weapon-tech scope_relief / scopeview is active so handover matches
+    blak_scope_lens.hlsl on the exact same frame without waiting for late adsZScale.x < 0.999; falls back gracefully
+    to the disc's inverse on-screen radius and EngineInAds() when weapon-tech isn't running.
 */
 
+#if TOOLSGFX
+// The tools vertex shader, ADS state (Apex's "Aim down sights") and target size: blak/blak_scope_lens_toolsgfx.h
+#include "blak/blak_scope_lens_toolsgfx.h"
+static const float4 extraCamParam = float4(0.0, 0.0, 0.0, 0.0);
+static const float4 extraClipPlane0 = float4(0.0, 0.0, 0.0, 0.0);
+#else
 cbuffer PerSceneConsts : register(b1)
 {
-	float4 adsZScale : packoffset(c25);
+	float4 adsZScale        : packoffset(c25);
 	float4 renderTargetSize : packoffset(c44);
+	float4 extraCamParam    : packoffset(c46); // .z = live adsFrac when weapon-tech active, .w = scopeview cover
+	float4 extraClipPlane0  : packoffset(c89); // .w > 0.5 = weapon-tech scope_relief active
 }
+#endif
 
-// The engine's own ADS state (see blak_scope_lens): adsZScale = min(1, cg_adsZScaleMax - ADS fraction^2), 1 in hip
+// The engine's own ADS state (fallback when weapon-tech isn't running): adsZScale = min(1, cg_adsZScaleMax - ads^2)
 bool EngineInAds()
 {
 	return adsZScale.x < 0.999;
 }
 
-// Must match the specialty/thermal_scope vertex shader's output signature exactly (see blak_scope_lens.hlsl)
+// Must match blak/blak_scope_vs.hlsl (and blak/blak_scope_lens_toolsgfx.h in TOOLSGFX) output signature exactly.
 struct PixelInput
 {
-	float4 position		: SV_POSITION0;
-	float colour		: COLOR1;
-	float2 texCoord		: TEXCOORD0;
-	float3 normal		: TEXCOORD1;
-	float3 tangent		: TEXCOORD2;
-	float3 bitangent	: TEXCOORD3;
-	float3 offPosition	: OFFPOSITION0;
+	float4 position                  : SV_POSITION0;
+	float  colour                    : COLOR1;
+	float2 texCoord                  : TEXCOORD0;
+	float3 normal                    : TEXCOORD1;
+	float3 tangent                   : TEXCOORD2;
+	float3 bitangent                 : TEXCOORD3;
+	float3 offPosition               : OFFPOSITION0;
+	nointerpolation float  adsFrac   : TEXCOORD4;
+	nointerpolation float2 aimCentre : TEXCOORD5;
+	nointerpolation float2 aimRoll   : TEXCOORD6;
 };
 
-// Same defaults as blak_scope_lens: lens radius as a fraction of screen height, in hip and at full ADS
-static const float HIP_SIZE = 0.095;
-static const float ADS_SIZE = 0.5;
-// The mask switches on once the lens is centred on screen (eye offset below HANDOVER_OFFSET lens widths), early in
-// the raise, or failing that by size, so the lens magnifies the scene rather than the hip lens while it opens.
-// blak_scope_lens takes over from the hip lens at the same point: keep both values equal in the two shaders.
+// Handover thresholds — keep equal in both blak_scope_lens.hlsl and blak_scope_stencil_mask_ads.hlsl
 static const float HANDOVER_OFFSET = 0.8;
 static const float MASK_FROM = 0.15;
 
@@ -46,13 +54,17 @@ float4 ps_main(const PixelInput input) : SV_TARGET0
 {
 	float2 uvDx = ddx(input.texCoord);
 	float2 uvDy = ddy(input.texCoord);
-	float lensSize = 0.5 / sqrt(max(abs(uvDx.x * uvDy.y - uvDx.y * uvDy.x), 1e-12)) / renderTargetSize.y;
-	float adsAmount = saturate((1.0 / HIP_SIZE - 1.0 / lensSize) / (1.0 / HIP_SIZE - 1.0 / ADS_SIZE));
+	// Live extraCamParam.z from weapon_tech when active, else BO3's exact native weaponParam[0].w continuous 0..1 ADS fraction.
+	float adsAmount = (extraCamParam.z > 0.0 || extraClipPlane0.w > 0.5 || extraCamParam.w > 0.0)
+		? saturate(extraCamParam.z)
+		: saturate(input.adsFrac);
 
 	// Lens UV at the screen centre, minus the lens centre (as blak_scope_lens)
 	float2 toCentre = renderTargetSize.xy * 0.5 - input.position.xy;
 	float2 eyeOffset = input.texCoord + uvDx * toCentre.x + uvDy * toCentre.y - 0.5;
 
-	clip(EngineInAds() && (length(eyeOffset) < HANDOVER_OFFSET || adsAmount > MASK_FROM) ? 1.0 : -1.0);
+	bool inAds = (adsAmount > 0.05);
+	bool handedOver = inAds && (length(eyeOffset) < HANDOVER_OFFSET || adsAmount > MASK_FROM);
+	clip(handedOver ? 1.0 : -1.0);
 	return 0.0;
 }

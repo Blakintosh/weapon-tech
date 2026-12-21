@@ -39,6 +39,9 @@
 //     Reload, melee and weapon switch out of a rechamber are already native (reload begin 0x1427B0DC0 accepts 8 / 9 and
 //     handles the chamber itself; melee needs weaponDelay == 0; switch doesn't block 8 / 9).
 //   reload end (incl. segreload's empty "rechamber" end): the ammo was added by the segments; the end only animates.
+// Scripted reloads (bo3_screload.h) set weaponTime to their clip's length: for those the state time is that (handed over
+//   through g_intReloadTiming), the point is resolved on the clip itself (its notes, ms of its own length), not the GDT
+//   reload. On a gun with reloadWhileAds (ADS reloads) a held ADS isn't an action in a reload: ADS is part of it there.
 // Anim: the engine blends to whatever the next state plays. If that is idle (ps anim 0), the viewmodel's idle path lets
 //   the current node finish first (bo3_inspect.h), so the reload / raise tail plays out under READY, as IW8 does.
 //
@@ -67,7 +70,8 @@
 //   raises       fire, melee, reload, switch   (ADS and sprint already work during a BO3 raise)
 //   reload(_empty), reload_end   fire, ads, sprint   (melee and switch already cancel a BO3 reload at any time)
 //   reload_start, reload_loop    fire   (BO3's own: fire during a segmented reload -> state 13 / 17, end after the shell)
-//   rechamber    none   (IW8 never fires out of a rechamber; reload / melee / switch are native). Add fire / ads to opt in.
+//   rechamber    fire, ads, sprint   (reload / melee / switch are native; state 8 before bolt is never cut; ADS is
+//                masked out when rechamberWhileAds is set. Pass none to disable explicitly.)
 //   sprint_out   fire, ads, melee, reload, switch   (see below)
 //
 // sprint_out (IDA 2026-10-04, Enhanced): sprint is a second state machine in the playerState, not a weapon state:
@@ -107,6 +111,8 @@ namespace
 	constexpr size_t kIntVarDef = 0x18, kIntVarAnims = 0x48;
 	constexpr size_t kIntDefSprintOutTime = 0xB34;  // sprintOutTime (the timer of sprint state 13, 0x1427BF2C0)
 	constexpr size_t kIntDefRechamberTime = 0xA24;  // weaponTime of rechamber state 8 (0x1427AFC80; bolt time at +0xA28)
+	constexpr size_t kIntDefRechamberWhileAds = 0xE6E;  // rechamberWhileAds (0x1427AA0F0)
+	constexpr size_t kIntDefReloadWhileAds = 0xE6F;  // reloadWhileAds (bo3_screload.h sets it for guns with ADS reload clips)
 	constexpr size_t kIntPartsNotify = 0xC0, kIntPartsNotifyCount = 0xC8;
 
 	// ---- categories, actions, sources ----------------------------------------------------------------------------------
@@ -122,8 +128,8 @@ namespace
 	constexpr uint8_t kIntDefaultActs[kIcCount] = {
 	    kIaFire | kIaMelee | kIaReload | kIaSwitch, kIaFire | kIaMelee | kIaReload | kIaSwitch,
 	    kIaFire | kIaMelee | kIaReload | kIaSwitch, kIaFire | kIaMelee | kIaReload | kIaSwitch,
-	    kIaFire | kIaAds | kIaSprint, kIaFire | kIaAds | kIaSprint, kIaFire, kIaFire, kIaFire | kIaAds | kIaSprint, 0,
-	    kIaFire | kIaAds | kIaMelee | kIaReload | kIaSwitch};
+	    kIaFire | kIaAds | kIaSprint, kIaFire | kIaAds | kIaSprint, kIaFire, kIaFire, kIaFire | kIaAds | kIaSprint,
+	    kIaFire | kIaAds | kIaSprint, kIaFire | kIaAds | kIaMelee | kIaReload | kIaSwitch};
 	// What each category can do at all: a reload can't interrupt a reload; a start / loop only ever ends on fire (anything
 	// else would just start the next shell early).
 	constexpr uint8_t kIntCanActs[kIcCount] = {kIaAll, kIaAll, kIaAll, kIaAll, kIaAll & ~kIaReload, kIaAll & ~kIaReload,
@@ -166,9 +172,15 @@ namespace
 	using IntTimeFn = int (*)(void *unused, uint64_t weapon);
 	using IntBoolFn = bool (*)(uint64_t weapon);
 	IntPmWeaponFn g_intPmWeapon;
+	// Set by InstallScriptedReload (bo3_screload.h, included later): the scripted reload in hand, if this ps's reload is one.
+	// total = the weaponTime it began with, clipMs = the clip's own length, xanim = the clip, id = its entry (0..63).
+	using IntReloadTimingFn = bool (*)(const uint8_t *ps, uint64_t weapon, int &total, int &clipMs, const char *&xanim, int &id);
+	IntReloadTimingFn g_intReloadTiming;
+	// Set by InstallSegReload (bo3_segreload.h) for chamber-mode 1146 / 1152 clips playing on loop / end hubs.
+	IntReloadTimingFn g_srReloadTiming;
 
 	// ---- cfg ------------------------------------------------------------------------------------------------------------
-	// Splits s at ',' and '+' (and '|' when keepBar is false) into lowercase tokens; returns the count.
+	// Splits s at ',', '+' and blanks into lowercase tokens ('|' stays inside a token: a source chain); returns the count.
 	int IntTokens(const char *s, char (*tok)[48], int max)
 	{
 		int n = 0;
@@ -459,12 +471,13 @@ namespace
 	// ---- per variant / category / node: the interrupt point as a fraction of the state (-1: none) -------------------------
 	struct IntCached
 	{
-		std::atomic<uint64_t> key;  // variant pointer ^ (node << 48) ^ (cat << 56), 0 = empty
+		std::atomic<uint64_t> key;  // variant pointer ^ (node << 48) ^ (cat << 59), 0 = empty (node: 1024 + entry for a scripted clip)
 		float point;
 		float scale;  // rate multiplier for the node (1 = none), see state_timer_end above
 		uint8_t acts;
 	};
-	IntCached g_intCache[512][kIcCount][4];  // 4 ways: hip / ADS variants of a state use different nodes
+	constexpr int kIntWays = 8;
+	IntCached g_intCache[512][kIcCount][kIntWays];  // ways: hip / ADS nodes of a state, and a scripted reload's clips
 
 	const char *IntSrcName(uint8_t k)
 	{
@@ -555,26 +568,29 @@ namespace
 	}
 
 	// The rule for the weapon in hand and category, resolved for this node. false: not configured / no point.
-	bool IntPointFor(uint8_t *ps, uint64_t weapon, int cat, int node, int gdtMs, float &point, uint8_t &acts, float &scale)
+	// clip / clipId: a scripted reload's clip (bo3_screload.h) in place of the node's GDT anim, cached under 1024 + clipId.
+	bool IntPointFor(uint8_t *ps, uint64_t weapon, int cat, int node, int gdtMs, float &point, uint8_t &acts, float &scale,
+	                 const char *clip = nullptr, int clipId = -1)
 	{
 		uint8_t *variant = IntVariant(weapon);
 		if (!variant)
 			return false;
-		const uint64_t key = (reinterpret_cast<uint64_t>(variant) & 0xFFFFFFFFFFFFull) ^ (static_cast<uint64_t>(node) << 48) ^
-		                     (static_cast<uint64_t>(cat + 1) << 56);
+		const int keyNode = clip ? 1024 + (clipId & 1023) : node;
+		const uint64_t key = (reinterpret_cast<uint64_t>(variant) & 0xFFFFFFFFFFFFull) ^ (static_cast<uint64_t>(keyNode & 2047) << 48) ^
+		                     (static_cast<uint64_t>(cat + 1) << 59);
 		IntCached *ways = g_intCache[weapon & 0x1FF][cat];
 		IntCached *hit = nullptr;
-		for (int w = 0; w < 4 && !hit; w++)
+		for (int w = 0; w < kIntWays && !hit; w++)
 			if (ways[w].key.load(std::memory_order_acquire) == key)
 				hit = &ways[w];
 		if (!hit)
 		{
 			// a free way, else the one after the last used (round robin per slot)
 			int w = 0;
-			while (w < 4 && ways[w].key.load(std::memory_order_relaxed))
+			while (w < kIntWays && ways[w].key.load(std::memory_order_relaxed))
 				w++;
-			if (w == 4)
-				w = static_cast<int>((key >> 4) + node) & 3;
+			if (w == kIntWays)
+				w = static_cast<int>((key >> 4) + keyNode) & (kIntWays - 1);
 			IntCached &c = ways[w];
 			hit = &c;
 			const char *name = *reinterpret_cast<const char *const *>(variant);
@@ -583,22 +599,23 @@ namespace
 			uint8_t a = 0;
 			char why[96] = "not configured";
 			const char *const *anims = *reinterpret_cast<const char *const *const *>(variant + kIntVarAnims);
-			const char *animName = anims ? anims[node] : nullptr;
+			const char *animName = clip ? clip : anims ? anims[node] : nullptr;
 			if (e && e->rule[cat].set && e->rule[cat].acts)
 			{
 				p = IntResolve(e->rule[cat], animName, gdtMs, why, sizeof(why), sc);
 				a = e->rule[cat].acts;
 			}
 			else if (e && e->rule[cat].set)
-				strcpy_s(why, "no actions (IW8 rechamber default: add fire / ads / sprint)");
+				strcpy_s(why, "no actions (explicit none)");
 			if (e)
 			{
 				char an[48] = {};
 				for (int k = 0, o = 0; k < 6; k++)
 					if (a & (1 << k))
 						o += snprintf(an + o, sizeof(an) - o, "%s%s", o ? "+" : "", kIntActNames[k]);
-				Log("interrupt: %s (variant %d) %s: node %d '%s', %d ms -> %s%s%.3f, actions %s, anim rate x%.3f", name,
-				    static_cast<int>(weapon & 0x1FF), kIntCatNames[cat], node, animName ? animName : "", gdtMs, why,
+				Log("interrupt: %s (variant %d) %s: %s %d '%s', %d ms -> %s%s%.3f, actions %s, anim rate x%.3f", name,
+				    static_cast<int>(weapon & 0x1FF), kIntCatNames[cat], clip ? "scripted reload clip" : "node", clip ? clipId : node,
+				    animName ? animName : "", gdtMs, why,
 				    p >= 0 ? ", point " : "", p >= 0 ? p : 0.0f, a ? an : "none", sc);
 			}
 			c.key.store(0, std::memory_order_relaxed);
@@ -729,26 +746,33 @@ namespace
 		const int cat = IntCategory(state, anim, weapon);
 		if (cat < 0)
 			return;
-		const uint8_t pending = IntPending(pm, ps);
+		uint8_t pending = IntPending(pm, ps);
+		const bool reloadCat = cat >= kIcReload && cat <= kIcReloadEnd;
+		const uint8_t *variant = IntVariant(weapon);
+		const uint8_t *def = variant ? *reinterpret_cast<uint8_t *const *>(variant + kIntVarDef) : nullptr;
+		// An ADS reload (reloadWhileAds) or ADS rechamber (rechamberWhileAds): ADS is held through it by design, so it isn't an action that ends it.
+		if ((reloadCat && def && def[kIntDefReloadWhileAds]) ||
+		    (cat == kIcRechamber && def && def[kIntDefRechamberWhileAds]))
+			pending &= ~kIaAds;
 		if (!pending)
 			return;
 		const int node = reinterpret_cast<IntAnimToNodeFn>(g_base + kIntAnimToNode)(ps, anim, weapon, 0, 0);
-		// The rechamber's timer is set from the WeaponDef directly (0x1427AFC80), not through the node table.
-		int gdtMs;
+		// The rechamber's timer is set from the WeaponDef directly (0x1427AFC80), not through the node table; a scripted
+		// reload's is its clip's (bo3_screload.h).
+		int gdtMs = 0, pointMs = 0, clipId = -1;
+		const char *clip = nullptr;
 		if (cat == kIcRechamber)
-		{
-			const uint8_t *variant = IntVariant(weapon);
-			const uint8_t *def = variant ? *reinterpret_cast<uint8_t *const *>(variant + kIntVarDef) : nullptr;
 			gdtMs = def ? *reinterpret_cast<const int32_t *>(def + kIntDefRechamberTime) : 0;
-		}
-		else
-			gdtMs = IntNodeTime(ps, weapon, node);
-		// Sanity: the timer counts down from the GDT time, so it can't be above it (a wrong node-time guess would show here).
+		else if (!(((cat == kIcReload || cat == kIcReloadEmpty) && g_intReloadTiming && g_intReloadTiming(ps, weapon, gdtMs, pointMs, clip, clipId)) ||
+		           ((cat == kIcReloadLoop || cat == kIcReloadEnd) && g_srReloadTiming && g_srReloadTiming(ps, weapon, gdtMs, pointMs, clip, clipId))))
+			gdtMs = IntNodeTime(ps, weapon, node), clip = nullptr;
+		pointMs = clip ? pointMs : gdtMs;
+		// Sanity: the timer counts down from the state time, so it can't be above it (a wrong node-time guess would show here).
 		if (gdtMs > 0 && weaponTime > gdtMs)
 			return;
 		float point, scale;
 		uint8_t acts;
-		if (gdtMs <= 0 || !IntPointFor(ps, weapon, cat, node, gdtMs, point, acts, scale) || !(pending & acts))
+		if (gdtMs <= 0 || pointMs <= 0 || !IntPointFor(ps, weapon, cat, node, pointMs, point, acts, scale, clip, clipId) || !(pending & acts))
 			return;
 		// Elapsed in the engine's own units: weaponTime counts down from the GDT time (perks speed the countdown up,
 		// 0x1427B4AC0, they don't change the start value), so the fraction is exact with Speed Cola / Fast Hands too.
@@ -760,9 +784,9 @@ namespace
 		if ((pending & acts & kIaReload) && *reinterpret_cast<int32_t *>(ps + kIntPsQueued) == 0)
 			*reinterpret_cast<int32_t *>(ps + kIntPsQueued) = kIntQueuedReload;
 		if (g_intDebug)
-			Log("interrupt: client %d %s (state %d, anim %d) at %.3f (point %.3f, %d of %d ms left), pending 0x%x allowed 0x%x",
-			    *reinterpret_cast<const int32_t *>(ps + kIntPsClientNum), kIntCatNames[cat], state, anim, elapsed, point,
-			    before, gdtMs, pending, acts);
+			Log("interrupt: client %d %s (state %d, anim %d%s%s) at %.3f (point %.3f, %d of %d ms left), pending 0x%x allowed 0x%x",
+			    *reinterpret_cast<const int32_t *>(ps + kIntPsClientNum), kIntCatNames[cat], state, anim, clip ? ", scripted clip " : "",
+			    clip ? clip : "", elapsed, point, before, gdtMs, pending, acts);
 	}
 
 	// ---- state_timer_end: the viewmodel node's rate (client, once per frame) -------------------------------------------

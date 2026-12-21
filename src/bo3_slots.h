@@ -737,7 +737,10 @@ namespace
 				k = k < 0 ? 0 : k > c.magSize ? c.magSize : k;
 				t = static_cast<float>(k + 1) / static_cast<float>(c.magSize + 1);
 				t = t > 0.999f ? 0.999f : t;
-				target = (sideReloading && (left || !g_ammoHideReload)) || clip < 0 ? 0.0f : c.weight;
+				const bool hideFull = sideReloading && shown == kShownFull;
+				if (hideFull)
+					blend = 0.0f;
+				target = (sideReloading && (left || !g_ammoHideReload || hideFull)) || clip < 0 ? 0.0f : c.weight;
 			}
 			else if (c.kind == AdditiveKind::Ads)
 			{

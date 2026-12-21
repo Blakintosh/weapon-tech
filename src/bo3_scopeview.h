@@ -196,7 +196,7 @@ namespace
 		const int adsRes = g_svAdsRes;
 		g_svAdsRes = 0;
 		g_svAdsDetail = 1.0f;
-		char line[256];
+		char line[4096];
 		for (const char *p = text; (p = NextCfgLine(p, line, sizeof(line))) != nullptr;)
 		{
 			line[strcspn(line, "\r\n")] = 0;
@@ -588,7 +588,7 @@ namespace
 		g_svInstalled = true;
 		InstallScopeViewPullBack();
 		InstallScopeViewRes();
-		InstallScopeViewParams();
+		InstallScopeParams();
 		if (!g_svViewmodel)
 		{
 			uint8_t *vm = At<uint8_t>(kSvCallVmShadow);

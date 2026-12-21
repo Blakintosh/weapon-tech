@@ -24,8 +24,9 @@ every configuration; only the pose layers change.
 
 **IK** solves after the poses. Its target tag is picked per configuration, in priority order: `_akimbo`, `_foregrip`
 (forceForegripIK), `_shotgun`, `_launcher`, `_robotic`, then plain `tag_ik_loc_le` / `tag_ik_loc_ri`. Its weight comes
-from `ik_{in,out}_{start,end}_{left,right}_hand` notes the same way. MW2019 and MWII use the same note names. Two markers
-on one frame: the end one wins (bo7 puts `*_out_start` and `*_out_end` on frame 0 for "off from the start"). MW4
+from `ik_{in,out}_{start,end}_{left,right}_hand` notes the same way. MW2019 and MWII use the same note names. IW8 itself
+errors on zero-length or inverted windows (`start >= end`); BO7 puts `*_out_start` and `*_out_end` on frame 0 for "off
+from the start", so weapon_tech extends IW8's ramp rules with an end-wins hold rule on shared frames. MW4
 rechambers carry only `fingers_*` notes for the firing hand's trip to the bolt, and AutoPort treats those as its IK
 window too.
 

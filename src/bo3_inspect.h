@@ -64,8 +64,9 @@ namespace
 
 	// cg (= ps - 0x11A8B0), playerState_t, viewmodel info, WeaponDef
 	constexpr size_t kInsCgPs = 0x11A8B0, kInsCgTime = 0x11A88C;
-	constexpr size_t kInsPsPmType = 0x08, kInsPsPmFlags = 0x10, kInsPsWeaponState = 0x5C, kInsPsWeapAnim = 0x64,
-	                 kInsPsWeapon = 0x2C0, kInsPsAds = 0x2FC, kInsPsCursorHint = 0x708;
+	constexpr size_t kInsPsPmType = 0x08, kInsPsPmFlags = 0x10, kInsPsWeaponTime = 0x54, kInsPsWeaponState = 0x5C,
+	                 kInsPsWeapAnim = 0x64, kInsPsSprintState = 0x8C, kInsPsWeapon = 0x2C0, kInsPsAds = 0x2FC,
+	                 kInsPsCursorHint = 0x708;
 	constexpr size_t kInsVmDObj = 0x0, kInsVmRightNode = 0x368, kInsVmLastAnim = 0x36C;
 	constexpr size_t kInsVarDef = 0x18, kInsVarAnims = 0x48, kInsDefLowReadyLoopTime = 0xB50;  // read live 2026-10-01: 4800 for the Uzi
 	// Empty inspect: 0x1427CC980 maps ps anim 67 -> node 78 (lowReadyInAnim) and 69 -> node 80 (lowReadyOutAnim);
@@ -461,7 +462,10 @@ namespace
 		if (now == s.ourAnim || low <= 1)  // the engine is (still) on idle: finish the loop so its blend to idle starts
 		{
 			if (now == s.ourAnim)
-				*reinterpret_cast<uint16_t *>(ps + kInsPsWeapAnim) = s.engineAnim;
+			{
+				const uint16_t restore = (s.engineAnim & 0x1FFF) <= 1 ? s.engineAnim : static_cast<uint16_t>(s.engineAnim & 0xE000);
+				*reinterpret_cast<uint16_t *>(ps + kInsPsWeapAnim) = restore;
+			}
 			InspectFinishNode(vm, s.node);
 		}
 		if (s.dual)
@@ -519,7 +523,20 @@ namespace
 		const InspectEntry *e = InspectFor(weapon);
 		const char *why = !e ? "not an inspect weapon" : InspectBlocked(ps, vm, weapon);
 		const int node = *reinterpret_cast<int32_t *>(vm + kInsVmRightNode);
-		if (!*why && ((anim & 0x1FFF) > 1 || (node != 1 && node != 2)))
+		const int state = *reinterpret_cast<const int32_t *>(ps + kInsPsWeaponState);
+		const int wt = *reinterpret_cast<const int32_t *>(ps + kInsPsWeaponTime);
+		const int sprintState = *reinterpret_cast<const int32_t *>(ps + kInsPsSprintState);
+		const uint16_t low = anim & 0x1FFF;
+		const bool idleAnim = low <= 1;
+		const bool idleNode = (node == 1 || node == 2);
+		// After a give/first_raise (or an interrupted raise/reload/rechamber tail), BG is READY (state 0, weaponTime 0,
+		// not sprinting) while vm->rightNode can remain on the previous anim node (e.g. 51 = firstRaiseAnim) or
+		// ps->weapAnim can remain on a stale raise anim (37/38/54/56) until a drop + re-raise clears it.
+		const bool readyIdle = state == 0 && wt == 0 && sprintState == 0;
+		const bool staleRaiseAnim = readyIdle && (low == 37 || low == 38 || low == 54 || low == 56);
+		const bool tailNode = readyIdle && (node == 50 || node == 51 || node == 55 || node == 57 || node == 146 ||
+		                                    (node >= 40 && node <= 48) || node == 11 || node == 108);
+		if (!*why && ((!idleAnim && !staleRaiseAnim) || (!idleNode && !tailNode)))
 			why = "not idle (sprint, slide, mantle, a transition)";
 		if (!*why && *reinterpret_cast<const int32_t *>(ps + kInsPsCursorHint) != 0)
 			why = "a use prompt is showing";
@@ -530,7 +547,8 @@ namespace
 			                   : InspectLeftBlocked(ps, vm, nullptr);
 		if (*why)
 		{
-			HotLog("inspect: not started: %s", why);
+			HotLog("inspect: not started: %s (state %d, wt %d, sprint %d, anim 0x%x/%u, node %d)", why,
+			       state, wt, sprintState, anim, low, node);
 			return;
 		}
 		const uint8_t *variant = At<uint8_t *>(kInsVariants)[weapon & 0x1FF];

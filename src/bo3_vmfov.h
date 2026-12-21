@@ -152,7 +152,7 @@ namespace
 		if (FeatOff(kFtVmFov))  // [features] vmfov = off: stays off
 			return;
 		VmFovConfig c;
-		char line[256];
+		char line[4096];
 		int lines = 0;
 		for (const char *p = text; (p = NextCfgLine(p, line, sizeof(line))) != nullptr;)
 		{
