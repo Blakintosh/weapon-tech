@@ -67,6 +67,13 @@ struct PixelInput
 	nointerpolation float2 aimRoll   : TEXCOORD6;
 };
 
+// How much of the scene a dark mask leaves: an sRGB multiply with a 3/255 floor against compression noise
+float Keep(float mask)
+{
+	float keep = saturate((1.0 - mask - 3.0 / 255.0) / (1.0 - 3.0 / 255.0));
+	return keep <= 0.04045 ? keep / 12.92 : pow((keep + 0.055) / 1.055, 2.4);
+}
+
 float4 ps_main(const PixelInput input) : SV_TARGET0
 {
 	const float2 uv = input.texCoord;
@@ -108,9 +115,7 @@ float4 ps_main(const PixelInput input) : SV_TARGET0
 		float2 aim = clamp(uv + uvDx * toAim.x + uvDy * toAim.y - 0.5, -0.45, 0.45);
 		float2 maskUv = (uv - 0.5 - aim * saturate(maskParallax)) / (maskScale > 0.0 ? maskScale : 1.0) + 0.5;
 		float inside = all(maskUv >= 0.0) && all(maskUv <= 1.0) ? 1.0 : 0.0;
-		// An sRGB multiply with a 3/255 floor against compression noise
-		float keep = saturate((1.0 - reticleDarkMap.Sample(reticleSampler, maskUv) - 3.0 / 255.0) / (1.0 - 3.0 / 255.0));
-		keep = keep <= 0.04045 ? keep / 12.92 : pow((keep + 0.055) / 1.055, 2.4);
+		float keep = Keep(reticleDarkMap.Sample(reticleSampler, maskUv));
 		float glow = reticleGlowMap.Sample(reticleSampler, maskUv) * inside;
 		float3 tint = reticleTint.rgb <= 0.04045 ? reticleTint.rgb / 12.92 : pow(max(reticleTint.rgb + 0.055, 0.0) / 1.055, 2.4);
 		dark = 1.0 - lerp(1.0, keep, inside) * (1.0 - glow);
@@ -122,7 +127,8 @@ float4 ps_main(const PixelInput input) : SV_TARGET0
 		float3 view = normalize(input.offPosition);
 		float2 reticleUv = 0.5 + reticleSize * float2(dot(normalize(input.tangent), view), -dot(normalize(input.bitangent), view));
 		float3 shape = reticleMap.Sample(reticleSampler, reticleUv).rgb;
-		dark = saturate(shape.b * background);
+		// Darkened as the masks are, not by the image's own value as stock does: that loses a scope's thin marks.
+		dark = 1.0 - Keep(saturate(shape.b * background));
 		lit = shape.r * reticleTint.rgb * reticleStrength + pow(saturate(shape.g), max(glowFalloff, 0.01)) * glowTint.rgb * glowStrength;
 	}
 	float fade = saturate(ads + ads);
