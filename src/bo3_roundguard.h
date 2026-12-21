@@ -196,8 +196,10 @@ namespace
 		// Hand-loaded rounds (e.g. dm_moscar 4+1 / 3+2) can move ~28 u from their parent during reload while genuine
 		// off-screen discards park at 93-273 u; keep g_rgPark (default 12 u) outside reload states 12..18.
 		const bool reloading = g_rgReloading.load(std::memory_order_acquire);
+		// A round an ammohide_spend line counts is held to the far distance always: the last shells of a long tube slide
+		// 13 u along it (xsh1), and the line already hides every one that is spent.
 		const float park = reloading && g_rgPark < 50.0f ? 50.0f : g_rgPark;
-		const float park2 = park * park;
+		const float park2 = park * park, far2 = park2 > 2500.0f ? park2 : 2500.0f;
 		bool changed = false;
 		for (int k = 0; k < r.count; k++)
 		{
@@ -209,7 +211,8 @@ namespace
 			float local[3];
 			RgInvRotate(ma, d, local);
 			const float dx = local[0] - r.rest[k][0], dy = local[1] - r.rest[k][1], dz = local[2] - r.rest[k][2];
-			const bool parked = dx * dx + dy * dy + dz * dz > park2;
+			const bool counted = (g_rgCounted[b >> 5] & (0x80000000u >> (b & 31))) != 0;
+			const bool parked = dx * dx + dy * dy + dz * dz > (counted ? far2 : park2);
 			const bool was = (r.parked[b >> 5] & (0x80000000u >> (b & 31))) != 0;
 			if (parked != was)
 			{

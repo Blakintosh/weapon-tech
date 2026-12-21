@@ -344,6 +344,7 @@ namespace
 	std::atomic<bool> g_rgReloading{false}; // true while ps weaponState is in 12..18 (reload)
 	bool g_rgEnable = true;                 // ammohide_guard=
 	float g_rgPark = 12.0f;                 // ammohide_park=
+	uint32_t g_rgCounted[12];                // rounds an ammohide_spend line counts: the clip says when they go, not how far they are
 	uint32_t g_rgAnimBits[12];              // the DObj hide bits ApplyAmmoHides wrote this frame (engine's | ours)
 	const uint32_t *g_rgVmBits;             // the engine's viewmodel hide bits (vm+0x338)
 	volatile int g_rgAnimSet;               // g_rgAnimBits / g_rgVmBits are for g_rgDObj
@@ -1165,6 +1166,28 @@ namespace
 		reinterpret_cast<void (*)(uint32_t, float)>(g_base + kSyncTime)(i, t);
 	}
 
+	// Where a magazine's layer stands with k rounds gone of mag: its clip ends on empty and holds one frame a count, so
+	// empty is time 1 and each round one frame before it. How many frames come first is the linker's business: the export
+	// puts its reference pose in front, and the linker takes that frame out of an additive again (measured 2026-12-21: 14
+	// intervals for the xsh1's 14 rounds, exported as 16 frames). So the count is read from the bound XAnimParts (+0x20,
+	// intervals); assuming the reference was still there drew a full magazine most of a round short, less as it emptied.
+	float BulletLayerTime(void *dobj, uint32_t leaf, int k, int mag)
+	{
+		int frames = 0;
+		void *tree = *reinterpret_cast<void **>(dobj);
+		const uint32_t info = tree ? XGetInfo(tree, leaf) : 0;
+		if (info)
+		{
+			const uint8_t *parts = *reinterpret_cast<const uint8_t *const *>(At<uint8_t>(kXAnimInfo + 0x58 * info) + 0x08);
+			if (parts && FastReadable(parts, 0x58))
+				frames = *reinterpret_cast<const uint16_t *>(parts + 0x20);
+		}
+		if (frames < mag)  // not bound yet, or a clip that counts fewer rounds than the line says: spread over it
+			frames = mag;
+		const float t = static_cast<float>(frames - mag + k) / static_cast<float>(frames);
+		return t > 0.999f ? 0.999f : t;  // not 1.0: that can count as finished
+	}
+
 	// The frequency (1 / length in seconds) of the XAnimParts bound to a leaf node, or 0.
 	float NodeFrequency(void *dobj, uint32_t node)
 	{
@@ -1428,10 +1451,9 @@ namespace
 			}
 			else if (c.kind == AdditiveKind::Bullet)
 			{
-				// Rounds left in the magazine. Source frame 0 is a full mag and frame <mag> empty, one frame per
-				// round; the export puts its reference frame in front, so it has mag + 2 frames and source frame
-				// k sits at time (k + 1) / (mag + 1). Off during reloads: the clip stays empty until the reload
-				// adds the rounds, and the parked-belt offsets on top of the reload anim's own belt twist the links.
+				// Rounds left in the magazine: source frame 0 is a full mag and frame <mag> empty, one frame per round
+				// (BulletLayerTime). Off during reloads: the clip stays empty until the reload adds the rounds, and the
+				// parked-belt offsets on top of the reload anim's own belt twist the links.
 				int clip = ClipAmmo(ps, weapon);
 				if (clip < 0)
 					continue;
@@ -1440,14 +1462,14 @@ namespace
 				const bool hideFull = reloading && clip == kShownFull;
 				int k = c.magSize - (clip > c.magSize ? c.magSize : clip);
 				k = k < 0 ? 0 : k > c.magSize ? c.magSize : k;
-				float t = static_cast<float>(k + 1) / static_cast<float>(c.magSize + 1);
+				float t = BulletLayerTime(dobj, c.root + 1, k, c.magSize);
 				if (clip != c.lastClip)
 				{
 					HotLog("additive: bullet layer: clip %d -> frame %d (t %.3f)", clip, k, t);
 					c.lastClip = clip;
 				}
 				setGoal(dobj, c.root + 1, 1.0f, 0.0f, 0.0f, 0, 0, 0);
-				SetNodeTime(dobj, c.root + 1, t > 0.999f ? 0.999f : t);
+				SetNodeTime(dobj, c.root + 1, t);
 				setGoal(dobj, c.root, (reloading && (!g_ammoHideReload || hideFull)) || meleeOff ? 0.0f : c.weight, hideFull ? 0.0f : 0.15f, 1.0f, 0, 0, 0);
 				if (g_beltDump)
 				{
@@ -2043,6 +2065,8 @@ namespace
 		bool reloading = false;
 		int frozen = 0;
 		int mode = 0;      // 0 live, 1 frozen, 2 full
+		int node = -1;     // the reload anim playing, and its time last frame: a shell-by-shell reload is several
+		float time = 0;
 		int lastLogged = -1;
 	} g_reloadView;
 
@@ -2082,6 +2106,7 @@ namespace
 		}
 		bool noted = false, lifts = false;
 		int notedMode = 1;
+		float playTime = -1.0f;
 		uint8_t *dobj = *reinterpret_cast<uint8_t **>(vm + kVmDObj);
 		void *tree = dobj ? *reinterpret_cast<void **>(dobj) : nullptr;
 		const int playing = *reinterpret_cast<int32_t *>(vm + kVmRightAnim);
@@ -2113,6 +2138,8 @@ namespace
 			{
 				parts = nullptr;
 			}
+			if (parts)
+				playTime = time;
 			if (parts && FastReadable(parts, 0xD0))
 			{
 				const uint8_t *notes = *reinterpret_cast<const uint8_t *const *>(parts + 0xC0);
@@ -2167,6 +2194,14 @@ namespace
 				}
 			}
 		}
+		// The next segment (another anim, or the loop starting over): what it is loaded with is counted, what it loads isn't
+		// yet. Its own watch_ammo note says when; without one, the ammo add does.
+		if (playTime >= 0)
+		{
+			if (r.node >= 0 && (playing != r.node || playTime < r.time - 0.25f))
+				r.frozen = live, r.mode = 1;
+			r.node = playing, r.time = playTime;
+		}
 		if (noted)
 			r.mode = notedMode;
 		// no gramien notes, or only a hide (anov94 reload_empty): live once the engine adds the ammo (mag in)
@@ -2210,12 +2245,13 @@ namespace
 		char joints[kAutoHideOrderMax][32];
 		int spend[kAutoHideOrderMax];
 	};
-	HideOrderLine g_hideOrders[48];
+	constexpr int kMaxHideOrders = 512;  // a line per gun and its PaP, as ammohide= (48 held 24 guns)
+	HideOrderLine g_hideOrders[kMaxHideOrders];
 	int g_hideOrderCount;
 
 	bool ParseHideOrder(const char *v, int mode)
 	{
-		if (g_hideOrderCount >= 48)
+		if (g_hideOrderCount >= kMaxHideOrders)
 			return false;
 		HideOrderLine &h = g_hideOrders[g_hideOrderCount];
 		h = HideOrderLine{};
@@ -2509,6 +2545,8 @@ namespace
 		memcpy(bits, vm + kVmHideBits, sizeof(bits));
 		for (int k = 0; k < h.count; k++)
 		{
+			if (h.spend[k] >= 0 && h.bone[k] >= 0 && h.bone[k] < numBones)
+				g_rgCounted[h.bone[k] >> 5] |= 0x80000000u >> (h.bone[k] & 31);
 			if (h.spend[k] >= 0 ? clip > h.spend[k] : k >= byCount)
 				continue;
 			hidden++;
@@ -2543,6 +2581,7 @@ namespace
 			return;
 		g_rgVmBits = reinterpret_cast<const uint32_t *>(vm + kVmHideBits);
 		memcpy(g_rgAnimBits, vm + kVmHideBits, sizeof(g_rgAnimBits));
+		memset(g_rgCounted, 0, sizeof(g_rgCounted));
 		g_rgAnimSet = 1;
 		uint64_t weapon = *reinterpret_cast<uint64_t *>(ps + kPsWeapon);
 		int variant = static_cast<int>(weapon & 0x1FF);

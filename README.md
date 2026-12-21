@@ -194,7 +194,7 @@ reload puts a full mag in.
 - **Hide order:** `tools/ammohide_order.py` works out the order from the bullets animation and writes it into your cfg.
 - **Reload timing:** follows `hide_full_magazine` / `show_full_magazine` /
   `watch_ammo` notetracks (legacy `gramien_`-prefixed names still work) on the reload anim if they're there. Otherwise the old count shows until the
-  ammo is added.
+  ammo is added. Shell-by-shell reloads are timed one shell at a time.
 - **Round guard:** any round the animation throws far away is hidden as well, so nothing floats near the camera.
 - **Opt out:** `ammohide_auto=<weapon>,0` for one gun.
 - If a mag still uses a Gramien `_dyn` material, give it a normal material or skip it in the Gramien script, or the

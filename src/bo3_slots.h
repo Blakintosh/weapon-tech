@@ -735,12 +735,20 @@ namespace
 				const int shown = clip < 0 || left ? clip : ShownClip(ps, vm, clip);
 				int k = c.magSize - (shown < 0 ? c.magSize : shown > c.magSize ? c.magSize : shown);
 				k = k < 0 ? 0 : k > c.magSize ? c.magSize : k;
-				t = static_cast<float>(k + 1) / static_cast<float>(c.magSize + 1);
-				t = t > 0.999f ? 0.999f : t;
+				t = run.bound ? BulletLayerTime(dobj, d.leaf, k, c.magSize) : 0.0f;
 				const bool hideFull = sideReloading && shown == kShownFull;
 				if (hideFull)
 					blend = 0.0f;
 				target = (sideReloading && (left || !g_ammoHideReload || hideFull)) || clip < 0 ? 0.0f : c.weight;
+				if (g_beltDump && !left)  // belt_dump=1: once the count has held for 0.4 s, where the rounds really are
+				{
+					static int s_dumped = -999;
+					static double s_since;
+					if (shown != c.lastDumpClip)
+						c.lastDumpClip = shown, s_since = now, s_dumped = -999;
+					else if (now - s_since > 0.4 && s_dumped != shown)
+						s_dumped = shown, BeltDump(dobj, c, shown);
+				}
 			}
 			else if (c.kind == AdditiveKind::Ads)
 			{

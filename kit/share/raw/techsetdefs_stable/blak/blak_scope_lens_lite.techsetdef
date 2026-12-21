@@ -1,0 +1,136 @@
+#include "state"
+#include "renderFlags"
+
+// The scope shadow and collimated reticle of blak_scope_lens, for cut-out scopes on weapons without weapon_tech: no
+// stencil, zoom or scene resolve. Takes reticle_dynamic_post_blur's image and fields as they are.
+// See blak/blak_scope_lens_lite.hlsl.
+
+Globals()
+{
+	category = "Specialty"
+	renderFlags = RenderFlags() : "emissive transparent"
+	{
+		postBlur = true
+	}
+	gameOnly = true
+	availablePrefixes = "mc/ mcs/"
+}
+
+Texture( "reticleMap" )
+{
+	image    = Image( <colorMap00, $white_diffuse> )
+	semantic = "diffuseMap"
+	tweak    = Tweak()
+	{
+		category  = "Reticle"
+		title     = "Reticle Map (R lit, G glow, B dark)"
+		sortindex = "0"
+	}
+}
+
+Texture( "vignetteMap" )
+{
+	image    = Image( <colorMap02, $white_reveal> )
+	semantic = "revealMap"
+	tweak    = Tweak()
+	{
+		category  = "Lens"
+		title     = "Vignette Map"
+		sortindex = "10"
+	}
+}
+
+Texture( "reticleDarkMap" )
+{
+	image    = Image( <colorMap01, $black_reveal> )
+	semantic = "revealMap"
+	tweak    = Tweak()
+	{
+		category  = "Reticle Masks"
+		title     = "Reticle Mask (one channel)"
+		sortindex = "20"
+	}
+}
+
+Texture( "reticleGlowMap" )
+{
+	image    = Image( <colorMap05, $black_reveal> )
+	semantic = "revealMap"
+	tweak    = Tweak()
+	{
+		category  = "Reticle Masks"
+		title     = "Reticle Glow Mask (one channel)"
+		sortindex = "21"
+	}
+}
+
+Color( "reticleTint" )
+{
+	value = <colorTint1>
+	tweak = Tweak()
+	{
+		category  = "Reticle"
+		title     = "Reticle Color"
+		sortindex = "1"
+		color     = true
+	}
+}
+
+Color( "glowTint" )
+{
+	value = <colorTint2>
+	tweak = Tweak()
+	{
+		category  = "Reticle"
+		title     = "Glow Color"
+		sortindex = "2"
+		color     = true
+	}
+}
+
+// Constants: kept in the same order as the shader's globals. The reticle's are reticle_dynamic_post_blur's own fields:
+// cg00_x size (larger = smaller reticle), cg00_w strength, cg02_w glow strength, cg04_x glow falloff,
+// cg09_x background (how black the dark parts are)
+// The lens's: cg02_z eye relief slide, cg03_y eye relief scale (0 = 1), cg03_x debug view
+// The masks', as blak_scope_lens: cg01_x 1 = draw the reticle from colorMap01 (dark) and colorMap05 (glow, in colorTint1
+// with cg00_w added strength) instead of the packed map, cg02_x scale, cg02_y follows aim
+
+float4( "reticleParams" )
+{
+	x = <cg00_x>
+	y = <cg00_w>
+	z = <cg02_w>
+	w = <cg04_x>
+}
+
+float4( "lensParams" )
+{
+	x = <cg09_x>
+	y = <cg02_z>
+	z = <cg03_y>
+	w = <cg03_x>
+}
+
+float4( "lensParams2" )
+{
+	x = <cg01_x>
+	y = <cg02_x>
+	z = <cg02_y>
+	w = 0
+}
+
+Technique( "lit" )
+{
+	state = "premul"
+
+	vs = VertexShader()
+	{
+		source = "blak/blak_scope_vs.hlsl"
+	}
+	ps = PixelShader()
+	{
+		source         = "blak/blak_scope_lens_lite.hlsl"
+		reticleSampler = Sampler( "no tile", "mip (1x trilinear)" )
+		lensSampler    = Sampler( "no tile", "nomip bilinear" )
+	}
+}
