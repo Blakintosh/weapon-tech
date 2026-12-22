@@ -11,7 +11,7 @@
       when the eye leaves the bore (turning, recoil, idle sway). The same maths as blak_scope_lens without the DLL.
     - The reticle, one of two ways (lensParams2.x). The shadow covers it at the rim.
       0: collimated, as the stock shader draws it (see blak_reticle_mw.hlsl for where its maths comes from):
-          uv = 0.5 + Color_Map_Scale * float2(dot(T, V), -dot(B, V))
+          uv = 0.5 + Color_Map_Scale * float2(dot(T, V), dot(B, V)), with T and B the way U and V grow
          from reticle_dynamic_post_blur's channel-packed image, at the size the material gives it.
       1: blak_scope_lens's two one-channel masks, sized to the lens, so it is the picture a weapon_tech twin draws.
 
@@ -125,7 +125,8 @@ float4 ps_main(const PixelInput input) : SV_TARGET0
 	{
 		// At infinity, as stock
 		float3 view = normalize(input.offPosition);
-		float2 reticleUv = 0.5 + reticleSize * float2(dot(normalize(input.tangent), view), -dot(normalize(input.bitangent), view));
+		// T and B from the UVs, so the picture is the way up it is painted (the vertex bitangent points the other way)
+		float2 reticleUv = 0.5 + reticleSize * float2(dot(normalize(T), view), dot(normalize(B), view));
 		float3 shape = reticleMap.Sample(reticleSampler, reticleUv).rgb;
 		// Darkened as the masks are, not by the image's own value as stock does: that loses a scope's thin marks.
 		dark = 1.0 - Keep(saturate(shape.b * background));
