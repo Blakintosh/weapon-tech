@@ -111,7 +111,7 @@ namespace
 		double elReload = -1;      // EmptyReloadHandoff: when an empty gun's reload began with the layer on (-1 = not in one)
 		float elReloadW = 0;       // the layer's weight at that moment
 	};
-	constexpr int kMaxAdditives = 192;  // recoil + bullet + empty layers for every gun and PaP (128 + the slot lines, 2026-10-02)
+	constexpr int kMaxAdditives = 512;  // every layer of every gun and PaP: a line past it is dropped, and a gun whose aim relies on its ads layer then aims crooked (192 held 82 guns)
 	AdditiveConfig g_additives[kMaxAdditives];
 	int g_additiveCount;
 
