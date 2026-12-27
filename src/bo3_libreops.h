@@ -109,7 +109,7 @@ namespace
 	// The features without a counterpart yet: off, and said so.
 	void DropUnhostedFeatures()
 	{
-		Log("libreops: NOT HOSTED, off whatever the cfg says: slide, gestures, reticle, scope view, scope anti-aliasing, scope reticle (LUI), "
+		Log("libreops: NOT HOSTED, off whatever the cfg says: gestures, reticle, scope view, scope anti-aliasing, scope reticle (LUI), "
 		    "inspect's HUD. Check those in BO3 (bo3h)");
 	}
 
@@ -233,6 +233,56 @@ namespace
 		Log("ammo_cap: %s", bits ? "stock ammo is sent in 16 bits (0..65535)" : "OFF: this build doesn't offer it; stock stays capped at 1023");
 	}
 
+	// The slide: the same hooks as on the other exes, each at a place of the host.
+	using LoWalkSpeedFn = float (*)(void *pm, int aimedProne);
+	LoWalkSpeedFn g_loWalkSpeed;
+	thread_local int t_loAimedProne;  // the host's function takes this, too; BO3's does not
+	float LoWalkSpeed(void *pm, int aimedProne)
+	{
+		t_loAimedProne = aimedProne;
+		return SlCmdScaleHook(static_cast<uint8_t *>(pm));
+	}
+	bool InstallLoSlide()
+	{
+		if (g_slHooked || !g_slEnable)
+			return g_slHooked;
+		g_slMoveScale = reinterpret_cast<SlMoveScaleFn>(g_loHost->find("BG_GetMoveSpeedScale"));
+		if (!g_slMoveScale)
+			return Log("slide: OFF, this build doesn't offer it"), false;
+		SlPublish(g_slParse);
+		// wrap gives back the game's own; between two of these lines no player moves: this is the main thread, before a frame
+		const struct
+		{
+			const char *place;
+			void *hook;
+			void **game;
+		} kPlaces[] = {
+			{"SlideUpdate", reinterpret_cast<void *>(&SlUpdateHook), reinterpret_cast<void **>(&g_slUpdate)},
+			{"SlideEndCheck", reinterpret_cast<void *>(&SlEndCheckHook), reinterpret_cast<void **>(&g_slEndCheck)},
+			{"SlideCanStart", reinterpret_cast<void *>(&SlCanSlideHook), reinterpret_cast<void **>(&g_slCanSlide)},
+			{"JumpCheck", reinterpret_cast<void *>(&SlJumpHook), reinterpret_cast<void **>(&g_slJump)},
+			{"WalkFriction", reinterpret_cast<void *>(&SlFrictionHook), reinterpret_cast<void **>(&g_slFriction)},
+			{"WalkAccelerate", reinterpret_cast<void *>(&SlAccelHook), reinterpret_cast<void **>(&g_slAccel)},
+			{"WalkSpeed", reinterpret_cast<void *>(&LoWalkSpeed), reinterpret_cast<void **>(&g_loWalkSpeed)},
+			{"SprintStart", reinterpret_cast<void *>(&SlSprintHook), reinterpret_cast<void **>(&g_slSprint)},
+			{"WalkStep", reinterpret_cast<void *>(&SlStepHook), reinterpret_cast<void **>(&g_slStep)},
+		};
+		for (const auto &p : kPlaces)
+			if (!(*p.game = g_loHost->find(p.place)))
+				return Log("slide: OFF, this build has no place %s", p.place), false;
+		g_slCmdScale = +[](uint8_t *pm) { return g_loWalkSpeed(pm, t_loAimedProne); };
+		bool all = true;
+		for (const auto &p : kPlaces)
+			all &= g_loHost->wrap(p.place, p.hook) != nullptr;
+		g_slHooked = all;
+		if (!all)
+			return Log("slide: OFF, a place is taken by another module"), false;
+		g_slideVmFrame = &SlideViewmodelFrame;
+		g_slideBeforeTreeBuild = &SlBeforeTreeBuild;
+		Log("slide: connected at %zu places", std::size(kPlaces));
+		return true;
+	}
+
 	void (*g_loEndLasers)(int);
 	void LoAfterViewWeapon(int lc) { g_loEndLasers(lc); }
 	void InstallLoLaser()
@@ -285,11 +335,11 @@ namespace
 		const bool reloads = trees && ((g_srCount && g_srEnable) || (g_srlGunCount && g_srlEnable));
 		if (trees)
 			InstallVmNodes();  // before the first tree is made, and only if something asked for more nodes
-		const bool interrupts = InstallLoInterrupt(), fireTime = InstallLoFireTime(), skeleton = InstallLoSkeleton();
+		const bool interrupts = InstallLoInterrupt(), fireTime = InstallLoFireTime(), slide = InstallLoSlide(), skeleton = InstallLoSkeleton();
 		InstallLoAmmoCap();
 		InstallLoLaser();
 		if (!g_additiveCount && !g_ammoHideCount && !g_wopCount && !sway && !loco && !melee && !inspect && !reloads && !interrupts &&
-		    !fireTime && !skeleton && g_vm.mode == kVmOff && !g_slyCount && !g_rbCount && !g_mwlCount)
+		    !slide && !fireTime && !skeleton && g_vm.mode == kVmOff && !g_slyCount && !g_rbCount && !g_mwlCount)
 		{
 			Log("libreops: the cfg asks for nothing that is hosted; nothing to do");
 			return false;

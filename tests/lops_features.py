@@ -54,3 +54,28 @@ def test_hip_and_aimed_rechamber_blend(g):
     both = [r for r in a["rows"] if r[0] and 0.2 < r[0] < 0.8 and r[1] and r[2]]
     assert both, a["rows"][::4]
     assert all(abs(r[2] - r[0]) < 0.1 and abs(r[3] - r[4]) < 0.02 for r in both), both[:4]
+
+
+def slide(g):
+    """the fastest and the speed at each frame, from the moment the key goes down in a sprint"""
+    g.go(203, -256, 5, 0)
+    g.ms(400)
+    a = g.run(260, input="0k119+,2k160+,60k99+,90k99-", probes=["speed"], must=False)
+    g.run(5, input="0k119-,0k160-,0k99-")
+    g.ms(1200)
+    return [r[0] for r in a["rows"][60:]]
+
+
+def test_slide(g):
+    """MW's slide has no push at the start; without it the game has its own again. On zm_repl"""
+    from pathlib import Path
+    g.gsc("p = GetPlayers()[0]; p AllowSlide(true); p AllowSprint(true);")
+    own = slide(g)
+    file = Path(g.dir) / "home" / "weapon_tech.cfg"
+    file.write_text("[features]\nslide = on\n[slide]\ndebug = 1\n")
+    g.hot(settings=file)
+    mw = slide(g)
+    g.hot(undo=True)
+    assert max(own) > 400, max(own)
+    assert max(mw) < 300 and min(mw[:110]) > 110, (max(mw), min(mw[:110]))
+    assert abs(max(slide(g)) - max(own)) < 5
