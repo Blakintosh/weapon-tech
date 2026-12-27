@@ -26,6 +26,9 @@ namespace
 	inline bool IsRetailExe() { return g_wtExe == WtExe::Retail; }
 	inline bool IsEnhancedExe() { return g_wtExe == WtExe::Enhanced; }
 	inline bool IsLibreOpsExe() { return g_wtExe == WtExe::LibreOps; }
+	// LibreOps3: puts a function in a named place of the game and gives back the game's own (null: refused). Where the other
+	// exes get a call redirected, a feature asks this (bo3_libreops.h).
+	void *(*g_hostWrap)(const char *place, void *function);
 	// The per-feature install gate: one of the two exes this DLL has addresses for.
 	inline bool WtExeSupported() { return IsEnhancedExe() || IsRetailExe(); }
 	inline const char *WtExeName() { return IsRetailExe() ? "retail" : IsEnhancedExe() ? "enhanced" : IsLibreOpsExe() ? "libreops" : "unknown"; }

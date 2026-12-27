@@ -6,7 +6,8 @@
 // the other two exes. What a feature patches into the code has no counterpart until LibreOps3 has an event for it, so only
 // the features below run; each other one the cfg asks for is named in the log and stays off.
 //   on:  additive layers (193 / 195 and the purpose slots: empty, bullets, recoil, ads; both hands), ammo hide, weapon
-//        offsets with kick / camera / kick return, sway, locomotion, empty melee / raise / drop, inspect (without its HUD)
+//        offsets with kick / camera / kick return, sway, locomotion, empty melee / raise / drop, inspect (without its HUD),
+//        segmented and scripted reloads
 #pragma once
 #include <type_traits>
 
@@ -63,6 +64,7 @@ namespace
 			{"bg_lastParsedWeaponIndex", &kVariantCount},
 			{"scrMemTreePub.mt_buffer", &kSLTable},
 		};
+		g_hostWrap = g_loHost->wrap;
 		if (const auto entries = reinterpret_cast<const uint32_t *>(g_loHost->find("offsetof(XAnim, entries)")))
 			kXaEntries = *entries;
 		g_hostSeconds = reinterpret_cast<double (*)()>(g_loHost->find("Seconds"));
@@ -77,10 +79,37 @@ namespace
 		return all;
 	}
 
+	// What the reload features need. An older LibreOps3 lacks some of it: then only they stay off.
+	bool ApplyLoReloadAddresses()
+	{
+		static const struct
+		{
+			const char *name;
+			uintptr_t *at;
+		} kNeeds[] = {
+			{"BG_GetReloadEmptyTime", &kSrReloadEmptyTime},
+			{"BG_IsSegmentedReload", &kSrIsSegmented},
+			{"BG_GetClipSize", &kSrlClipSize},
+			{"BG_GetWeaponForAmmoPool", &kSrlAmmoWeapon},
+			{"BG_GetPerks", &kSrlPerkMods},
+			{"BG_PlayerWeaponNeedsRechambered", &kSrlNeedsRechamber},
+			{"XAnimCreate", &kVnXAnimCreate},
+			{"DB_FindXAssetHeader", &kVnFindAsset},
+		};
+		for (const auto &n : kNeeds)
+		{
+			const void *p = g_loHost->find(n.name);
+			if (!p)
+				return Log("libreops: this build doesn't offer %s: segmented and scripted reloads stay off", n.name), false;
+			*n.at = reinterpret_cast<uintptr_t>(p) - reinterpret_cast<uintptr_t>(g_base);
+		}
+		return true;
+	}
+
 	// The features without a counterpart yet: off, and said so.
 	void DropUnhostedFeatures()
 	{
-		Log("libreops: NOT HOSTED, off whatever the cfg says: interrupts, segmented / scripted reload, IK, slide, gestures, sprint layer, "
+		Log("libreops: NOT HOSTED, off whatever the cfg says: interrupts, IK, slide, gestures, sprint layer, "
 		    "rechamber blend, MW layers, ADS fire scale, viewmodel FOV, reticle, scope, stencil, ammo cap, laser, inspect's HUD. Check those in BO3 (bo3h)");
 	}
 
@@ -129,7 +158,10 @@ namespace
 		FinishSwayConfig();
 		const bool sway = SwayConfigured(), loco = LocomotionConfigured();
 		const bool melee = InstallLoEmptyMelee(), inspect = InstallLoInspect();
-		if (!g_additiveCount && !g_ammoHideCount && !g_wopCount && !sway && !loco && !melee && !inspect)
+		const bool reloads = ApplyLoReloadAddresses() && ((g_srCount && g_srEnable) || (g_srlGunCount && g_srlEnable));
+		if (reloads)
+			InstallVmNodes();  // before the first tree is made
+		if (!g_additiveCount && !g_ammoHideCount && !g_wopCount && !sway && !loco && !melee && !inspect && !reloads)
 		{
 			Log("libreops: the cfg asks for nothing that is hosted; nothing to do");
 			return false;
@@ -139,6 +171,12 @@ namespace
 		g_additiveHooked = g_loHost->listen("AfterViewWeaponAnim", reinterpret_cast<void *>(&LoAfterViewWeaponAnim));
 		if (!g_additiveHooked)
 			return false;
+		if (reloads)
+		{
+			InstallSegReload();
+			InstallToggleAdsKeep();
+			InstallScriptedReload();  // after segreload, whose hook it goes on to
+		}
 		if (g_wopCount || sway)
 		{
 			// The game's own functions first: a frame may come between two of these lines only on this same thread, but the

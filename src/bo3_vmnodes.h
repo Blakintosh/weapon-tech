@@ -208,6 +208,14 @@ namespace
 			g_vnExtra = g_vnCfgExtra;
 		if (!g_vnExtra || g_vnGrown || WtDebugSkip("vmnodes"))
 			return;
+		if (IsLibreOpsExe())
+		{
+			void *rate = g_hostWrap("ViewAnimRate", reinterpret_cast<void *>(&VnRateHook));
+			g_vnRate = reinterpret_cast<VnRateFn>(rate);
+			g_vnGrown = g_vnRateHooked = rate && g_hostWrap("ViewTreeSize", reinterpret_cast<void *>(+[](int) { return VnTotal(); }));
+			Log("vmnodes: %s", g_vnGrown ? "LibreOps3 makes the viewmodel tree larger" : "this LibreOps3 has no ViewAnimRate / ViewTreeSize; features that need extra nodes stay off");
+			return;
+		}
 		if (!WtExeSupported())
 		{
 			Log("vmnodes: unknown exe; not installed (features that need extra viewmodel nodes stay off)");

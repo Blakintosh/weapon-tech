@@ -607,6 +607,11 @@ namespace
 			const void *np = g_srlSilentNotify;
 			memcpy(dst + kSrlPartsNotify, &np, sizeof(np));
 			dst[kSrlPartsNotifyCount] = 0;
+			if (IsLibreOpsExe())  // its search for the next note expects one before 2.0: one at 1.5, which no clip comes to
+			{
+				g_srlSilentNotify[1] = 0x3FC00000u;
+				dst[kSrlPartsNotifyCount] = 1;
+			}
 			dst[kSrlPartsStartupCount] = 0;
 			g_srlSilentSrc[h][slot] = real;
 		}
@@ -924,6 +929,13 @@ namespace
 	{
 		if (!g_srlToggleAds || g_srlToggleHooked || !g_additiveHooked || WtDebugSkip("screload"))
 			return;
+		if (IsLibreOpsExe())  // one place there: the event a reload raises; its reload key itself clears nothing
+		{
+			g_srlToggleSet = reinterpret_cast<SrlToggleSetFn>(g_hostWrap("ResetAds", reinterpret_cast<void *>(&SrlToggleSetHook)));
+			g_srlToggleHooked = g_srlToggleSet != nullptr;
+			Log("scripted_reload: toggle-ADS %s", g_srlToggleHooked ? "survives a reload on guns with reloadWhileAds" : "is cancelled by a reload (this LibreOps3 has no place ResetAds)");
+			return;
+		}
 		// every site must be the getter's call followed by the clear (mov byte [rax+7Ch], 0) before any is patched
 		static const uint8_t kClear[4] = {0xC6, 0x40, 0x7C, 0x00};
 		for (int i = 0; i < kSrlToggleSites; i++)
@@ -1022,6 +1034,17 @@ namespace
 		void *fns[3] = {reinterpret_cast<void *>(&SrlLoopBeginHook<0>), reinterpret_cast<void *>(&SrlLoopBeginHook<1>),
 		                reinterpret_cast<void *>(&SrlLoopBeginHook<2>)};
 		// With segreload in, the sites already point at its stub (which calls the real begin): chain onto it.
+		if (IsLibreOpsExe())  // one place there, whoever calls it; segreload's hook has it already and comes after this one
+		{
+			void *game = g_hostWrap("ReloadSegment", nullptr);
+			g_srlOrig[0] = g_srHooked ? &SrLoopBeginHook : reinterpret_cast<SrlLoopBeginFn>(game);
+			if (!game || !g_hostWrap("ReloadSegment", fns[0]))
+			{
+				Log("scripted_reload: this LibreOps3 has no place ReloadSegment; the feature is off");
+				return;
+			}
+		}
+		else
 		for (int i = 0; i < 3; i++)
 		{
 			const SrSite &s = kSrLoopSites[i];
@@ -1039,6 +1062,9 @@ namespace
 		// The bolt reload's re-arm (state 14). Optional: without it those reloads add at the GDT time, as before.
 		void *dfns[2] = {reinterpret_cast<void *>(&SrlDelayDoneHook<0>), reinterpret_cast<void *>(&SrlDelayDoneHook<1>)};
 		int dh = 0;
+		if (IsLibreOpsExe())
+			dh = (g_srlDelayOrig[0] = reinterpret_cast<SrlDelayDoneFn>(g_hostWrap("ReloadDelayDone", dfns[0]))) ? 2 : 0;
+		else
 		for (int i = 0; i < 2; i++)
 			dh += RedirectCall(kSrlDelayDoneSites[i], kSrlDelayDone, dfns[i], reinterpret_cast<void **>(&g_srlDelayOrig[i]),
 			                   "scripted_reload: bolt reload delay");

@@ -721,7 +721,7 @@ namespace
 			Log("segreload: segreload_enable=0; not installed (%d weapon line(s))", g_srCount);
 			return;
 		}
-		if (!WtExeSupported())
+		if (!WtExeSupported() && !IsLibreOpsExe())
 		{
 			Log("segreload: unknown exe; not installed");
 			return;
@@ -738,6 +738,21 @@ namespace
 		    {kSrLoopDoneSites, 2, reinterpret_cast<void *>(&SrLoopDoneHook), reinterpret_cast<void **>(&g_srLoopDone)},
 		    {kSrStartDoneSites, 1, reinterpret_cast<void *>(&SrStartDoneHook), reinterpret_cast<void **>(&g_srStartDone)},
 		};
+		int patched = 0;
+		if (IsLibreOpsExe())
+		{
+			static const char *const kPlaces[] = {"ReloadBegin", "ReloadSegment", "ReloadSegmentDone", "ReloadStartDone"};
+			for (int i = 0; i < 4; i++, patched++)
+				if (!(*groups[i].orig = g_hostWrap(kPlaces[i], groups[i].hook)))
+				{
+					Log("segreload: this LibreOps3 has no place %s; not installed", kPlaces[i]);
+					for (int k = 0; k < i; k++)
+						g_hostWrap(kPlaces[k], nullptr);
+					return;
+				}
+		}
+		else
+		{
 		for (const Group &g : groups)
 			for (int i = 0; i < g.n; i++)
 			{
@@ -758,7 +773,6 @@ namespace
 			return;
 		}
 		uint8_t *p = stub;
-		int patched = 0;
 		for (const Group &g : groups)
 		{
 			*g.orig = At<uint8_t>(g.sites[0].target);
@@ -776,6 +790,7 @@ namespace
 				patched++;
 			}
 			p += 16;
+		}
 		}
 		g_srHooked = true;
 		if (SrHasChamber())
