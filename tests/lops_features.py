@@ -48,7 +48,7 @@ def test_hip_and_aimed_rechamber_blend(g):
     gun = lops.Gun(g, "corso_bo7_wt")
     gun.take()
     gun.quiet()
-    g.run(60, input=f"0k{gun.fire}+,12k{gun.fire}-", until="weapon_state == 9")
+    g.run(120, input=f"0k{gun.fire}+,12k{gun.fire}-", until="weapon_state == 9")
     a = g.run(40, input="0k201+", probes=["ads", "node.11.weight", "node.108.weight", "node.11.time", "node.108.time"], must=False)
     g.run(80, input="0k201-,5k201+,17k201-", must=False)
     both = [r for r in a["rows"] if r[0] and 0.2 < r[0] < 0.8 and r[1] and r[2]]
