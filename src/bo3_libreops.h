@@ -110,7 +110,7 @@ namespace
 	void DropUnhostedFeatures()
 	{
 		Log("libreops: NOT HOSTED, off whatever the cfg says: interrupts, IK, slide, gestures, sprint layer, "
-		    "rechamber blend, MW layers, ADS fire scale, viewmodel FOV, reticle, scope, stencil, ammo cap, laser, inspect's HUD. Check those in BO3 (bo3h)");
+		    "rechamber blend, MW layers, ADS fire scale, viewmodel FOV, reticle, scope view, scope anti-aliasing, ammo cap, laser, inspect's HUD. Check those in BO3 (bo3h)");
 	}
 
 	// The three clip-empty answers (and the empty gun's melee) that InstallAdditives and InstallEmptyMeleeRaise patch out of
@@ -147,10 +147,53 @@ namespace
 		return g_insOn;
 	}
 
+	// Scope relief: the values its lens shader reads. The other exes' code writes them through a patched store; here they go
+	// into the scene's constants (b1) before the upload, where the shaders read them: PerSceneConsts c46 extraCamParam, c89
+	// and c90 extraClipPlane0/1 (blak_scope_lens.hlsl; 0xC40 and 0xD20 are places in BO3's own list, not in the buffer).
+	// extraCamParam.x is 1 in a scope's own second
+	// view, which keeps what it has.
+	alignas(16) float g_loScopeParams[12];
+	void LoBeforeConstants(int buffer, void *data, unsigned int size)
+	{
+		constexpr int kExtraCam = 46 * 4, kClipPlanes = 89 * 4;
+		if (buffer != 1 || size < (kClipPlanes + 8) * 4)
+			return;
+		auto *f = static_cast<float *>(data);
+		if (f[kExtraCam] != 0.0f)
+			return;
+		memcpy(f + kExtraCam, g_loScopeParams, 16);
+		memcpy(f + kClipPlanes, g_loScopeParams + 4, 32);
+	}
+	uint64_t LoSkeleton(void *obj, uint32_t *partBits, float *origin)
+	{
+		if (partBits && obj == g_srlfDObj.load(std::memory_order_relaxed))
+			SrlfForceBoneBits(static_cast<uint8_t *>(obj), partBits);
+		const uint64_t r = g_ikCalcSkel(obj, partBits, origin);
+		if (obj == g_srlfDObj.load(std::memory_order_acquire))
+			SrlfAfterSkel(static_cast<uint8_t *>(obj), origin);
+		return r;
+	}
+	bool InstallLoScopeRelief()
+	{
+		if (!g_srlfEnable || !g_srlfCount)
+			return false;
+		g_ikCalcSkel = reinterpret_cast<DObjCalcSkelFn>(g_loHost->find("DObjCalcSkel"));
+		if (!g_ikCalcSkel)
+			return false;
+		g_svXcParam = g_loScopeParams, g_srlfParam0 = g_loScopeParams + 4, g_srlfParam1 = g_loScopeParams + 8;
+		g_scopeParamsInstalled = g_loHost->listen("BeforeConstants", reinterpret_cast<void *>(&LoBeforeConstants));
+		g_ikEnable = g_ikDebug = false;  // the hook is there for the scope alone: IK is not hosted
+		g_ikHooked = g_scopeParamsInstalled && g_loHost->wrap("Skeleton", reinterpret_cast<void *>(&LoSkeleton));
+		InstallScopeRelief();
+		return g_ikHooked;
+	}
+
 	// Hot reload in LibreOps3's edition for modders: animations have new contents at their old addresses. Our muted copies
 	// point into what is gone: made anew before anything reads them.
 	void LoAssetsReplaced(int type, const char *const *, int)
 	{
+		if ((type == 4 || type == 6) && g_stencilEnable && g_hostDepthStencil)  // models or materials: their shaders may be new
+			PatchStencil("materials exchanged");
 		if (type != 3)
 			return;
 		for (int h = 0; h < 2; h++)
@@ -178,6 +221,7 @@ namespace
 			Log("libreops: the cfg asks for nothing that is hosted; nothing to do");
 			return false;
 		}
+		InstallLoScopeRelief();
 		FinishSlotConfig();
 		g_treeHookLive = g_loHost->listen("BeforeViewWeaponTree", reinterpret_cast<void *>(&PerfBeforeTreeBuild));
 		g_additiveHooked = g_loHost->listen("AfterViewWeaponAnim", reinterpret_cast<void *>(&LoAfterViewWeaponAnim));

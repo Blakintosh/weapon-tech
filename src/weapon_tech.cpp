@@ -31,6 +31,7 @@ extern "C" __declspec(dllexport) int init(void *)
 		if (g_loHost)  // a new build can take over in a running match: each has a log of its own name
 		{
 			g_hostAssetPools = g_loHost->find("s_assetPools");
+			g_hostDepthStencil = reinterpret_cast<GetDepthStencilState>(g_loHost->find("R_GetDepthStencilState"));
 			char own[MAX_PATH], *name = strrchr(path, '\\') + 1;
 			GetModuleFileNameA(self, own, MAX_PATH);
 			strcpy_s(name, path + MAX_PATH - name, strrchr(own, '\\') + 1);
@@ -54,7 +55,8 @@ extern "C" __declspec(dllexport) int init(void *)
 	else
 		Log("weapon_tech: init called again (a level load): %s", g_wtActive ? "active" : "not active");
 	// Data-only, so not tied to the weapon hooks: runs on any exe it finds R_GetDepthStencilState in (bo3_stencil.h).
-	if (!g_loHost)
+	// LibreOps3 gives it by name; a build of LibreOps3 that does not has nothing to patch with.
+	if (!g_loHost || g_hostDepthStencil)
 		StencilOnInit();
 	return g_wtActive ? 1 : 0;
 }

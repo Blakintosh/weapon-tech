@@ -72,8 +72,11 @@ namespace
 		return true;
 	}
 
+	GetDepthStencilState g_hostDepthStencil;  // LibreOps3 hands its own over (bo3_libreops.h)
 	uintptr_t FindDepthStencilGetter()
 	{
+		if (g_hostDepthStencil)
+			return reinterpret_cast<uintptr_t>(g_hostDepthStencil) - reinterpret_cast<uintptr_t>(g_base);
 		static const uint8_t kOrMask[] = {0x00, 0xE0, 0x1F, 0x00};   // or r, 1FE000h
 		static const uint8_t kAndMask[] = {0xFF, 0x1F, 0xE0, 0xFF};  // and r, 0FFE01FFFh
 		Section secs[8];
