@@ -49,6 +49,6 @@ def test_scope_view(g):
     gun = lops.Gun(g, "sniper_india_kar_upgraded")
     gun.take()
     gun.quiet()
-    a = g.run(120, input="0k201+,8k201-", probes=["ads", "gun.forward"], must=False)["rows"]
-    g.run(80, input="0k201+,8k201-", must=False)
+    a = g.run(120, input="0k201+,12k201-", probes=["ads", "gun.forward"], must=False)["rows"]
+    g.run(80, input="0k201+,12k201-", must=False)
     assert a[-1][0] == 1 and abs(a[-1][1] + 2) < 0.1, a[-1]  # back=-2

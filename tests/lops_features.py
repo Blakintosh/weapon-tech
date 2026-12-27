@@ -48,9 +48,9 @@ def test_hip_and_aimed_rechamber_blend(g):
     gun = lops.Gun(g, "corso_bo7_wt")
     gun.take()
     gun.quiet()
-    g.run(60, input=f"0k{gun.fire}+,6k{gun.fire}-", until="weapon_state == 9")
+    g.run(60, input=f"0k{gun.fire}+,12k{gun.fire}-", until="weapon_state == 9")
     a = g.run(40, input="0k201+", probes=["ads", "node.11.weight", "node.108.weight", "node.11.time", "node.108.time"], must=False)
-    g.run(80, input="0k201-,5k201+,10k201-", must=False)
+    g.run(80, input="0k201-,5k201+,17k201-", must=False)
     both = [r for r in a["rows"] if r[0] and 0.2 < r[0] < 0.8 and r[1] and r[2]]
     assert both, a["rows"][::4]
     assert all(abs(r[2] - r[0]) < 0.1 and abs(r[3] - r[4]) < 0.02 for r in both), both[:4]
@@ -117,8 +117,8 @@ def test_crosshair_values(g):
     a = g.run(100, input=gun.start("reload"), probes=names)["rows"]
     assert a[-1][4] == 1, a[-1]
     gun.quiet()
-    a = g.run(80, input="0k201+,5k201-", probes=[RETICLE + "visible", RETICLE + "scale", "ads"], must=False)["rows"]
-    g.run(80, input="0k201+,5k201-", must=False)
+    a = g.run(80, input="0k201+,12k201-", probes=[RETICLE + "visible", RETICLE + "scale", "ads"], must=False)["rows"]
+    g.run(80, input="0k201+,12k201-", must=False)
     assert a[-1][2] == 1 and a[-1][0] == 0 and min(r[1] for r in a) < 0.8, a[-1]
 
 
@@ -178,8 +178,8 @@ def test_scope_values(g):
     settings(g, f"[features]\nscope_lui = on\n[scope_lui]\nweapon = {GUN}_zm,JokrScopeReticle,3,512")
     gun.quiet()
     names = ["model.hudItems.scopeReticle." + n for n in ("active", "slot", "size", "ammoInClip", "adsFraction")]
-    a = g.run(80, input="0k201+,5k201-", probes=names, must=False)["rows"]
-    g.run(80, input="0k201+,5k201-", must=False)
+    a = g.run(80, input="0k201+,12k201-", probes=names, must=False)["rows"]
+    g.run(80, input="0k201+,12k201-", must=False)
     g.hot(undo=True)
     assert a[-1] == [1, 3, 512, gun.size, 1], a[-1]
 
@@ -210,7 +210,7 @@ def test_aimed_rate_of_fire(g):
     gun.take()
     settings(g, f"[features]\nads_fire_scale = on\n[ads_fire_scale]\nads_fire_scale = {GUN}_zm,2")
     hip = shots(g, gun, f"60k{gun.fire}+")
-    aimed = shots(g, gun, f"0k201+,5k201-,60k{gun.fire}+")
-    g.run(80, input="0k201+,5k201-", must=False)
+    aimed = shots(g, gun, f"0k201+,12k201-,60k{gun.fire}+")
+    g.run(80, input="0k201+,12k201-", must=False)
     g.hot(undo=True)
     assert 1.8 < aimed / hip < 2.2, (hip, aimed)
