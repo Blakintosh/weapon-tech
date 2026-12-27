@@ -27,6 +27,15 @@ extern "C" __declspec(dllexport) int init(void *)
 		GetModuleFileNameA(nullptr, path, MAX_PATH);
 		if (char *slash = strrchr(path, '\\'))
 			strcpy_s(slash + 1, path + MAX_PATH - (slash + 1), "weapon_tech.log");
+		g_loHost = FindLibreOpsHost();  // LibreOps3: we lie beside the program, the cfg in the map's folder
+		if (g_loHost)  // a new build can take over in a running match: each has a log of its own name
+		{
+			g_hostAssetPools = g_loHost->find("s_assetPools");
+			char own[MAX_PATH], *name = strrchr(path, '\\') + 1;
+			GetModuleFileNameA(self, own, MAX_PATH);
+			strcpy_s(name, path + MAX_PATH - name, strrchr(own, '\\') + 1);
+			strcpy_s(strrchr(name, '.'), path + MAX_PATH - strrchr(name, '.'), ".log");
+		}
 		g_log = _fsopen(path, "w", _SH_DENYWR);
 		// Debug aid: WEAPONTECH_CRASHLOG=1 in the game's environment logs access violations as they happen (bo3_crashlog.h).
 		char crashEnv[8] = {};
@@ -37,7 +46,7 @@ extern "C" __declspec(dllexport) int init(void *)
 		GetModuleFileNameA(self, dir, MAX_PATH);
 		if (char *slash = strrchr(dir, '\\'))
 			*slash = 0;
-		WeaponTechInit(dir);
+		WeaponTechInit(g_loHost ? g_loHost->folder : dir);
 		// From here on the game thread only queues log lines; a writer thread writes them every 100 ms.
 		if (StartLogWriter())
 			Log("weapon_tech: log lines are written by a background thread from here on");
@@ -45,7 +54,8 @@ extern "C" __declspec(dllexport) int init(void *)
 	else
 		Log("weapon_tech: init called again (a level load): %s", g_wtActive ? "active" : "not active");
 	// Data-only, so not tied to the weapon hooks: runs on any exe it finds R_GetDepthStencilState in (bo3_stencil.h).
-	StencilOnInit();
+	if (!g_loHost)
+		StencilOnInit();
 	return g_wtActive ? 1 : 0;
 }
 

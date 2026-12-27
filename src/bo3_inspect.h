@@ -355,8 +355,16 @@ namespace
 
 	bool InspectActive(int lc = 0) { return lc >= 0 && lc < 4 && g_ins[lc].active; }
 
+	int (*g_hostKeyDown)(int localClient, int vk);  // LibreOps3: the key as the game sees it (bo3_libreops.h), so a test can press it without a focused window
 	bool InspectKeyEdge(InspectState &s, int lc)
 	{
+		if (g_hostKeyDown)
+		{
+			const bool down = g_hostKeyDown(lc, g_insKey) != 0;
+			const bool edge = down && !s.keyDown;
+			s.keyDown = down;
+			return edge;
+		}
 		const bool down = (GetAsyncKeyState(g_insKey) & 0x8000) != 0;
 		const bool edge = down && !s.keyDown;
 		s.keyDown = down;

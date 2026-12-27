@@ -68,7 +68,7 @@ namespace
 	// outside splitscreen, as in reticle_models, which uses controller 0).
 	void InspectHudSync(int lc, bool inspecting, bool hideHud)
 	{
-		if (lc < 0 || lc >= 4)
+		if (lc < 0 || lc >= 4 || IsLibreOpsExe())  // LibreOps3: the HUD's models aren't offered yet, so it stays as it is
 			return;
 		if (!InspectHudRootsOk())
 			return;

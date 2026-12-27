@@ -103,7 +103,8 @@ namespace
 	uintptr_t kSlotRootInitFn = 0;           // retail: the node-init function the root init calls
 	uintptr_t kSlotCreateStores = 0x23FD875; // XAnimCreate: entry +0x00 = 1 (no children), +0x10 = parts
 	uintptr_t kSlotEnsureInfo = 0x24013AB;   // EnsureInfo: parent (+0x08), children (+0x02), parts (+0x10)
-	constexpr size_t kXaEntries = 0x28, kXaStride = 0x18, kXaBytes = kXaEntries + kXaStride * 197;
+	size_t kXaEntries = 0x28;  // LibreOps3's XAnim has one pointer more: 0x30 (ApplyLibreOpsAddresses)
+	constexpr size_t kXaStride = 0x18;
 
 	struct SlotRun
 	{
@@ -327,6 +328,8 @@ namespace
 	// The tree-build data and code these edits stand on, as read in the Enhanced exe (IDA 2026-10-02).
 	bool SlotShapeOk(const char **what)
 	{
+		if (IsLibreOpsExe())
+			return true;  // no code to look at; XaLooksBuilt checks each tree itself before it is touched
 		static const uint32_t kGroups[7][3] = {{176, 177, 177}, {178, 179, 179}, {182, 183, 183}, {184, 185, 192},
 		                                       {180, 181, 181}, {193, 194, 194}, {195, 196, 196}};
 		const uint8_t *t = At<uint8_t>(kSlotGroupTable);
@@ -432,7 +435,7 @@ namespace
 	// (entries we never touch, so this holds before and after our edits)
 	bool XaLooksBuilt(uint8_t *xa)
 	{
-		return FastReadable(xa, kXaBytes) && (XaKids(xa, 0) == 196 || XaKids(xa, 0) == VnRootKids()) && XaFirst(xa, 0) == 1 &&
+		return FastReadable(xa, kXaEntries + kXaStride * 197) && (XaKids(xa, 0) == 196 || XaKids(xa, 0) == VnRootKids()) && XaFirst(xa, 0) == 1 &&
 		       XaKids(xa, 184) == 8 &&
 		       (XaFlags(xa, 184) & 0x10) && XaFirst(xa, 184) == 185 && XaKids(xa, 193) == 1 && (XaFlags(xa, 193) & 0x10) &&
 		       XaFirst(xa, 193) == 194;

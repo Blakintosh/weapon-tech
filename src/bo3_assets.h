@@ -56,11 +56,14 @@ namespace
 		return true;
 	}
 
+	void *g_hostAssetPools;  // LibreOps3 hands its table over (weapon_tech.cpp, before the cfg is read)
 	XAssetPool *FindAssetPools()
 	{
 		static XAssetPool *s_pools;
 		if (s_pools)
 			return s_pools;
+		if (g_hostAssetPools)
+			return s_pools = static_cast<XAssetPool *>(g_hostAssetPools);
 		if (!g_base)
 			g_base = reinterpret_cast<uint8_t *>(GetModuleHandleA(nullptr));
 		const size_t tableSize = sizeof(XAssetPool) * kAssetTypeCount;

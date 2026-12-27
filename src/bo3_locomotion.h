@@ -405,7 +405,7 @@ namespace
 	{
 		auto *tree = *reinterpret_cast<uint8_t **>(dobj);
 		const uint8_t *xa = tree && LocoReadable(rc, tree, 8) ? *reinterpret_cast<uint8_t **>(tree) : nullptr;
-		const uint8_t *entry = xa ? xa + 0x28 + 0x18 * node : nullptr;
+		const uint8_t *entry = xa ? xa + (IsLibreOpsExe() ? 0x30 : 0x28) + 0x18 * node : nullptr;
 		if (!entry || !LocoReadable(rc, entry, 0x18) || *reinterpret_cast<const uint16_t *>(entry + 2) != 0)
 			return nullptr;
 		return *reinterpret_cast<const uint8_t *const *>(entry + 0x10);

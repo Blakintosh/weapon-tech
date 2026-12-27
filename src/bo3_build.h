@@ -17,7 +17,7 @@
 
 namespace
 {
-	enum class WtExe { Unknown, Enhanced, Retail };
+	enum class WtExe { Unknown, Enhanced, Retail, LibreOps };  // LibreOps: bo3_libreops.h
 	WtExe g_wtExe = WtExe::Unknown;
 
 	constexpr DWORD kEnhancedImageSize = 0x1A53F000, kEnhancedStamp = 0x67363F2A;
@@ -25,9 +25,10 @@ namespace
 
 	inline bool IsRetailExe() { return g_wtExe == WtExe::Retail; }
 	inline bool IsEnhancedExe() { return g_wtExe == WtExe::Enhanced; }
+	inline bool IsLibreOpsExe() { return g_wtExe == WtExe::LibreOps; }
 	// The per-feature install gate: one of the two exes this DLL has addresses for.
-	inline bool WtExeSupported() { return g_wtExe != WtExe::Unknown; }
-	inline const char *WtExeName() { return IsRetailExe() ? "retail" : IsEnhancedExe() ? "enhanced" : "unknown"; }
+	inline bool WtExeSupported() { return IsEnhancedExe() || IsRetailExe(); }
+	inline const char *WtExeName() { return IsRetailExe() ? "retail" : IsEnhancedExe() ? "enhanced" : IsLibreOpsExe() ? "libreops" : "unknown"; }
 
 	// Debug aid: WEAPONTECH_SKIP=<name>[,<name>...] in the game's environment leaves those install groups out (bisecting
 	// a crash). Names: melee, recoil, anim, perf, ik, inspect, intmelee, interrupt, segreload, slide, vmfov.

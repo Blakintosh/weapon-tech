@@ -57,6 +57,7 @@
 #include "bo3_scope_lui.h"
 #include "bo3_ammocap.h"
 #include "bo3_laser.h"
+#include "bo3_libreops.h"
 
 namespace
 {
@@ -772,6 +773,12 @@ namespace
 		Log("weapon_tech %s loaded from %s", WT_VERSION_STRING, dllDir);
 		if (!LoadWeaponTechConfig(dllDir))
 			return false;
+		if (g_loHost)
+		{
+			g_wtActive = InstallLibreOps();
+			Log("weapon_tech: %s", g_wtActive ? "ACTIVE in LibreOps3" : "NOT active in LibreOps3 (see above)");
+			return g_wtActive;
+		}
 		if (!KnownBuild())
 		{
 			Log("weapon_tech: unrecognised BlackOps3.exe build; nothing installed");

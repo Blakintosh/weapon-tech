@@ -1,0 +1,172 @@
+// The third exe: LibreOps3 (libreops3.exe), the rebuilt engine. Nothing is patched there and no address is known: the
+// program offers functions and variables by name and calls us at named moments (LibreOps_GetModHost, its
+// src/libreops/mod_host.h). A new build of it therefore needs no new weapon_tech.dll.
+//
+// The k... "RVAs" of the other headers are filled in as distances from g_base, so At<>() and the call helpers work as on
+// the other two exes. What a feature patches into the code has no counterpart until LibreOps3 has an event for it, so only
+// the features below run; each other one the cfg asks for is named in the log and stays off.
+//   on:  additive layers (193 / 195 and the purpose slots: empty, bullets, recoil, ads; both hands), ammo hide, weapon
+//        offsets with kick / camera / kick return, sway, locomotion, empty melee / raise / drop, inspect (without its HUD)
+#pragma once
+#include <type_traits>
+
+namespace
+{
+	struct LibreOpsModHost  // as in LibreOps3's mod_host.h, version 1
+	{
+		uint32_t version, size;
+		const char *folder;  // of the DLL the map asked for: its weapon_tech.cfg lies there, not beside this DLL
+		void *(*find)(const char *name);
+		bool (*listen)(const char *event, void *function);
+		void (*log)(const char *text);
+		void *(*wrap)(const char *place, void *function);  // gives back the game's own
+	};
+	const LibreOpsModHost *g_loHost;
+
+	const LibreOpsModHost *FindLibreOpsHost()
+	{
+		using GetFn = const LibreOpsModHost *(*)(uint32_t);
+		const auto get = reinterpret_cast<GetFn>(GetProcAddress(GetModuleHandleA(nullptr), "LibreOps_GetModHost"));
+		const LibreOpsModHost *host = get ? get(1) : nullptr;
+		return host && host->size >= sizeof(LibreOpsModHost) ? host : nullptr;
+	}
+
+	void *(*g_loClientActive)(int localClient);
+
+	// Kick return edits the client's own view angles: the other exes catch clientActive in a stub, here it is asked for.
+	void LoAfterViewWeaponAnim(uint8_t *ps, uint8_t *vm, int lc)
+	{
+		if (ps && g_loClientActive)
+			g_clCapture.cl = static_cast<uint8_t *>(g_loClientActive(lc)), g_clCapture.cg = ps - kCgPredictedPsOffset;
+		AfterViewWeaponAnim(ps, vm);
+	}
+
+	bool ApplyLibreOpsAddresses()
+	{
+		g_base = reinterpret_cast<uint8_t *>(GetModuleHandleA(nullptr));
+		static const struct
+		{
+			const char *name;
+			uintptr_t *at;
+		} kNeeds[] = {
+			{"XAnimSetGoalWeight", &kSetGoalWeight},
+			{"XAnimGetInfoIndex", &kGetInfoIndex},
+			{"XAnimSyncTime", &kSyncTime},
+			{"SL_GetString", &kSLGetString},
+			{"DObjGetBoneIndex", &kDObjGetBoneIndex},
+			{"BG_GetViewmodelWeapon", &kGetViewmodelWeapon},
+			{"BG_IsDualWield", &kIsDualWield},
+			{"BG_GetDualWieldWeapon", &kInsDualWieldWeapon},
+			{"BG_GetWeaponForAmmoClip", &kClipSlotWeapon},
+			{"g_xAnimInfo", &kXAnimInfo},
+			{"bg_weaponVariantDefs", &kWeaponVariants},
+			{"bg_lastParsedWeaponIndex", &kVariantCount},
+			{"scrMemTreePub.mt_buffer", &kSLTable},
+		};
+		if (const auto entries = reinterpret_cast<const uint32_t *>(g_loHost->find("offsetof(XAnim, entries)")))
+			kXaEntries = *entries;
+		g_hostSeconds = reinterpret_cast<double (*)()>(g_loHost->find("Seconds"));
+		bool all = true;
+		for (const auto &n : kNeeds)
+		{
+			const void *p = g_loHost->find(n.name);
+			if (!p)
+				Log("libreops: this build doesn't offer %s", n.name), all = false;
+			*n.at = reinterpret_cast<uintptr_t>(p) - reinterpret_cast<uintptr_t>(g_base);
+		}
+		return all;
+	}
+
+	// The features without a counterpart yet: off, and said so.
+	void DropUnhostedFeatures()
+	{
+		Log("libreops: NOT HOSTED, off whatever the cfg says: interrupts, segmented / scripted reload, IK, slide, gestures, sprint layer, "
+		    "rechamber blend, MW layers, ADS fire scale, viewmodel FOV, reticle, scope, stencil, ammo cap, laser, inspect's HUD. Check those in BO3 (bo3h)");
+	}
+
+	// The three clip-empty answers (and the empty gun's melee) that InstallAdditives and InstallEmptyMeleeRaise patch out of
+	// the other exes' code. Asked on the server's and the client's thread; only reads what the cfg set before.
+	using ClipEmptyFn = int (*)(void *ps, int hand, int what);
+	ClipEmptyFn g_loClipEmpty;
+	enum { kLoEmptyRaise, kLoEmptyDrop, kLoEmptyMeleeEnd, kLoEmptyMelee };  // LibreOps3's mod_host.h
+	int LoClipEmpty(void *ps, int hand, int what)
+	{
+		if (what == kLoEmptyMeleeEnd ? g_intEmptyMelee : g_emptyMeleeFix)
+			return 0;
+		return g_loClipEmpty ? g_loClipEmpty(ps, hand, what) : 0;
+	}
+
+	bool InstallLoEmptyMelee()
+	{
+		if (!g_emptyMeleeFix && !g_intEmptyMelee)
+			return false;
+		// Another thread may ask before wrap is back: until then the hook has no game function to pass on to, for one frame.
+		g_loClipEmpty = reinterpret_cast<ClipEmptyFn>(g_loHost->wrap("ClipEmpty", reinterpret_cast<void *>(&LoClipEmpty)));
+		Log("libreops: an empty gun's own melee and normal raise / drop %s, its raise after a melee kept %s", g_loClipEmpty && g_emptyMeleeFix ? "on" : "off",
+		    g_loClipEmpty && g_intEmptyMelee ? "on" : "off");
+		return g_loClipEmpty != nullptr;
+	}
+
+	bool InstallLoInspect()
+	{
+		if (!g_insEnable || !g_insCount)
+			return false;
+		g_hostKeyDown = reinterpret_cast<int (*)(int, int)>(g_loHost->find("IsKeyDown"));
+		g_insAkimbo = g_insAkimboCfg;  // the offsets are checked where LibreOps3 is compiled
+		g_insOn = g_hostKeyDown && g_loHost->listen("BeforeViewWeaponAnim", reinterpret_cast<void *>(&BeforeViewWeaponAnim));
+		Log("libreops: inspect %s: %d weapon line(s), key 0x%02X", g_insOn ? "on" : "OFF (this build has no BeforeViewWeaponAnim or IsKeyDown)", g_insCount, g_insKey);
+		return g_insOn;
+	}
+
+	bool InstallLibreOps()
+	{
+		if (!ApplyLibreOpsAddresses())
+			return false;
+		g_wtExe = WtExe::LibreOps;
+		g_vmWeaponCheck = 1;  // the function comes by name: no call site to check
+		DropUnhostedFeatures();
+		FinishLocomotionConfig();
+		FinishSwayConfig();
+		const bool sway = SwayConfigured(), loco = LocomotionConfigured();
+		const bool melee = InstallLoEmptyMelee(), inspect = InstallLoInspect();
+		if (!g_additiveCount && !g_ammoHideCount && !g_wopCount && !sway && !loco && !melee && !inspect)
+		{
+			Log("libreops: the cfg asks for nothing that is hosted; nothing to do");
+			return false;
+		}
+		FinishSlotConfig();
+		g_treeHookLive = g_loHost->listen("BeforeViewWeaponTree", reinterpret_cast<void *>(&PerfBeforeTreeBuild));
+		g_additiveHooked = g_loHost->listen("AfterViewWeaponAnim", reinterpret_cast<void *>(&LoAfterViewWeaponAnim));
+		if (!g_additiveHooked)
+			return false;
+		if (g_wopCount || sway)
+		{
+			// The game's own functions first: a frame may come between two of these lines only on this same thread, but the
+			// hooks call them unconditionally.
+			auto wrap = [](const char *place, auto &orig, void *fn) {
+				void *game = g_loHost->wrap(place, fn);
+				orig = reinterpret_cast<std::remove_reference_t<decltype(orig)>>(game);
+				if (!game)
+					Log("libreops: place %s refused", place);
+				return game != nullptr;
+			};
+			const bool gun = wrap("PlaceViewWeapon", g_calcWeaponPos, reinterpret_cast<void *>(&CalcWeaponPosHook));
+			const bool view = wrap("ViewAxis", g_viewAnglesToAxis, reinterpret_cast<void *>(&ViewAxisHook));
+			const bool fire = wrap("ViewFireRecoil", g_fireRecoil, reinterpret_cast<void *>(&FireRecoilHook));
+			g_swayHooked = sway && gun;
+			bool kicks = false;
+			for (int i = 0; i < g_wopCount; i++)
+				kicks |= g_wops[i].kickCount > 0;
+			g_loClientActive = reinterpret_cast<void *(*)(int)>(g_loHost->find("CL_GetLocalClientGlobals"));
+			g_kickReturnHooked = g_wopKickReturn && kicks && g_loClientActive;
+			Log("libreops: gun placement %s, camera %s, per-shot kick %s, kick return %s", gun ? "on" : "OFF", view ? "on" : "OFF", fire ? "on" : "OFF",
+			    g_kickReturnHooked ? "on" : "off");
+		}
+		ResolveAllVariants();
+		if (g_perfCfgWatch)
+			StartCfgWatch();
+		Log("libreops: connected, no code patched (%d layer(s), %d ammo hide(s), %d gun(s) with weapon offsets, sway %s, locomotion %s)", g_additiveCount, g_ammoHideCount,
+		    g_wopCount, sway ? "on" : "off", loco ? "on" : "off");
+		return true;
+	}
+}

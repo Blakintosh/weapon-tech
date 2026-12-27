@@ -811,8 +811,11 @@ namespace
 		}
 	}
 
+	double (*g_hostSeconds)();  // LibreOps3's own clock (bo3_libreops.h): in its tests the game doesn't run at the speed of the wall clock
 	double NowSeconds()
 	{
+		if (g_hostSeconds)
+			return g_hostSeconds();
 		static LARGE_INTEGER freq = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return f; }();
 		LARGE_INTEGER t;
 		QueryPerformanceCounter(&t);
