@@ -147,6 +147,18 @@ namespace
 		return g_insOn;
 	}
 
+	// Hot reload in LibreOps3's edition for modders: animations have new contents at their old addresses. Our muted copies
+	// point into what is gone: made anew before anything reads them.
+	void LoAssetsReplaced(int type, const char *const *, int)
+	{
+		if (type != 3)
+			return;
+		for (int h = 0; h < 2; h++)
+			for (int s = 0; s < 2; s++)
+				if (const uint8_t *real = g_srlSilentSrc[h][s])
+					g_srlSilentSrc[h][s] = nullptr, SrlEnsureSilent(h, s, real);
+	}
+
 	bool InstallLibreOps()
 	{
 		if (!ApplyLibreOpsAddresses())
@@ -200,6 +212,7 @@ namespace
 			Log("libreops: gun placement %s, camera %s, per-shot kick %s, kick return %s", gun ? "on" : "OFF", view ? "on" : "OFF", fire ? "on" : "OFF",
 			    g_kickReturnHooked ? "on" : "off");
 		}
+		g_loHost->listen("AssetsReplaced", reinterpret_cast<void *>(&LoAssetsReplaced));
 		ResolveAllVariants();
 		if (g_perfCfgWatch)
 			StartCfgWatch();
