@@ -250,7 +250,7 @@ namespace
 	{
 		if (!InspectHudRootsOk())
 			return false;
-		const uint16_t root = At<uint16_t>(kInsHudRoots)[0];
+		const uint16_t root = InsHudRoot(0);
 		if (!root)
 			return false;
 		const auto create = reinterpret_cast<RtCreateFn>(At<uint8_t>(kInsHudCreateModel));
@@ -429,7 +429,7 @@ namespace
 	{
 		if (!g_sluiEnable || WtDebugSkip("scope_lui"))
 			return;
-		if (!WtExeSupported())
+		if (!WtExeSupported() && !IsLibreOpsExe())
 		{
 			Log("scope_lui: unknown exe; not installed");
 			return;

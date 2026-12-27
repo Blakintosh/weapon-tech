@@ -5,9 +5,7 @@
 // The k... "RVAs" of the other headers are filled in as distances from g_base, so At<>() and the call helpers work as on
 // the other two exes. What a feature patches into the code has no counterpart until LibreOps3 has an event for it, so only
 // the features below run; each other one the cfg asks for is named in the log and stays off.
-//   on:  additive layers (193 / 195 and the purpose slots: empty, bullets, recoil, ads; both hands), ammo hide, weapon
-//        offsets with kick / camera / kick return, sway, locomotion, empty melee / raise / drop, inspect (without its HUD),
-//        segmented and scripted reloads
+//   All features run there but scopeview_adsres (and gestures_debug names no notes).
 #pragma once
 #include <type_traits>
 
@@ -65,6 +63,8 @@ namespace
 			{"scrMemTreePub.mt_buffer", &kSLTable},
 		};
 		g_hostWrap = g_loHost->wrap;
+		g_hostFind = g_loHost->find;
+		g_hostListen = g_loHost->listen;
 		if (const auto entries = reinterpret_cast<const uint32_t *>(g_loHost->find("offsetof(XAnim, entries)")))
 			kXaEntries = *entries;
 		g_hostSeconds = reinterpret_cast<double (*)()>(g_loHost->find("Seconds"));
@@ -109,8 +109,8 @@ namespace
 	// The features without a counterpart yet: off, and said so.
 	void DropUnhostedFeatures()
 	{
-		Log("libreops: NOT HOSTED, off whatever the cfg says: gestures, reticle, scope view, scope anti-aliasing, scope reticle (LUI), "
-		    "inspect's HUD. Check those in BO3 (bo3h)");
+		if (g_svCount && g_svAdsRes > 0 && g_svAdsRes < 100)
+			Log("libreops: NOT HOSTED: scopeview_adsres (the world at a lower resolution while aimed); it stays at full resolution. Check it in BO3 (bo3h)");
 	}
 
 	// The three clip-empty answers (and the empty gun's melee) that InstallAdditives and InstallEmptyMeleeRaise patch out of
@@ -142,7 +142,7 @@ namespace
 			return false;
 		g_hostKeyDown = reinterpret_cast<int (*)(int, int)>(g_loHost->find("IsKeyDown"));
 		g_insAkimbo = g_insAkimboCfg;  // the offsets are checked where LibreOps3 is compiled
-		g_insOn = g_hostKeyDown && g_loHost->listen("BeforeViewWeaponAnim", reinterpret_cast<void *>(&BeforeViewWeaponAnim));
+		g_insOn = g_hostKeyDown && InstallBeforeAnimHook("inspect");
 		Log("libreops: inspect %s: %d weapon line(s), key 0x%02X", g_insOn ? "on" : "OFF (this build has no BeforeViewWeaponAnim or IsKeyDown)", g_insCount, g_insKey);
 		return g_insOn;
 	}
@@ -164,6 +164,13 @@ namespace
 		memcpy(f + kExtraCam, g_loScopeParams, 16);
 		memcpy(f + kClipPlanes, g_loScopeParams + 4, 32);
 	}
+	void InstallLoScopeParams()
+	{
+		if (g_scopeParamsInstalled)
+			return;
+		g_svXcParam = g_loScopeParams, g_srlfParam0 = g_loScopeParams + 4, g_srlfParam1 = g_loScopeParams + 8;
+		g_scopeParamsInstalled = g_loHost->listen("BeforeConstants", reinterpret_cast<void *>(&LoBeforeConstants));
+	}
 	// The bones of the view model: IK, the round guard and scope relief work on them right after the game has.
 	bool InstallLoSkeleton()
 	{
@@ -177,8 +184,7 @@ namespace
 			return false;
 		if (relief)
 		{
-			g_svXcParam = g_loScopeParams, g_srlfParam0 = g_loScopeParams + 4, g_srlfParam1 = g_loScopeParams + 8;
-			g_scopeParamsInstalled = g_loHost->listen("BeforeConstants", reinterpret_cast<void *>(&LoBeforeConstants));
+			InstallLoScopeParams();
 		}
 		g_ikHooked = g_loHost->wrap("Skeleton", reinterpret_cast<void *>(&IkCalcSkelHook)) != nullptr;
 		Log("ik: %s; ik_enable %d, %d weapon line(s), %d ik_notes line(s)", g_ikHooked ? "connected" : "OFF", g_ikEnable, g_ikWeaponCount, g_ikNotesCfgCount);
@@ -294,16 +300,94 @@ namespace
 		Log("laser: end effects of lasers that are no longer drawn are %s", g_lzInstalled ? "ended" : "left alone (this build doesn't offer it)");
 	}
 
-	// In front of the gun hook, as on the other exes: both only add offsets. g_calcWeaponPos has to be set before.
-	void InstallLoVmFov(bool gunHooked)
+	// Where the gun is drawn is ONE place of the host, and three features want it: the gun's own offsets, vmfov and the scope
+	// view's pull-back. Each goes in front of the one before, as on the other exes; all of them only add offsets.
+	using LoPlaceGunFn = void (*)(void *cg, float *placement, float *ang);
+	std::atomic<LoPlaceGunFn> g_loPlaceGun;
+	void LoPlaceGun(void *cg, float *placement, float *ang) { g_loPlaceGun.load(std::memory_order_acquire)(cg, placement, ang); }
+	bool LoPutBeforeGun(void *hook, void **next)
+	{
+		if (!g_loPlaceGun)
+		{
+			void *game = g_loHost->find("PlaceViewWeapon");
+			if (!game)
+				return false;
+			g_loPlaceGun = reinterpret_cast<LoPlaceGunFn>(game);
+			if (!g_loHost->wrap("PlaceViewWeapon", reinterpret_cast<void *>(&LoPlaceGun)))
+				return g_loPlaceGun = nullptr, false;
+		}
+		*next = reinterpret_cast<void *>(g_loPlaceGun.load());
+		g_loPlaceGun = reinterpret_cast<LoPlaceGunFn>(hook);
+		return true;
+	}
+
+	void InstallLoVmFov()
 	{
 		if (g_vmHooked || g_vm.mode == kVmOff)
 			return;
-		void *game = g_loHost->wrap("PlaceViewWeapon", reinterpret_cast<void *>(&VmFovHook));
-		g_vmNext = gunHooked ? &CalcWeaponPosHook : reinterpret_cast<VmCalcWeaponPosFn>(game);
-		g_vmHooked = game != nullptr;
+		g_vmHooked = LoPutBeforeGun(reinterpret_cast<void *>(&VmFovHook), reinterpret_cast<void **>(&g_vmNext));
 		char buf[96];
 		Log("vmfov: %s; %s", g_vmHooked ? "connected" : "OFF", VmModeText(g_vm, buf, sizeof(buf)));
+	}
+
+	// The values that the scripts of the HUD see: inspect, the crosshair and a scope's own reticle publish them.
+	bool InstallLoUi()
+	{
+		const bool ok = LoAddress("UI_CreateModel", kInsHudCreateModel) && LoAddress("UI_SetInt", kInsHudSetInt) && LoAddress("UI_SetReal", kRtSetReal) &&
+		                LoAddress("UI_SetString", kRtSetString) && LoAddress("BG_GetSpreadForWeapon", kRtGetSpread);
+		if (!ok)
+			return Log("libreops: the HUD's values are OFF"), false;
+		g_hostUiTrue = reinterpret_cast<int (*)(uint16_t)>(g_loHost->find("UI_IsTrue"));
+		g_hostUiRoot = reinterpret_cast<uint16_t (*)(int)>(g_loHost->find("UI_GetRootModel"));
+		return g_hostUiTrue && g_hostUiRoot;
+	}
+
+	// The crosshair: its pieces come through the host one by one.
+	using LoPieceFn = void (*)(int part, void *, float, float, float, float, float, int, int, float, const float *, void *, void *);
+	LoPieceFn g_loPiece;
+	void LoCrosshairPiece(int part, void *place, float x, float y, float z, float w, float h, int horz, int vert, float angle, const float *color, void *material, void *image)
+	{
+		(part == kRtSides ? &RtQuadHook<kRtSides> : &RtQuadHook<kRtCookOff>)(place, x, y, z, w, h, horz, vert, angle, color, material, image);
+	}
+	using LoAimFn = void (*)(int, uint8_t *, float *, float, float, float);
+	LoAimFn g_loAim;
+	void LoCrosshairAim(int lc, uint8_t *def, float *color, float x, float y, float scale) { RtCenterAdsHook(lc, def, color, x, y, scale); }
+	void LoBeforeCrosshair(uint8_t *cg, uint8_t *ps) { RtShouldDrawHook(cg, ps); }
+	void InstallLoReticle()
+	{
+		if (!g_rtEnable || g_rtInstalled)
+			return;
+		g_loPiece = reinterpret_cast<LoPieceFn>(g_loHost->find("CrosshairPiece"));
+		g_loAim = reinterpret_cast<LoAimFn>(g_loHost->find("CrosshairAim"));
+		g_rtCentrePic = reinterpret_cast<RtCentrePicFn>(g_loHost->find("CrosshairCentre"));
+		if (!g_hostUiRoot || !g_loPiece || !g_loAim || !g_rtCentrePic)
+		{
+			Log("reticle: OFF, this build doesn't offer it");
+			return;
+		}
+		g_rtQuad = +[](void *place, float x, float y, float z, float w, float h, int horz, int vert, float angle, const float *color, void *material, void *image) {
+			g_loPiece(kRtSides, place, x, y, z, w, h, horz, vert, angle, color, material, image);
+		};
+		g_rtCenterAds = +[](int lc, uint8_t *def, float *color, float x, float y, float scale) -> int64_t { return g_loAim(lc, def, color, x, y, scale), 0; };
+		g_rtShouldDraw = +[](uint8_t *, uint8_t *) { return true; };  // the game asks itself
+		g_rtInstalled = g_loHost->wrap("CrosshairPiece", reinterpret_cast<void *>(&LoCrosshairPiece)) &&
+		                g_loHost->wrap("CrosshairCentre", reinterpret_cast<void *>(&RtCentrePicHook)) &&
+		                g_loHost->wrap("CrosshairAim", reinterpret_cast<void *>(&LoCrosshairAim)) &&
+		                g_loHost->listen("BeforeCrosshair", reinterpret_cast<void *>(&LoBeforeCrosshair));
+		Log("reticle: %s: hudItems.reticle.* published every frame (default_weapons %d, %d weapon line(s)), the engine crosshair hidden while LUI sets "
+		    "hudItems.reticle.useLUI", g_rtInstalled ? "connected" : "OFF", g_rtDefaultWeapons, g_rtWeaponCount);
+	}
+
+	// The scope as a second view: the engine's own extra camera, set up before the engine looks which ones it needs.
+	void InstallLoScopeView()
+	{
+		if (!g_svCount || g_svInstalled || !LoAddress("R_CodeImage_Create", kSvCreateImage))
+			return;
+		InstallLoScopeParams();
+		LoPutBeforeGun(reinterpret_cast<void *>(&ScopeViewCalcHook), reinterpret_cast<void **>(&g_svNextCalc));
+		g_svInstalled = g_loHost->listen("BeforeExtraCams", reinterpret_cast<void *>(&ScopeViewFrame));
+		Log("scopeview: %s for %d weapon(s) (hip FOV %s, idle FOV %.2f, entity %d)", g_svInstalled ? "connected" : "OFF", g_svCount, g_svHipFov ? "on" : "off",
+		    g_svIdleFov, g_svEntity);
 	}
 
 	// Hot reload in LibreOps3's edition for modders: animations have new contents at their old addresses. Our muted copies
@@ -329,6 +413,7 @@ namespace
 		DropUnhostedFeatures();
 		FinishLocomotionConfig();
 		FinishSwayConfig();
+		const bool ui = InstallLoUi();
 		const bool sway = SwayConfigured(), loco = LocomotionConfigured();
 		const bool melee = InstallLoEmptyMelee(), inspect = InstallLoInspect();
 		const bool trees = ApplyLoReloadAddresses();
@@ -339,7 +424,7 @@ namespace
 		InstallLoAmmoCap();
 		InstallLoLaser();
 		if (!g_additiveCount && !g_ammoHideCount && !g_wopCount && !sway && !loco && !melee && !inspect && !reloads && !interrupts &&
-		    !slide && !fireTime && !skeleton && g_vm.mode == kVmOff && !g_slyCount && !g_rbCount && !g_mwlCount)
+		    !slide && !fireTime && !skeleton && g_vm.mode == kVmOff && !GesturesWanted() && !(ui && (g_rtEnable || g_sluiEnable)) && !g_svCount && !g_slyCount && !g_rbCount && !g_mwlCount)
 		{
 			Log("libreops: the cfg asks for nothing that is hosted; nothing to do");
 			return false;
@@ -358,7 +443,7 @@ namespace
 		InstallSprintLayer();
 		InstallRechamberBlend();
 		InstallMwLayers();
-		bool gunHooked = false;
+		InstallGestures();
 		if (g_wopCount || sway)
 		{
 			// The game's own functions first: a frame may come between two of these lines only on this same thread, but the
@@ -370,11 +455,10 @@ namespace
 					Log("libreops: place %s refused", place);
 				return game != nullptr;
 			};
-			const bool gun = wrap("PlaceViewWeapon", g_calcWeaponPos, reinterpret_cast<void *>(&CalcWeaponPosHook));
+			const bool gun = LoPutBeforeGun(reinterpret_cast<void *>(&CalcWeaponPosHook), reinterpret_cast<void **>(&g_calcWeaponPos));
 			const bool view = wrap("ViewAxis", g_viewAnglesToAxis, reinterpret_cast<void *>(&ViewAxisHook));
 			const bool fire = wrap("ViewFireRecoil", g_fireRecoil, reinterpret_cast<void *>(&FireRecoilHook));
 			g_swayHooked = sway && gun;
-			gunHooked = gun;
 			bool kicks = false;
 			for (int i = 0; i < g_wopCount; i++)
 				kicks |= g_wops[i].kickCount > 0;
@@ -383,7 +467,11 @@ namespace
 			Log("libreops: gun placement %s, camera %s, per-shot kick %s, kick return %s", gun ? "on" : "OFF", view ? "on" : "OFF", fire ? "on" : "OFF",
 			    g_kickReturnHooked ? "on" : "off");
 		}
-		InstallLoVmFov(gunHooked);
+		InstallLoVmFov();
+		InstallLoScopeView();
+		InstallScopeAaBypass();
+		InstallScopeLui();
+		InstallLoReticle();
 		g_loHost->listen("AssetsReplaced", reinterpret_cast<void *>(&LoAssetsReplaced));
 		ResolveAllVariants();
 		if (g_perfCfgWatch)

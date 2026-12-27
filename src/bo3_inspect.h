@@ -642,6 +642,13 @@ namespace
 	{
 		if (g_insHooked)
 			return true;
+		if (IsLibreOpsExe())
+		{
+			g_insHooked = g_hostListen("BeforeViewWeaponAnim", reinterpret_cast<void *>(&BeforeViewWeaponAnim));
+			g_ikInspectActive = [] { return InspectActive(0); };
+			Log("%s: %s", who, g_insHooked ? "called before the engine chooses the animations" : "this build has no BeforeViewWeaponAnim");
+			return g_insHooked;
+		}
 		if (!WtExeSupported())
 		{
 			Log("%s: unknown exe; the hook before CG_UpdateViewWeaponAnim isn't installed", who);

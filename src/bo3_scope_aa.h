@@ -167,6 +167,34 @@ float4 ps_main(float4 pos : SV_Position) : SV_Target
 		return srlfAds || svAds;
 	}
 
+	void AaCapture(ID3D11DeviceContext *ctx, ID3D11RenderTargetView *rtv, uint16_t rtId);
+	void AaRestore(ID3D11DeviceContext *ctx, uint16_t rtId, ID3D11RenderTargetView *rtv, ID3D11DepthStencilView *origDsv, ID3D11DepthStencilView *sceneDsv);
+	// LibreOps3 hands the picture and the scene's stencil over, before its anti-aliasing and after it.
+	void AaBeforeLo(ID3D11DeviceContext *ctx, ID3D11RenderTargetView *picture, ID3D11DepthStencilView *)
+	{
+		g_aaPreValid = false;
+		if (AaShouldBypass())
+			AaCapture(ctx, picture, 2);
+	}
+	void AaAfterLo(ID3D11DeviceContext *ctx, ID3D11RenderTargetView *picture, ID3D11DepthStencilView *sceneDepth)
+	{
+		if (!g_aaPreValid || g_aaD3DFailed || !g_aaPre.srv)
+			return;
+		g_aaPreValid = false;
+		// AaRestore lets go of all three, as its other caller got them
+		ID3D11DepthStencilView *bound = nullptr;
+		ID3D11RenderTargetView *target = nullptr;
+		ctx->OMGetRenderTargets(1, &target, &bound);
+		if (target != picture)
+		{
+			if (target) target->Release();
+			if (bound) bound->Release();
+			return;
+		}
+		sceneDepth->AddRef();
+		AaRestore(ctx, 2, target, bound, sceneDepth);
+	}
+
 	void AaPreHook(uint8_t *state, uint8_t *viewInfo)
 	{
 		g_aaOrigBloomLut(state, viewInfo);
@@ -210,6 +238,16 @@ float4 ps_main(float4 pos : SV_Position) : SV_Target
 			rtDsv->Release();
 		if (rtv)
 		{
+			AaCapture(ctx, rtv, rtId);
+			rtv->Release();
+		}
+		if (prevRtId != rtId)
+			g_aaOrigSetRt(state, prevRtId <= 1 ? 0 : prevRtId);
+	}
+
+	void AaCapture(ID3D11DeviceContext *ctx, ID3D11RenderTargetView *rtv, uint16_t rtId)
+	{
+		{
 			ID3D11Resource *res = nullptr;
 			rtv->GetResource(&res);
 			UINT w = 0, h = 0;
@@ -238,10 +276,7 @@ float4 ps_main(float4 pos : SV_Position) : SV_Target
 				}
 			}
 			if (res) res->Release();
-			rtv->Release();
 		}
-		if (prevRtId != rtId)
-			g_aaOrigSetRt(state, prevRtId <= 1 ? 0 : prevRtId);
 	}
 
 	void AaPostHook(uint8_t *state, uint16_t rtId)
@@ -269,6 +304,12 @@ float4 ps_main(float4 pos : SV_Position) : SV_Target
 		ID3D11RenderTargetView *rtv = nullptr;
 		ID3D11DepthStencilView *origDsv = nullptr;
 		ctx->OMGetRenderTargets(1, &rtv, &origDsv);
+		AaRestore(ctx, rtId, rtv, origDsv, sceneDsv);
+	}
+
+	// Lets go of the three views.
+	void AaRestore(ID3D11DeviceContext *ctx, uint16_t rtId, ID3D11RenderTargetView *rtv, ID3D11DepthStencilView *origDsv, ID3D11DepthStencilView *sceneDsv)
+	{
 		ID3D11DepthStencilView *useDsv = origDsv ? origDsv : sceneDsv;
 		if (!rtv || !useDsv)
 		{
@@ -391,6 +432,13 @@ float4 ps_main(float4 pos : SV_Position) : SV_Target
 	{
 		if (g_scopeAaInstalled || !g_scopeAaEnable)
 			return;
+		if (IsLibreOpsExe())
+		{
+			g_scopeAaInstalled = g_hostListen("AfterAntiAliasing", reinterpret_cast<void *>(&AaAfterLo)) &&
+			                     g_hostListen("BeforeAntiAliasing", reinterpret_cast<void *>(&AaBeforeLo));
+			Log("scope_aa: %s", g_scopeAaInstalled ? "connected; stencil-128 scopes bypass the anti-aliasing" : "OFF: this build doesn't offer it");
+			return;
+		}
 		if (!IsEnhancedExe())
 		{
 			Log("scope_aa: only Enhanced exe sites are verified; not installed on %s", WtExeName());

@@ -296,7 +296,7 @@ namespace
 	{
 		if (!InspectHudRootsOk())
 			return false;
-		const uint16_t root = At<uint16_t>(kInsHudRoots)[0];
+		const uint16_t root = InsHudRoot(0);
 		if (!root)
 			return false;
 		const auto create = reinterpret_cast<RtCreateFn>(At<uint8_t>(kInsHudCreateModel));
@@ -332,6 +332,8 @@ namespace
 	{
 		if (!index)
 			return false;
+		if (g_hostUiTrue)
+			return g_hostUiTrue(index) != 0;
 		const uint8_t *node = At<uint8_t>(kRtModelNodes) + 40 * static_cast<size_t>(index);
 		switch (RtRead<int>(node, 8))
 		{

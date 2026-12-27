@@ -377,6 +377,7 @@ namespace
 		return r.maskBits[i];
 	}
 
+	void (*g_hostReleaseMap)(uint32_t id, uint32_t len);  // LibreOps3: gives a reference back
 	// Replaces the info's anim->model bone map with one where only the mask's bones are driven. Returns the new map id.
 	uint32_t GesMaskInfo(uint8_t *info, const uint32_t mask[12], const char *anim)
 	{
@@ -420,7 +421,9 @@ namespace
 		if (!id)
 			return 0;
 		*reinterpret_cast<uint32_t *>(info + kGesInfoMap) = id;
-		if (!(_InterlockedDecrement(reinterpret_cast<volatile long *>(entry)) << 16))  // release the old one as the info free does
+		if (g_hostReleaseMap)
+			g_hostReleaseMap(old, static_cast<uint32_t>(len));
+		else if (!(_InterlockedDecrement(reinterpret_cast<volatile long *>(entry)) << 16))  // release the old one as the info free does
 			reinterpret_cast<void (*)(uint32_t, void *, uint64_t)>(g_base + kGesSLFree)(old, entry, len);
 		if (g_ges.debug)
 			Log("gestures: '%s': bone map %u -> %u (%d anim bone(s) kept, %d dropped)", anim, old, id, kept, dropped);
@@ -1357,8 +1360,19 @@ namespace
 		}
 		return g_gesOrigVmWeapon(ps);
 	}
+	// LibreOps3: only what draws asks here, never the rules.
+	uint64_t GesViewWeaponLo(uint8_t *ps)
+	{
+		const GesOffRun &g = g_gesOffRun;
+		return g.cfg && ps && ps == g.ps ? g.gun : g_gesOrigVmWeapon(ps);
+	}
 	bool GesHookVmWeapon()
 	{
+		if (IsLibreOpsExe())
+		{
+			g_gesOrigVmWeapon = reinterpret_cast<GesVmWeaponFn>(g_hostFind("ViewWeapon"));  // before the hook can be called
+			return g_gesOrigVmWeapon && g_hostWrap("ViewWeapon", reinterpret_cast<void *>(&GesViewWeaponLo));
+		}
 		static const uint8_t kHead[6] = {0xF6, 0x41, 0x18, 0x02, 0x74, 0x1B};  // test byte [rcx+18h], 2; je +1Bh
 		uint8_t *fn = At<uint8_t>(kGesVmWeapon);
 		if (!CodeMatches(kGesVmWeapon, kHead, 6))
@@ -1404,6 +1418,7 @@ namespace
 	uint8_t kGesDObjModelsLea[4] = {0x48, 0x8D, 0x4D, 0x80};  // lea rcx, [rbp-80h]
 	uint8_t kGesDObjCountLoad[4] = {0x41, 0x0F, 0xB7, 0xD5};  // movzx edx, r13w
 	uint32_t g_gesNewCount;
+	uint32_t g_gesMaxModels = 16;  // LibreOps3 says how many fit
 	struct GesItem
 	{
 		const GesOffhand *cfg;
@@ -1457,7 +1472,7 @@ namespace
 			for (int i = 0; i < 3; i++)
 				s_tags[i] = SlString(kTags[i], 0);
 		g_gesItemCount = 0;
-		for (int i = 0; i < g_gesOffCount && count < 16 && g_gesItemCount < 8; i++)
+		for (int i = 0; i < g_gesOffCount && count < g_gesMaxModels && g_gesItemCount < 8; i++)
 		{
 			const GesOffhand &c = g_gesOff[i];
 			if (!c.model[0])
@@ -1492,8 +1507,16 @@ namespace
 		}
 		g_gesNewCount = count;
 	}
+	int GesViewModelsLo(void *models, int count, int max)
+	{
+		g_gesMaxModels = static_cast<uint32_t>(max);
+		GesInjectModels(static_cast<uint8_t *>(models), static_cast<uint32_t>(count));
+		return static_cast<int>(g_gesNewCount);
+	}
 	bool GesHookItems()
 	{
+		if (IsLibreOpsExe())
+			return g_hostListen("ViewWeaponModels", reinterpret_cast<void *>(&GesViewModelsLo));
 		const uint8_t *kArgs = kGesDObjArgs;
 		const size_t n = kGesDObjArgsLen;
 		uint8_t *site = At<uint8_t>(kGesDObjSite);
@@ -1848,6 +1871,29 @@ namespace
 		return true;
 	}
 
+	// LibreOps3: the maps have been made again, and a client script's SetDvar.
+	void GesRemappedLo(void *dobj, uint32_t info)
+	{
+		g_gesOrigRebind = +[](void *, uint32_t) -> uint64_t { return 0; };  // it has been done
+		GesRebindHook(dobj, info);
+	}
+	bool GesSetDvarLo(const char *name, const char *value)
+	{
+		if (_stricmp(name, "wt_gesture") != 0)
+			return false;
+		GesturesEnqueue(value ? value : "");
+		return true;
+	}
+	bool GesConnectLo()
+	{
+		const auto address = [](const char *name) { return reinterpret_cast<uintptr_t>(g_hostFind(name)) - reinterpret_cast<uintptr_t>(g_base); };
+		if (!g_hostFind("SL_GetStringOfSize") || !(g_hostReleaseMap = reinterpret_cast<decltype(g_hostReleaseMap)>(g_hostFind("SL_ReleaseStringOfSize"))))
+			return false;
+		kGesSLGetStringOfSize = address("SL_GetStringOfSize");
+		return g_hostListen("AnimsRemapped", reinterpret_cast<void *>(&GesRemappedLo));
+	}
+	const char *GesPatch();  // below: the other exes; what the script commands are, null: not installed
+
 	void InstallGestures()
 	{
 		if (!GesturesWanted() || g_gesInstalled || WtDebugSkip("gestures"))
@@ -1858,6 +1904,57 @@ namespace
 			    !g_vnGrown ? "vmnodes didn't install" : "anim hook not in");
 			return;
 		}
+		const bool lo = IsLibreOpsExe();
+		const char *script = lo ? GesConnectLo() ? g_hostListen("ClientSetDvar", reinterpret_cast<void *>(&GesSetDvarLo)) ? "SetDvar(\"wt_gesture\", ...)" : "off" : nullptr : GesPatch();
+		if (!script)
+		{
+			if (lo)
+				Log("gestures: OFF, this build doesn't offer what they need");
+			return;
+		}
+		if (g_gesOffCount)
+		{
+			if (InstallBeforeAnimHook("gestures") && GesHookVmWeapon())
+			{
+				g_beforeAnimExtra = &GesOffBefore;
+				g_afterAnimLast = &GesOffAfter;
+				bool anyModel = false;
+				for (int i = 0; i < g_gesOffCount; i++)
+					anyModel |= g_gesOff[i].model[0] != 0;
+				if (anyModel && !(g_gesItemsHooked = GesHookItems()))
+					Log("gestures: the viewmodel DObj's model list isn't the expected code; no item models");
+				for (int i = 0; i < g_gesOffCount; i++)
+					Log("gestures:   offhand %s: pull '%s', cook '%s', throw '%s', cancel '%s', model '%s'", g_gesOff[i].weapon,
+					    g_gesOff[i].pull, g_gesOff[i].cook, g_gesOff[i].thr, g_gesOff[i].cancel, g_gesOff[i].model);
+			}
+			else
+				Log("gestures: %d gesture_offhand line(s) off: no hook before CG_UpdateViewWeaponAnim, or BG_GetViewmodelWeapon isn't the "
+				    "expected code", g_gesOffCount);
+		}
+		g_gesInstalled = true;
+		if (g_ges.debug && IsEnhancedExe())
+			Log("gestures: debug: %s", GesHookNoteLog() ? "the notes fired for gesture leaves are logged" : "notetrack call not as expected; notes not logged");
+		if (g_gesSlideCount)
+		{
+			g_slGestureOwns = &GesOwnsSlide;
+			if (!g_slEnable)
+				Log("gestures: %d gesture_slide= line(s) but slide_enable is not 1: no slide gestures (bo3_slide.h decides who "
+				    "plays a gun's slide and swaps BO3's own slide anims; it needs slide_enable=1)", g_gesSlideCount);
+		}
+		Log("gestures: installed: hub %u over %u..%u, rhand root %u over %u..%u; %d gesture(s), mask %s, blend %.2f, script %s",
+		    g_ges.hub, GesLeaf(0), GesLeaf(g_ges.slots - 1), GesRhRoot(), GesRhLeaf(0), GesRhLeaf(g_ges.slots - 1), g_gesDefCount, g_ges.mask,
+		    g_ges.blend, script);
+		IkAddAdditiveRoot(g_ges.hub);  // the left arm override and the rhand root move the arms: no IK calibration under them
+		IkAddAdditiveRoot(GesRhRoot());
+		for (int i = 0; i < g_gesDefCount; i++)
+			Log("gestures:   %s: %s", g_gesDefs[i].name, g_gesDefs[i].left);
+		for (int i = 0; i < g_gesSlideCount; i++)
+			Log("gestures:   slide %s: in '%s', loop '%s', out '%s'", g_gesSlides[i].weapon, g_gesSlides[i].in, g_gesSlides[i].loop,
+			    g_gesSlides[i].out);
+	}
+
+	const char *GesPatch()
+	{
 		// the rebind wrapper first: without it an ADS swap would show a frame of the gesture on every bone
 		bool sitesOk = true;
 		for (int i = 0; i < kGesRebindSiteCount; i++)
@@ -1873,7 +1970,7 @@ namespace
 		if (!sitesOk)
 		{
 			Log("gestures: the bone-map rebind call sites aren't the expected ones; not installed");
-			return;
+			return nullptr;
 		}
 		g_gesOrigRebind = reinterpret_cast<GesRebindFn>(At<uint8_t>(kGesRebind));
 		for (int i = 0; i < kGesRebindSiteCount; i++)
@@ -1908,44 +2005,6 @@ namespace
 		}
 		else
 			Log("gestures: the CSC SetDvar's entry isn't the expected code: no script commands (gestures_test still works)");
-		if (g_gesOffCount)
-		{
-			if (InstallBeforeAnimHook("gestures") && GesHookVmWeapon())
-			{
-				g_beforeAnimExtra = &GesOffBefore;
-				g_afterAnimLast = &GesOffAfter;
-				bool anyModel = false;
-				for (int i = 0; i < g_gesOffCount; i++)
-					anyModel |= g_gesOff[i].model[0] != 0;
-				if (anyModel && !(g_gesItemsHooked = GesHookItems()))
-					Log("gestures: the viewmodel DObj's model list isn't the expected code; no item models");
-				for (int i = 0; i < g_gesOffCount; i++)
-					Log("gestures:   offhand %s: pull '%s', cook '%s', throw '%s', cancel '%s', model '%s'", g_gesOff[i].weapon,
-					    g_gesOff[i].pull, g_gesOff[i].cook, g_gesOff[i].thr, g_gesOff[i].cancel, g_gesOff[i].model);
-			}
-			else
-				Log("gestures: %d gesture_offhand line(s) off: no hook before CG_UpdateViewWeaponAnim, or BG_GetViewmodelWeapon isn't the "
-				    "expected code", g_gesOffCount);
-		}
-		g_gesInstalled = true;
-		if (g_ges.debug && !IsRetailExe())
-			Log("gestures: debug: %s", GesHookNoteLog() ? "the notes fired for gesture leaves are logged" : "notetrack call not as expected; notes not logged");
-		if (g_gesSlideCount)
-		{
-			g_slGestureOwns = &GesOwnsSlide;
-			if (!g_slEnable)
-				Log("gestures: %d gesture_slide= line(s) but slide_enable is not 1: no slide gestures (bo3_slide.h decides who "
-				    "plays a gun's slide and swaps BO3's own slide anims; it needs slide_enable=1)", g_gesSlideCount);
-		}
-		Log("gestures: installed: hub %u over %u..%u, rhand root %u over %u..%u; %d gesture(s), mask %s, blend %.2f, script %s",
-		    g_ges.hub, GesLeaf(0), GesLeaf(g_ges.slots - 1), GesRhRoot(), GesRhLeaf(0), GesRhLeaf(g_ges.slots - 1), g_gesDefCount, g_ges.mask,
-		    g_ges.blend, stub ? "SetDvar(\"wt_gesture\", ...)" : "off");
-		IkAddAdditiveRoot(g_ges.hub);  // the left arm override and the rhand root move the arms: no IK calibration under them
-		IkAddAdditiveRoot(GesRhRoot());
-		for (int i = 0; i < g_gesDefCount; i++)
-			Log("gestures:   %s: %s", g_gesDefs[i].name, g_gesDefs[i].left);
-		for (int i = 0; i < g_gesSlideCount; i++)
-			Log("gestures:   slide %s: in '%s', loop '%s', out '%s'", g_gesSlides[i].weapon, g_gesSlides[i].in, g_gesSlides[i].loop,
-			    g_gesSlides[i].out);
+		return stub ? "SetDvar(\"wt_gesture\", ...)" : "off";
 	}
 }

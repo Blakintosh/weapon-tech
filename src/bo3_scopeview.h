@@ -214,7 +214,7 @@ namespace
 	// Enhanced addresses (EXTRACAM_SCOPE.md)
 	constexpr uintptr_t kSvCallDecide = 0x11C96B8;  // CG_DrawActiveFrame: call 0x14060A870 (extra pass needed?)
 	constexpr uintptr_t kSvDecide = 0x60A870;
-	constexpr uintptr_t kSvCreateImage = 0x1D7F6A0;  // (w, h, format, flags, name): render-target image from the pool
+	uintptr_t kSvCreateImage = 0x1D7F6A0;  // (w, h, format, flags, name): render-target image from the pool
 	constexpr size_t kSvCgExtraCams = 0x2D8AE0, kSvXcEntity = 0x18, kSvXcFov = 0x1C, kSvXcWidth = 0x20, kSvXcHeight = 0x24,
 	                 kSvXcImage = 0x160;
 	constexpr size_t kSvCgActive = 0x2D9084;  // byte: an extracam renders this frame (set by 0x140605D70)

@@ -33,11 +33,17 @@ namespace
 	DWORD g_insHudLuaThread;  // the thread init() ran on (Lua)
 	bool g_insHudThreadLogged;
 
+	uint16_t (*g_hostUiRoot)(int controller);  // LibreOps3 (bo3_libreops.h): its own functions in place of the tables
+	int (*g_hostUiTrue)(uint16_t model);
+	uint16_t InsHudRoot(int lc) { return g_hostUiRoot ? g_hostUiRoot(lc) : At<uint16_t>(kInsHudRoots)[lc]; }
+
 	void InspectHudNoteLuaThread() { g_insHudLuaThread = GetCurrentThreadId(); }
 
 	// The controller root table (shared with bo3_reticle.h): checked once, since a wrong address faults on every frame.
 	bool InspectHudRootsOk()
 	{
+		if (IsLibreOpsExe())
+			return g_hostUiRoot != nullptr;
 		static int s_ok = -1;
 		if (s_ok < 0)
 		{
@@ -68,11 +74,11 @@ namespace
 	// outside splitscreen, as in reticle_models, which uses controller 0).
 	void InspectHudSync(int lc, bool inspecting, bool hideHud)
 	{
-		if (lc < 0 || lc >= 4 || IsLibreOpsExe())  // LibreOps3: the HUD's models aren't offered yet, so it stays as it is
+		if (lc < 0 || lc >= 4)
 			return;
 		if (!InspectHudRootsOk())
 			return;
-		const uint16_t root = At<uint16_t>(kInsHudRoots)[lc];
+		const uint16_t root = InsHudRoot(lc);
 		if (!root)
 			return;
 		InspectHudModels &m = g_insHud[lc];
