@@ -109,8 +109,8 @@ namespace
 	// The features without a counterpart yet: off, and said so.
 	void DropUnhostedFeatures()
 	{
-		Log("libreops: NOT HOSTED, off whatever the cfg says: interrupts, IK, slide, gestures, sprint layer, "
-		    "rechamber blend, MW layers, ADS fire scale, viewmodel FOV, reticle, scope view, scope anti-aliasing, ammo cap, laser, inspect's HUD. Check those in BO3 (bo3h)");
+		Log("libreops: NOT HOSTED, off whatever the cfg says: slide, gestures, reticle, scope view, scope anti-aliasing, scope reticle (LUI), "
+		    "inspect's HUD. Check those in BO3 (bo3h)");
 	}
 
 	// The three clip-empty answers (and the empty gun's melee) that InstallAdditives and InstallEmptyMeleeRaise patch out of
@@ -164,28 +164,96 @@ namespace
 		memcpy(f + kExtraCam, g_loScopeParams, 16);
 		memcpy(f + kClipPlanes, g_loScopeParams + 4, 32);
 	}
-	uint64_t LoSkeleton(void *obj, uint32_t *partBits, float *origin)
+	// The bones of the view model: IK, the round guard and scope relief work on them right after the game has.
+	bool InstallLoSkeleton()
 	{
-		if (partBits && obj == g_srlfDObj.load(std::memory_order_relaxed))
-			SrlfForceBoneBits(static_cast<uint8_t *>(obj), partBits);
-		const uint64_t r = g_ikCalcSkel(obj, partBits, origin);
-		if (obj == g_srlfDObj.load(std::memory_order_acquire))
-			SrlfAfterSkel(static_cast<uint8_t *>(obj), origin);
-		return r;
-	}
-	bool InstallLoScopeRelief()
-	{
-		if (!g_srlfEnable || !g_srlfCount)
+		const bool ik = g_ikEnable && g_ikWeaponCount > 0;
+		const bool relief = g_srlfEnable && g_srlfCount > 0;
+		if (!ik && !relief && !RgWantsSkelHook())
 			return false;
+		g_ikConfiguredAtStart = g_ikWeaponCount > 0;
 		g_ikCalcSkel = reinterpret_cast<DObjCalcSkelFn>(g_loHost->find("DObjCalcSkel"));
 		if (!g_ikCalcSkel)
 			return false;
-		g_svXcParam = g_loScopeParams, g_srlfParam0 = g_loScopeParams + 4, g_srlfParam1 = g_loScopeParams + 8;
-		g_scopeParamsInstalled = g_loHost->listen("BeforeConstants", reinterpret_cast<void *>(&LoBeforeConstants));
-		g_ikEnable = g_ikDebug = false;  // the hook is there for the scope alone: IK is not hosted
-		g_ikHooked = g_scopeParamsInstalled && g_loHost->wrap("Skeleton", reinterpret_cast<void *>(&LoSkeleton));
+		if (relief)
+		{
+			g_svXcParam = g_loScopeParams, g_srlfParam0 = g_loScopeParams + 4, g_srlfParam1 = g_loScopeParams + 8;
+			g_scopeParamsInstalled = g_loHost->listen("BeforeConstants", reinterpret_cast<void *>(&LoBeforeConstants));
+		}
+		g_ikHooked = g_loHost->wrap("Skeleton", reinterpret_cast<void *>(&IkCalcSkelHook)) != nullptr;
+		Log("ik: %s; ik_enable %d, %d weapon line(s), %d ik_notes line(s)", g_ikHooked ? "connected" : "OFF", g_ikEnable, g_ikWeaponCount, g_ikNotesCfgCount);
 		InstallScopeRelief();
 		return g_ikHooked;
+	}
+
+	bool LoAddress(const char *name, uintptr_t &at)
+	{
+		const void *p = g_loHost->find(name);
+		if (!p)
+			return Log("libreops: this build doesn't offer %s", name), false;
+		at = reinterpret_cast<uintptr_t>(p) - reinterpret_cast<uintptr_t>(g_base);
+		return true;
+	}
+
+	// Interrupts: PM_Weapon through a place of the host, on the server's and the client's thread alike.
+	bool InstallLoInterrupt()
+	{
+		if (g_intHooked || !g_intEnable || (!g_intCount && !g_intTrace))
+			return g_intHooked;
+		if (!LoAddress("BG_MapWeaponAnimStateToAnimIndex", kIntAnimToNode) || !LoAddress("g_animRateOffsets", kIntNodeTimes) ||
+		    !LoAddress("BG_IsSegmentedReload", kIntIsSegmented))
+			return false;
+		// the game's own first: a hook that is called before wrap returns needs it
+		g_intPmWeapon = reinterpret_cast<IntPmWeaponFn>(g_loHost->find("PM_Weapon"));
+		g_intHooked = g_intPmWeapon && g_loHost->wrap("PlayerWeapon", reinterpret_cast<void *>(&IntPmWeaponHook));
+		if (g_intHooked)
+			g_intVmFrame = &IntVmFrame;
+		Log("interrupt: %s; %d weapon line(s), %d alias(es)", g_intHooked ? "connected" : "OFF", g_intCount, g_intAliasCount);
+		return g_intHooked;
+	}
+
+	bool InstallLoFireTime()
+	{
+		g_wopFireScaleFn = &AfWopFireScale;  // Double Tap counts for the cadence whether or not a gun has a scale
+		if (!g_afCount || !g_afEnable || g_afHooked)
+			return g_afHooked;
+		g_afOrigGetFireTime = reinterpret_cast<AfGetFireTimeFn>(g_loHost->find("BG_GetFireTime"));
+		g_afHooked = g_afOrigGetFireTime && g_loHost->wrap("FireTime", reinterpret_cast<void *>(&AdsFireTimeHook));
+		Log("ads_fire_scale: %s; %d weapon line(s)", g_afHooked ? "connected" : "OFF", g_afCount);
+		return g_afHooked;
+	}
+
+	void InstallLoAmmoCap()
+	{
+		if (!g_ammoCapEnable)
+			return;
+		auto *bits = static_cast<int *>(g_loHost->find("StockAmmoBits"));
+		if (bits)
+			*bits = 16, g_ammoCapIn = true;
+		Log("ammo_cap: %s", bits ? "stock ammo is sent in 16 bits (0..65535)" : "OFF: this build doesn't offer it; stock stays capped at 1023");
+	}
+
+	void (*g_loEndLasers)(int);
+	void LoAfterViewWeapon(int lc) { g_loEndLasers(lc); }
+	void InstallLoLaser()
+	{
+		if (!g_lzEnable || g_lzInstalled)
+			return;
+		g_loEndLasers = reinterpret_cast<void (*)(int)>(g_loHost->find("EndUnusedLasers"));
+		g_lzInstalled = g_loEndLasers && g_loHost->listen("AfterViewWeapon", reinterpret_cast<void *>(&LoAfterViewWeapon));
+		Log("laser: end effects of lasers that are no longer drawn are %s", g_lzInstalled ? "ended" : "left alone (this build doesn't offer it)");
+	}
+
+	// In front of the gun hook, as on the other exes: both only add offsets. g_calcWeaponPos has to be set before.
+	void InstallLoVmFov(bool gunHooked)
+	{
+		if (g_vmHooked || g_vm.mode == kVmOff)
+			return;
+		void *game = g_loHost->wrap("PlaceViewWeapon", reinterpret_cast<void *>(&VmFovHook));
+		g_vmNext = gunHooked ? &CalcWeaponPosHook : reinterpret_cast<VmCalcWeaponPosFn>(game);
+		g_vmHooked = game != nullptr;
+		char buf[96];
+		Log("vmfov: %s; %s", g_vmHooked ? "connected" : "OFF", VmModeText(g_vm, buf, sizeof(buf)));
 	}
 
 	// Hot reload in LibreOps3's edition for modders: animations have new contents at their old addresses. Our muted copies
@@ -213,15 +281,19 @@ namespace
 		FinishSwayConfig();
 		const bool sway = SwayConfigured(), loco = LocomotionConfigured();
 		const bool melee = InstallLoEmptyMelee(), inspect = InstallLoInspect();
-		const bool reloads = ApplyLoReloadAddresses() && ((g_srCount && g_srEnable) || (g_srlGunCount && g_srlEnable));
-		if (reloads)
-			InstallVmNodes();  // before the first tree is made
-		if (!g_additiveCount && !g_ammoHideCount && !g_wopCount && !sway && !loco && !melee && !inspect && !reloads)
+		const bool trees = ApplyLoReloadAddresses();
+		const bool reloads = trees && ((g_srCount && g_srEnable) || (g_srlGunCount && g_srlEnable));
+		if (trees)
+			InstallVmNodes();  // before the first tree is made, and only if something asked for more nodes
+		const bool interrupts = InstallLoInterrupt(), fireTime = InstallLoFireTime(), skeleton = InstallLoSkeleton();
+		InstallLoAmmoCap();
+		InstallLoLaser();
+		if (!g_additiveCount && !g_ammoHideCount && !g_wopCount && !sway && !loco && !melee && !inspect && !reloads && !interrupts &&
+		    !fireTime && !skeleton && g_vm.mode == kVmOff && !g_slyCount && !g_rbCount && !g_mwlCount)
 		{
 			Log("libreops: the cfg asks for nothing that is hosted; nothing to do");
 			return false;
 		}
-		InstallLoScopeRelief();
 		FinishSlotConfig();
 		g_treeHookLive = g_loHost->listen("BeforeViewWeaponTree", reinterpret_cast<void *>(&PerfBeforeTreeBuild));
 		g_additiveHooked = g_loHost->listen("AfterViewWeaponAnim", reinterpret_cast<void *>(&LoAfterViewWeaponAnim));
@@ -233,6 +305,10 @@ namespace
 			InstallToggleAdsKeep();
 			InstallScriptedReload();  // after segreload, whose hook it goes on to
 		}
+		InstallSprintLayer();
+		InstallRechamberBlend();
+		InstallMwLayers();
+		bool gunHooked = false;
 		if (g_wopCount || sway)
 		{
 			// The game's own functions first: a frame may come between two of these lines only on this same thread, but the
@@ -248,6 +324,7 @@ namespace
 			const bool view = wrap("ViewAxis", g_viewAnglesToAxis, reinterpret_cast<void *>(&ViewAxisHook));
 			const bool fire = wrap("ViewFireRecoil", g_fireRecoil, reinterpret_cast<void *>(&FireRecoilHook));
 			g_swayHooked = sway && gun;
+			gunHooked = gun;
 			bool kicks = false;
 			for (int i = 0; i < g_wopCount; i++)
 				kicks |= g_wops[i].kickCount > 0;
@@ -256,6 +333,7 @@ namespace
 			Log("libreops: gun placement %s, camera %s, per-shot kick %s, kick return %s", gun ? "on" : "OFF", view ? "on" : "OFF", fire ? "on" : "OFF",
 			    g_kickReturnHooked ? "on" : "off");
 		}
+		InstallLoVmFov(gunHooked);
 		g_loHost->listen("AssetsReplaced", reinterpret_cast<void *>(&LoAssetsReplaced));
 		ResolveAllVariants();
 		if (g_perfCfgWatch)
