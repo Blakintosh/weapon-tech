@@ -608,6 +608,7 @@ surface away the depth is whatever is behind it. Techniques that write depth or 
 | `stencil=` | `0\|1` | 0 | Same as `[features] stencil = on\|off`, and the same line stub_boot.cfg took. |
 | `stencil_camo=` | `0\|1` | 1 | 0 leaves camos alone (they show through stencil scopes again). |
 | `stencil_camo_depth=` | `0\|1` | 1 | 0 leaves the camos' depth test alone (stencil only: camo shows through the lens where an entity is behind it). Turn it off if camos flicker or break up on guns. |
+| `stencil_decals=` | `0\|1` | 1 | World decals (bullet marks, blood) draw in the lens too. 0 leaves them as BO3 has them: only where the stencil is 0, so never in the lens. |
 | `stencil_debug=` | `0\|1` | 0 | A log line per camo material given the stencil test, and one per technique (depth byte before -> after). |
 
 It changes zone data only, never the exe's code, so it runs on Enhanced and retail alike, and on an exe the weapon hooks
