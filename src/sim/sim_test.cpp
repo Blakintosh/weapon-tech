@@ -672,6 +672,35 @@ namespace
 		Check(plain, "no note or create error names a wt* key or BO3, none is cut at 160 bytes, each starts as a sentence");
 	}
 
+	// MW4's .50 GS: its slow hold pulls the hip gun back 10 in when held, but lets go 110 ms after a shot (relDelayMs),
+	// well inside the 360 ms fire time, so one shot goes only a little of the way. A plain ramp stands in for its curves.
+	void TestHoldRelease()
+	{
+		auto deepest = [](const char *delay) {
+			std::string hold = std::string("2,1.2,1,0,0,0,0,8,2,1,") + delay + ",-,-,1,1,1,0,1";
+			const Keys keys = {
+			    {"wtFireTimeMs", "360"},
+			    {"wtWopCurveHoldSlow", hold.c_str()},
+			    {"wtWop1", "0,0,2,0.8,0.15,-10,0,0,1,1,2,8,0,-1"},
+			    {"wtKick1", "0,0,0,0,40,20,30,1"},
+			    {"wtSpringViewHip", "2200,0.06,1,10,10"},
+			};
+			Weapon w(keys);
+			float most = 0;
+			for (int i = 0; w.sim && i < 100; i++)
+			{
+				w.Run(0.01f, 0, i == 0 ? 1 : 0);
+				const float f = w.State().wopWeaponOrigin[0];
+				most = f < most ? f : most;
+			}
+			return most;
+		};
+		const float delayed = deepest("110"), held = deepest("-1000");
+		char what[128];
+		snprintf(what, sizeof(what), "hold: a release delay lets go inside the fire time (%.2f in; %.2f in without one)", delayed, held);
+		Check(delayed < 0 && held < 2.5f * delayed, what);
+	}
+
 	void TestSizes()
 	{
 		Weapon w({{"wtWopCurveAlwaysOn", "0,0,0,0,0,0,0,0"}, {"wtWop1", "5,0,0,0,0,1,2,3,1,0,1,1,0,-1"}});
@@ -799,6 +828,7 @@ int main(int argc, char **argv)
 	TestUnsupported();
 	TestFormWords();
 	TestSizes();
+	TestHoldRelease();
 	TestDeterminism();
 	printf("%d passed, %d failed\n", g_pass, g_fail);
 

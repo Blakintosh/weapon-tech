@@ -1512,9 +1512,10 @@ namespace
 				if (shotFired && !w.hold[h].in)
 					WopRetargetHold(w.hold[h], c, w.holdShotDecay[h], now, true);
 				bool wantIn;
+				// MW4 0x143592188: a delay releases the hold that long after the shot, whatever the weapon's state. The
+				// slow guns have one, shorter than their fire time, so one shot goes only part of the way in.
 				if (c.relDelayMs >= 0)
-					wantIn = w.sustained ||
-					         (w.lastShot > -1e8 && (now - w.lastShot) * 1000.0 < static_cast<double>(c.relDelayMs) - 1e-4);
+					wantIn = w.lastShot > -1e8 && (now - w.lastShot) * 1000.0 < static_cast<double>(c.relDelayMs) - 1e-4;
 				else
 				{
 					wantIn = w.sustained;
