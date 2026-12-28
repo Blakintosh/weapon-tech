@@ -1210,6 +1210,14 @@ namespace
 
 	inline float WopFireTime(const WopWeapon &w) { return w.fireTimeEff > 0.0f ? w.fireTimeEff : w.fireTime; }
 
+	// How long after a shot the weapon still counts as firing: the next automatic shot is seen up to a few frames late.
+	constexpr float kWopFireSlack = 0.06f;
+	inline float WopSustainTime(const WopWeapon &w)
+	{
+		const float ft = WopFireTime(w);
+		return ft * 0.5f < kWopFireSlack ? ft * 1.5f : ft + kWopFireSlack;
+	}
+
 	// BG_WeaponOffsets_GetFullAutoScale: 0 -> 1 over fullAutoBullets shots of sustained fire, carried over
 	// (and decayed over fullAutoDecay * F seconds) between bursts. The curve uses lerp(fullAutoStart, fullAutoScale, F).
 	float WopFullAutoFraction(const WopWeapon &w, const WopPattern &p, double now)
@@ -1419,7 +1427,9 @@ namespace
 	void UpdateWop(WopWeapon &w, int clip, float ads, double now)
 	{
 		// Shots and sustained fire. IW8 ends sustained fire when the weapon leaves the firing state; between
-		// automatic shots it stays in it, so "within a fire time and a half of the last shot" stands in.
+		// automatic shots it stays in it, so "within a fire time and a half of the last shot" stands in, and no more
+		// than kWopFireSlack past the fire time: a slow semi-auto's hold patterns would go on pulling the gun down
+		// (0.18 s more at 360 ms) after the source let them go.
 		bool shotFired = false;
 		if (w.lastClip >= 0 && clip >= 0 && clip < w.lastClip)
 		{
@@ -1455,7 +1465,7 @@ namespace
 			w.lastShot = now;
 		}
 		w.lastClip = clip;
-		if (w.sustained && now - w.lastShot > WopFireTime(w) * 1.5)
+		if (w.sustained && now - w.lastShot > WopSustainTime(w))
 		{
 			float nextFa[kMaxWopFullAutoSlots] = {};
 			float nextFaDur[kMaxWopFullAutoSlots] = {};

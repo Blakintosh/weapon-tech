@@ -73,6 +73,7 @@ namespace
 
 	// cg_t / playerState_t / WeaponVariantDef / WeaponDef / GfxImage / ScreenPlacement
 	constexpr size_t kRtCgAdsIn = 1206060, kRtCgTanHalfFovX = 1252716, kRtCgTanHalfFovY = 1252720;
+	constexpr size_t kRtPsHandStride = 0x1C;  // hand 1's timers and state follow hand 0's
 	constexpr size_t kRtPsWeaponState = 92, kRtPsAdsFraction = 764, kRtPsAimSpreadScale = 2936;
 	constexpr size_t kRtVariantDef = 24;
 	constexpr size_t kRtDefWeapClass = 112, kRtDefFireType = 128, kRtDefReticleCenter = 1752, kRtDefReticleSide = 1760,
@@ -442,7 +443,9 @@ namespace
 		const int state = RtRead<int>(ps, kRtPsWeaponState);
 		setInt(m.weaponState, state);
 		setInt(m.isSwitching, state >= 1 && state <= 5 ? 1 : 0);
-		setInt(m.isFiring, state == 6 || state == 7 ? 1 : 0);
+		// Either gun of a dual-wield pair: the left hand's state is the next per-hand block's (stays 0 for a single gun).
+		const int leftState = RtRead<int>(ps, kRtPsWeaponState + kRtPsHandStride);
+		setInt(m.isFiring, state == 6 || state == 7 || leftState == 6 || leftState == 7 ? 1 : 0);
 		setInt(m.isRechambering, state == 8 || state == 9 ? 1 : 0);
 		setInt(m.isReloading, state >= 10 && state <= 20 ? 1 : 0);
 		setInt(m.isMelee, state >= 21 && state <= 36 ? 1 : 0);
