@@ -660,6 +660,9 @@ SECTIONS = [
             F('wtSlideGestureAnims', 'text', 'Slide gesture (legacy juke slots)',
               'in,loop,out: legacy juke-slot slide gesture xanims (prefer Slide gesture above for new ports).',
               src='docs slide_gesture_anims'),
+            F('wtDtpAnims', 'text', 'Dive to prone anims',
+              'in,loop,out: this gun\'s dive to prone xanims (needs dtp enabled in the cfg). Unset: its swimDive*, leap or '
+              'slide anims.', src='docs dtp_anims'),
             F('wtIk', 'choice', 'Hand IK',
               'Keeps the hands on the gun with IK during non-rigid additive layers. Unset: on when another hand IK '
               'setting is set, else weapon_tech.cfg\'s [ik] list decides.', choices=ON_OFF,

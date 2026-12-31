@@ -66,6 +66,7 @@ namespace
 		double lostAt = -1;   // when the engine moved on with its node still weighted
 		void *tree = nullptr; // the tree we split on
 	} g_rbView;
+	VmPerClient g_vpcRbView(g_rbView);  // bo3_client.h
 
 	float *RbInfo(void *tree, uint32_t node)
 	{

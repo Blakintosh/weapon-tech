@@ -89,6 +89,7 @@ namespace
 		double last = -1, nextTrace = 0;
 		int lastState = -1;
 	} g_slyView;
+	VmPerClient g_vpcSlyView(g_slyView);  // bo3_client.h
 
 	uint32_t SlyRoot() { return VnPoolBase(kVnPoolRoot) + static_cast<uint32_t>(g_slyRootIdx); }
 	uint32_t SlyLeaf() { return VnPoolBase(kVnPoolSprint); }

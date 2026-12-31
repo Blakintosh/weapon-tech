@@ -28,6 +28,7 @@
 //                       A/B switches (live; a removed line counts as 1): 0 fades that feature out and leaves the tree alone,
 //                       so the engine-side cost of the extra anim layers shows in perf_timing's frame time
 #pragma once
+#include "bo3_client.h"
 #include "bo3_zone.h"
 #include "bo3_build.h"
 #include "bo3_wop.h"
@@ -88,7 +89,20 @@ namespace
 	using WeaponFn = uint64_t (*)(uint64_t weapon);
 
 	enum class AdditiveKind { Empty, Recoil, Bullet, Ads };
-	struct AdditiveConfig
+	// The part of an additive= line that changes while playing (per local client: AdditiveClientSwap).
+	struct AdditiveState
+	{
+		int lastClip = -2;     // for logging changes
+		int lastDumpClip = -2; // belt_dump
+		float lastTarget = -1;
+		// recoil state
+		int lastShotCount = -1;
+		double lastShot = -1e9, burstStart = 0;
+		double elLastShot = -1e9;  // empty_lastshot: when this line's gun last played a hold-mode last-shot anim
+		double elReload = -1;      // EmptyReloadHandoff: when an empty gun's reload began with the layer on (-1 = not in one)
+		float elReloadW = 0;       // the layer's weight at that moment
+	};
+	struct AdditiveConfig : AdditiveState
 	{
 		char weapon[64];
 		AdditiveKind kind;
@@ -97,19 +111,10 @@ namespace
 		float weight;
 		int magSize = 0;       // bullet: rounds in a full magazine (the clip has magSize + 1 frames)
 		float rate = 1.0f;     // recoil: playback speed (1 = the anim's own 30 fps)
-		int lastClip = -2;     // for logging changes
-		int lastDumpClip = -2; // belt_dump
-		float lastTarget = -1;
 		int variant = -1;    // resolved variant index
-		// recoil state
-		int lastShotCount = -1;
-		double lastShot = -1e9, burstStart = 0;
 		uint32_t leaf = 0;   // the slot the xanim name goes in: root + 1, or a purpose slot's leaf (bo3_slots.h)
 		int purpose = -1;    // bo3_slots.h kSlotDefs index; -1 = an old 193 / 195 line (driven by ApplyAdditives)
 		int side = 0;        // bo3_slots.h SlotSide (only right is driven)
-		double elLastShot = -1e9;  // empty_lastshot: when this line's gun last played a hold-mode last-shot anim
-		double elReload = -1;      // EmptyReloadHandoff: when an empty gun's reload began with the layer on (-1 = not in one)
-		float elReloadW = 0;       // the layer's weight at that moment
 	};
 	constexpr int kMaxAdditives = 512;  // every layer of every gun and PaP: a line past it is dropped, and a gun whose aim relies on its ads layer then aims crooked (192 held 82 guns)
 	AdditiveConfig g_additives[kMaxAdditives];
@@ -340,15 +345,19 @@ namespace
 	void InstallIk();
 	// bo3_roundguard.h (FLOATROUND): spent-round guard, shares the IK skeleton hook
 	int g_rgDebug;                          // ammohide_debug=1
-	std::atomic<void *> g_rgDObj{nullptr};  // the held viewmodel DObj (set by ApplyAmmoHides every frame)
-	std::atomic<bool> g_rgReloading{false}; // true while ps weaponState is in 12..18 (reload)
 	bool g_rgEnable = true;                 // ammohide_guard=
 	float g_rgPark = 12.0f;                 // ammohide_park=
-	uint32_t g_rgCounted[12];                // rounds an ammohide_spend line counts: the clip says when they go, not how far they are
-	uint32_t g_rgAnimBits[12];              // the DObj hide bits ApplyAmmoHides wrote this frame (engine's | ours)
-	const uint32_t *g_rgVmBits;             // the engine's viewmodel hide bits (vm+0x338)
-	volatile int g_rgAnimSet;               // g_rgAnimBits / g_rgVmBits are for g_rgDObj
-	void RgAfterSkel(uint8_t *obj, const float *origin);
+	struct RgView  // what the anim hook tells the skeleton hook, per local client
+	{
+		std::atomic<void *> dobj{nullptr};   // the held viewmodel DObj (set by ApplyAmmoHides every frame)
+		std::atomic<bool> reloading{false};  // true while ps weaponState is in 12..18 (reload)
+		uint32_t counted[12];                // rounds an ammohide_spend line counts: the clip says when they go, not how far they are
+		uint32_t animBits[12];               // the DObj hide bits ApplyAmmoHides wrote this frame (engine's | ours)
+		const uint32_t *vmBits;              // the engine's viewmodel hide bits (vm+0x338)
+		volatile int animSet;                // animBits / vmBits are for dobj
+	} g_rgViews[kVmClients];
+	RgView &RgCur() { return g_rgViews[g_vmClient]; }
+	void RgAfterSkel(uint8_t *obj, const float *origin, int client);
 	bool RgWantsSkelHook();
 	// bo3_vmfov.h (included by weapon_tech.h after this file)
 	void VmFovReloadText(const char *text);
@@ -366,6 +375,12 @@ namespace
 	void ScopeLuiFrame(uint8_t *ps);
 	void ScopeLuiOff();
 	void ScopeLuiReloadText(const char *text);
+	// bo3_dtp.h (included by weapon_tech.h after bo3_slots.h)
+	bool DtpWantsAnimHook();
+	void DtpVmFrame(uint8_t *ps);
+	void DtpBindSlots(int v, uint8_t *variant, ReadCache &rc);
+	void DtpReload(const char *text);
+	extern bool g_dtpHooked;
 	char g_cfgPath[MAX_PATH];  // set by the host DLL: re-read when it changes (live tuning)
 	FILETIME g_cfgTime;
 
@@ -632,6 +647,8 @@ namespace
 	// matches a loaded layer (weapon, kind and node). New or removed lines need a restart.
 	void ApplyTuningText(const char *text)
 	{
+		VmClientForget();  // the other local clients' state points into the tables read again here
+		DtpReload(text);
 		IkReloadText(text);  // every ik line is live (bo3_ik.h)
 		VmFovReloadText(text);  // every vmfov line is live (bo3_vmfov.h)
 		ScopeViewReloadText(text);  // every scopeview line is live (bo3_scopeview.h)
@@ -843,6 +860,8 @@ namespace
 	// From AfterViewWeaponAnim each frame: the cg the clock watches.
 	void GameClockCg(const uint8_t *ps)
 	{
+		if (g_vmClient != 0)
+			return;  // one game clock for every local client: two cgs taking turns would never look paused
 		const uint8_t *cg = ps ? ps - kGameCgFromPs : nullptr;
 		if (cg == g_gameClock.cg)
 			return;
@@ -1374,6 +1393,13 @@ namespace
 		return (state >= 12 && state <= 20) || (playing >= 40 && playing <= 45);
 	}
 
+	struct AdditiveSeen  // what ApplyAdditives / ViewmodelIsOtherWeapon last logged
+	{
+		int variant = -1, state = -1, playing = -1;
+		bool otherWeapon = false;
+	} g_addSeen;
+	VmPerClient g_vpcAddSeen(g_addSeen);
+
 	void ApplyAdditives(uint8_t *ps, uint8_t *vm)
 	{
 		void *dobj = *reinterpret_cast<void **>(vm + kVmDObj);
@@ -1385,23 +1411,21 @@ namespace
 		int state = *reinterpret_cast<int32_t *>(ps + kPsWeaponState);
 		int playing = *reinterpret_cast<int32_t *>(vm + kVmRightAnim);
 		double now = GameNow();
-		static int s_lastVariant = -1;
-		if (variant != s_lastVariant)
+		if (variant != g_addSeen.variant)
 		{
 			Log("additive: holding variant %d (weapon %llx, state %d, anim %d)", variant, weapon, state, playing);
-			s_lastVariant = variant;
+			g_addSeen.variant = variant;
 		}
 
 		// Debug (perf_hotlog=1): every weapon-state / viewmodel-anim change while holding a configured weapon.
-		static int s_lastState = -1, s_lastPlaying = -1;
 		bool configured = false;
 		for (int a = 0; a < g_additiveCount && g_hotLog; a++)
 			configured |= g_additives[a].variant == variant;
-		if (configured && (state != s_lastState || playing != s_lastPlaying))
+		if (configured && (state != g_addSeen.state || playing != g_addSeen.playing))
 		{
 			Log("additive: anim: state %d playing %d clip %d", state, playing, ClipAmmo(ps, weapon));
-			s_lastState = state;
-			s_lastPlaying = playing;
+			g_addSeen.state = state;
+			g_addSeen.playing = playing;
 		}
 
 		// additive_melee_fade=1: the gun's own melee (its tree; a knife melee never reaches here, AfterViewWeaponAnim)
@@ -1541,6 +1565,17 @@ namespace
 	double g_prevWopTime = -1;
 	bool g_wopKickWasLive;
 	const WopWeapon *g_kickReturnWeapon;
+	struct KickReturnSeen
+	{
+		uint8_t *cl;
+		float prev[2];
+		double last = -1;
+		int missing;
+	} g_krSeen;
+	VmPerClient g_vpcWop[] = {VmPerClient(g_wopHeld), VmPerClient(g_wopHeldTime), VmPerClient(g_switchDecay), VmPerClient(g_switchDecayTime),
+	                          VmPerClient(g_switchVA), VmPerClient(g_switchVO), VmPerClient(g_switchWA), VmPerClient(g_switchWO),
+	                          VmPerClient(g_switchKA), VmPerClient(g_prevWop), VmPerClient(g_prevWopPs), VmPerClient(g_lastWopVariant),
+	                          VmPerClient(g_prevWopTime), VmPerClient(g_wopKickWasLive), VmPerClient(g_kickReturnWeapon), VmPerClient(g_krSeen)};
 	float CamShake(const WopWeapon &w, int i);
 	bool CamPitchUp(const WopWeapon &w);
 
@@ -1594,6 +1629,17 @@ namespace
 		uint8_t *cl, *cg;
 	} g_clCapture;  // written by the stub every frame
 	bool g_kickReturnHooked;
+	// The stub keeps only the last cg it saw, which in splitscreen is the other player's by the time a cg's anim hook runs:
+	// NoteClientActive (every anim hook) files it by cg.
+	ClCapture g_clByClient[kVmClients];
+	void NoteClientActive()
+	{
+		const ClCapture c = g_clCapture;
+		for (int i = 0; c.cg && i < kVmClients; i++)
+			if (g_vmClientPs[i] == c.cg + 0x11A8B0)
+				g_clByClient[i] = c;
+	}
+	uint8_t *ClientActiveFor(const uint8_t *cg) { return g_clByClient[g_vmClient].cg == cg ? g_clByClient[g_vmClient].cl : nullptr; }
 
 	// Retail's shape (retail view-model mapping): kKickCopy calls a plain setter that calls the getter and does the
 	// three stores; 26 bytes later comes the capture call. The ADS-scale test is a helper over BG_GetWeaponDef.
@@ -1788,11 +1834,12 @@ namespace
 	// maintain fraction: nothing is written and the kick recentres fully, as before.
 	void KickReturn(WopWeapon &w, uint8_t *ps, float ads, double now, float frame)
 	{
-		static uint8_t *s_cl;
-		static float s_prev[2];
-		static double s_last = -1;
-		static int s_missing, s_logs;
-		uint8_t *cl = g_clCapture.cg == ps - kCgPredictedPsOffset ? g_clCapture.cl : nullptr;
+		static int s_logs;
+		uint8_t *&s_cl = g_krSeen.cl;
+		float(&s_prev)[2] = g_krSeen.prev;
+		double &s_last = g_krSeen.last;
+		int &s_missing = g_krSeen.missing;
+		uint8_t *cl = ClientActiveFor(ps - kCgPredictedPsOffset);
 		if (!cl)
 		{
 			if (++s_missing == 120)  // the stub runs later in the frame than this, so not on the first frames
@@ -2069,6 +2116,7 @@ namespace
 		float time = 0;
 		int lastLogged = -1;
 	} g_reloadView;
+	VmPerClient g_vpcReloadView(g_reloadView);
 
 	int ShownClip(uint8_t *ps, uint8_t *vm, int live)
 	{
@@ -2328,6 +2376,7 @@ namespace
 		int lastHidden = -1;
 	};
 	AutoHide g_autoHide;
+	VmPerClient g_vpcAutoHide(g_autoHide);
 
 	bool ParseAmmoHideAuto(const char *v)
 	{
@@ -2561,7 +2610,7 @@ namespace
 		for (int k = 0; k < h.count; k++)
 		{
 			if (h.spend[k] >= 0 && h.bone[k] >= 0 && h.bone[k] < numBones)
-				g_rgCounted[h.bone[k] >> 5] |= 0x80000000u >> (h.bone[k] & 31);
+				RgCur().counted[h.bone[k] >> 5] |= 0x80000000u >> (h.bone[k] & 31);
 			bool gone = h.spend[k] >= 0 ? clip <= h.spend[k] : k < byCount;
 			for (int a = 0; a < h.also && !gone; a++)
 				gone = h.alsoRound[a] == k && h.alsoClip[a] == posed;
@@ -2573,7 +2622,7 @@ namespace
 					bits[b >> 5] |= 0x80000000u >> (b & 31);
 		}
 		memcpy(dobj + kDObjHideBits, bits, sizeof(bits));
-		memcpy(g_rgAnimBits, bits, sizeof(bits));  // FLOATROUND
+		memcpy(RgCur().animBits, bits, sizeof(bits));  // FLOATROUND
 		if (hidden != h.lastHidden)
 		{
 			HotLog("additive: ammohide auto %s: clip %d -> %d round(s) hidden", bc->weapon, clip, hidden);
@@ -2591,16 +2640,16 @@ namespace
 	{
 		uint8_t *dobj = *reinterpret_cast<uint8_t **>(vm + kVmDObj);
 		// FLOATROUND (bo3_roundguard.h): the skeleton hook's viewmodel and the hide bits it rebuilds from
-		g_rgAnimSet = 0;
+		RgCur().animSet = 0;
 		const int rgState = *reinterpret_cast<int32_t *>(ps + kPsWeaponState);
-		g_rgReloading.store(dobj && rgState >= 12 && rgState <= 18, std::memory_order_release);
-		g_rgDObj.store(dobj, std::memory_order_release);
+		RgCur().reloading.store(dobj && rgState >= 12 && rgState <= 18, std::memory_order_release);
+		RgCur().dobj.store(dobj, std::memory_order_release);
 		if (!dobj)
 			return;
-		g_rgVmBits = reinterpret_cast<const uint32_t *>(vm + kVmHideBits);
-		memcpy(g_rgAnimBits, vm + kVmHideBits, sizeof(g_rgAnimBits));
-		memset(g_rgCounted, 0, sizeof(g_rgCounted));
-		g_rgAnimSet = 1;
+		RgCur().vmBits = reinterpret_cast<const uint32_t *>(vm + kVmHideBits);
+		memcpy(RgCur().animBits, vm + kVmHideBits, sizeof(RgCur().animBits));
+		memset(RgCur().counted, 0, sizeof(RgCur().counted));
+		RgCur().animSet = 1;
 		uint64_t weapon = *reinterpret_cast<uint64_t *>(ps + kPsWeapon);
 		int variant = static_cast<int>(weapon & 0x1FF);
 		auto getBone = reinterpret_cast<int (*)(void *, uint32_t, int16_t *, uint32_t)>(g_base + kDObjGetBoneIndex);
@@ -2643,7 +2692,7 @@ namespace
 				hidden++;
 			}
 			memcpy(dobj + kDObjHideBits, bits, sizeof(bits));
-			memcpy(g_rgAnimBits, bits, sizeof(bits));  // FLOATROUND
+			memcpy(RgCur().animBits, bits, sizeof(bits));  // FLOATROUND
 			if (hidden != c.lastHidden)
 			{
 				HotLog("additive: ammohide %s: clip %d -> %d joint(s) hidden", c.weapon, clip, hidden);
@@ -2683,10 +2732,9 @@ namespace
 		const uint64_t held = *reinterpret_cast<uint64_t *>(ps + kPsWeapon);
 		const uint64_t shown = reinterpret_cast<uint64_t (*)(void *)>(g_base + kGetViewmodelWeapon)(ps);
 		const bool other = (held & 0x1FF) && (shown & 0x1FF) != (held & 0x1FF);
-		static bool s_was;
-		if (other != s_was)
+		if (other != g_addSeen.otherWeapon)
 		{
-			s_was = other;
+			g_addSeen.otherWeapon = other;
 			HotLog("additive: viewmodel %s (held variant %d, shown %d, state %d, dobj %p): layers %s", other ? "shows another weapon" : "back to the held weapon",
 			       static_cast<int>(held & 0x1FF), static_cast<int>(shown & 0x1FF), *reinterpret_cast<int32_t *>(ps + kPsWeaponState),
 			       *reinterpret_cast<void **>(vm + kVmDObj), other ? "held off" : "driven");
@@ -2696,13 +2744,34 @@ namespace
 
 	// Runs after CG_UpdateViewWeaponAnim(lc, ps, vm, ..) returns and before the tree advances.
 	uint8_t *g_vmPsLast;  // the predicted playerState of the last viewmodel frame (local client 0)
-	void AfterViewWeaponAnim(uint8_t *ps, uint8_t *vm)
+	void DropClientDObjs(int lc);
+
+	// A second player left (or died out of a viewmodel): nothing of theirs stays bound to a DObj that may be reused.
+	void VmClientsSeen(double now)
 	{
-		g_vmPsLast = ps;
+		g_vmClientSeen[g_vmClient] = now;
+		for (int i = 0; i < kVmClients; i++)
+			if (i != g_vmClient && g_vmClientSeen[i] >= 0 && now - g_vmClientSeen[i] > 1.0)
+			{
+				DropClientDObjs(i);
+				g_vmClientSeen[i] = -1;
+				g_vmSavedOk[i] = false;
+				g_vmClientPs[i] = nullptr;
+			}
+	}
+
+	void AfterViewWeaponAnim(uint8_t *ps, uint8_t *vm, int lc)
+	{
+		VmClientEnter(lc, ps);
+		NoteClientActive();
+		const bool first = g_vmClient == 0;  // features with one set of UI models, keys or shader constants follow player 1
+		if (first)
+			g_vmPsLast = ps;
 		HotScope hot;
 		const uint32_t ws0 = t_wsQueries, vq0 = t_vqCalls;
 		double start = NowSeconds();
 		PerfTimingFrame(start);
+		VmClientsSeen(start);
 		PerfScope all(kPtAnimHook);
 		static int s_frames;
 		// Variants registered since the last frame, the table poll when it is due, a cfg edit read by the watcher
@@ -2754,6 +2823,7 @@ namespace
 					PerfScope t2(kPtMwlVm);
 					g_mwlVmFrame(ps, vm, game);  // MW additive sprints and hand poses (bo3_mwlayers.h); before IkFrame
 				}
+				if (first)
 				{
 					PerfScope t2(kPtGestVm);
 					GesturesVmFrame(ps, vm, game);  // gestures (bo3_gestures.h; off unless configured)
@@ -2784,7 +2854,9 @@ namespace
 				else
 					IkFrame(ps, vm);
 			}
-			if (otherTree)
+			if (!first)
+				;
+			else if (otherTree)
 				SrlfOff();
 			else
 			{
@@ -2796,11 +2868,14 @@ namespace
 		}
 		else
 		{
-			ScopeLuiOff();
+			if (first)
+				ScopeLuiOff();
 			g_wopHeld = nullptr;
 			ResetWopSwitchDecay();
 		}
-		if (g_afterAnimLast && ps)
+		if (g_dtpHooked && ps)
+			DtpVmFrame(ps);  // the dive's sounds (bo3_dtp.h)
+		if (g_afterAnimLast && ps && first)
 			g_afterAnimLast(ps);
 		g_perfWsQueries += t_wsQueries - ws0, g_perfVqCalls += t_vqCalls - vq0, g_perfHookFrames++;
 		double ms = (NowSeconds() - start) * 1000.0;
@@ -2965,9 +3040,11 @@ namespace
 	// (degrees) on top of bob/sway/gun kick; placement+0x10 = view-space offset (forward, left, up).
 	using CalcWeaponPosFn = void (*)(void *cg, float *placement, float *ang);
 	CalcWeaponPosFn g_calcWeaponPos;
+	VmPerClient g_vpcCam[] = {VmPerClient(g_camAngles), VmPerClient(g_camPre), VmPerClient(g_camPost)};
 	void GunHookWork(void *cg, float *placement, float *ang);
 	void CalcWeaponPosHook(void *cg, float *placement, float *ang)
 	{
+		VmClientFor(static_cast<const uint8_t *>(cg) + kCgPredictedPs);
 		GunHookWork(cg, placement, ang);
 		float *view = reinterpret_cast<float *>(static_cast<uint8_t *>(cg) + kCgRefdefViewAngles);
 		bool moved = false;  // did the tag_camera override (or anything after ViewAxisHook) turn the view this frame?
@@ -3029,6 +3106,7 @@ namespace
 		bool live, decay;
 		{
 			PerfScope t(kPtViewHook);
+			VmClientFor(reinterpret_cast<const uint8_t *>(angles) - kCgRefdefViewAngles + kCgPredictedPs);
 			live = WopLive();
 			decay = SwitchDecayLive();
 			if (live)
@@ -3085,6 +3163,7 @@ namespace
 		float gunBefore[2] = {gunSpeed ? gunSpeed[0] : 0, gunSpeed ? gunSpeed[1] : 0};
 		g_fireRecoil(ps, stickX, stickY, gunSpeed, kickAVel, a6, a7, a8, a9);
 		PerfScope t(kPtFireHook);
+		VmClientFor(static_cast<const uint8_t *>(ps));
 		SwayOnFire(ps);  // the MW19 sway's fire fraction
 		auto *p = static_cast<uint8_t *>(ps);
 		uint64_t weapon = *reinterpret_cast<uint64_t *>(p + kPsWeapon);
@@ -3190,8 +3269,11 @@ namespace
 	}
 
 	// Installs the detour and patches. Enhanced only: the addresses above are the Enhanced exe's.
+	void AdditiveClientSwap(int from, int to, bool fresh);  // bo3_slots.h
+
 	void InstallAdditives()
 	{
+		g_vmClientSwap = &AdditiveClientSwap;
 		FinishLocomotionConfig();
 		bool loco = LocomotionConfigured();
 		FinishSwayConfig();
@@ -3203,7 +3285,7 @@ namespace
 			LogSwayConfig("");
 		}
 		if (!g_additiveCount && !g_ammoHideCount && !g_wopCount && !g_emptyMeleeFix && !loco && !sway && !IkConfigured() &&
-		    !VmNodesConfigured() && !GesturesWanted() && !g_rbWanted && !SrlfWantsSkelHook() && !ScopeLuiWantsAnimHook())
+		    !VmNodesConfigured() && !GesturesWanted() && !g_rbWanted && !SrlfWantsSkelHook() && !ScopeLuiWantsAnimHook() && !DtpWantsAnimHook())
 			return;
 		if (!WtExeSupported())
 		{
@@ -3217,7 +3299,7 @@ namespace
 			PatchClipEmptyCall(kEmptyDropCall, "empty drop: normal/quick drop");
 		}
 		if ((!g_additiveCount && !g_ammoHideCount && !g_wopCount && !loco && !sway && !IkConfigured() && !VmNodesConfigured() &&
-		     !GesturesWanted() && !g_rbWanted && !SrlfWantsSkelHook() && !ScopeLuiWantsAnimHook()) ||
+		     !GesturesWanted() && !g_rbWanted && !SrlfWantsSkelHook() && !ScopeLuiWantsAnimHook() && !DtpWantsAnimHook()) ||
 		    g_additiveHooked)
 			return;
 		// Tie the fixed data RVAs to code that uses them (IDA 2026-10-01; the empty-melee
@@ -3278,11 +3360,13 @@ namespace
 		{
 			emit({0x4C, 0x89, 0xF1});    // mov rcx, r14   ps
 			emit({0x48, 0x89, 0xFA});    // mov rdx, rdi   vm
+			emit({0x45, 0x89, 0xF8});    // mov r8d, r15d  local client (as at bo3_inspect.h's site, before the call)
 		}
 		else
 		{
 			emit({0x48, 0x89, 0xF1});    // mov rcx, rsi   ps
 			emit({0x4C, 0x89, 0xF2});    // mov rdx, r14   vm
+			emit({0x41, 0x89, 0xF8});    // mov r8d, edi   local client
 		}
 		emit({0x48, 0xB8});              // mov rax, AfterViewWeaponAnim
 		void *fn = reinterpret_cast<void *>(&AfterViewWeaponAnim);

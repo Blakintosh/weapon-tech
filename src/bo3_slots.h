@@ -597,6 +597,47 @@ namespace
 		uint32_t roots[8];
 		int rootCount = 0;
 	} g_slotFrame;
+	VmPerClient g_vpcSlotFrame(g_slotFrame);  // bo3_client.h
+
+	// Another local client's turn (splitscreen; bo3_client.h): the state that lives in the config tables. The additive and
+	// slot lines' as a whole; of the WOP weapons only the held one's, as a stowed one is zeroed on the switch anyway. The
+	// held entry is zeroed for the other client, who may be about to raise the same gun.
+	void AdditiveClientSwap(int from, int to, bool fresh)
+	{
+		static AdditiveState s_add[kVmClients][kMaxAdditives];
+		static SlotRun s_slot[kVmClients][kMaxAdditives];
+		struct Held
+		{
+			WopWeapon w;
+			int index;
+		};
+		static Held *s_wop[kVmClients];
+		for (int a = 0; a < g_additiveCount; a++)
+		{
+			AdditiveState &live = g_additives[a];
+			s_add[from][a] = live;
+			live = fresh ? AdditiveState() : s_add[to][a];
+			s_slot[from][a] = g_slotRun[a];
+			g_slotRun[a] = fresh ? SlotRun() : s_slot[to][a];
+		}
+		if (!g_wopCount)
+			return;
+		if (!s_wop[from] && !(s_wop[from] = static_cast<Held *>(calloc(1, sizeof(Held)))))
+			return;
+		s_wop[from]->index = -1;
+		if (g_prevWop)
+		{
+			memcpy(static_cast<void *>(&s_wop[from]->w), g_prevWop, sizeof(WopWeapon));
+			s_wop[from]->index = static_cast<int>(g_prevWop - g_wops);
+			ZeroWopWeaponState(*g_prevWop, GameNow());
+		}
+		if (fresh || !s_wop[to] || s_wop[to]->index < 0 || s_wop[to]->index >= g_wopCount)
+			return;
+		WopWeapon &w = g_wops[s_wop[to]->index];
+		const int variant = w.variant;  // may have been resolved again since
+		memcpy(static_cast<void *>(&w), &s_wop[to]->w, sizeof(WopWeapon));
+		w.variant = variant;
+	}
 
 	void SlotsVmFrame(uint8_t *ps, uint8_t *vm, double now)
 	{

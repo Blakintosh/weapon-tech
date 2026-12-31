@@ -638,6 +638,7 @@ namespace
 		float rate[2] = {1, 1}, twinRate[2] = {1, 1};
 		double nextTrace = 0;
 	} g_srlView;
+	VmPerClient g_vpcSrlView(g_srlView);  // bo3_client.h
 
 	void SrlRestoreHubParts(void *tree, uint8_t *xa, SrlView &f, int h)
 	{

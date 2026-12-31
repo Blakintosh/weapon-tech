@@ -2,7 +2,7 @@
 // [features] section into "feature=<name>,<value>"; ParseFeatureLine records it here. weapon_tech.h applies the switches
 // once the whole cfg is parsed (ApplyFeatureGates): a feature that is off has its tables cleared and its switch set to
 // off, so it installs nothing even when its lines are in the file; on sets an opt-in feature's switch (inspect_enable,
-// slide_enable, ik_enable, empty_melee_fix, wop_kickreturn, stencil). A feature [features] doesn't name keeps the old keys'
+// slide_enable, dtp_enable, ik_enable, empty_melee_fix, wop_kickreturn, stencil). A feature [features] doesn't name keeps the old keys'
 // behaviour, so a file without [features] works exactly as before. [features] is read at start; the live reloads keep
 // an off feature off (ApplyTuningText, IkReloadText, VmFovReloadText).
 #pragma once
@@ -14,14 +14,14 @@ namespace
 	{
 		kFtAdditives, kFtAmmoHide, kFtKick, kFtKickReturn, kFtCamera, kFtLocomotion, kFtInspect, kFtLastShot,
 		kFtEmptyMelee, kFtInterrupts, kFtSegReload, kFtScriptedReload, kFtSprintLayer, kFtRechamberBlend, kFtMwLayers,
-		kFtGestures, kFtSlide, kFtVmFov, kFtIk, kFtReticle, kFtStencil, kFtScopeView, kFtScopeRelief, kFtScopeLui, kFtAmmoCap, kFtAdsFireScale,
+		kFtGestures, kFtSlide, kFtDtp, kFtVmFov, kFtIk, kFtReticle, kFtStencil, kFtScopeView, kFtScopeRelief, kFtScopeLui, kFtAmmoCap, kFtAdsFireScale,
 		kFtLaserFix, kFtCount
 	};
 	const char *const kFtNames[kFtCount] = {"additives", "ammo_hide", "kick", "kick_return", "camera", "locomotion", "inspect",
 	                                        "last_shot", "empty_melee", "interrupts", "segreload", "scripted_reload", "sprint_layer",
-	                                        "rechamber_blend", "mw_layers", "gestures", "slide", "vmfov", "ik", "reticle",
+	                                        "rechamber_blend", "mw_layers", "gestures", "slide", "dtp", "vmfov", "ik", "reticle",
 	                                        "stencil", "scopeview", "scope_relief", "scope_lui", "ammo_cap", "ads_fire_scale", "laser_fix"};
-	int8_t g_feat[kFtCount] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};  // -1 not in [features], 0 off, 1 on
+	int8_t g_feat[kFtCount] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};  // -1 not in [features], 0 off, 1 on
 	char g_featValue[kFtCount][16];  // last_shot / vmfov: the value as written
 	bool g_featGated;                // ApplyFeatureGates ran (the live reloads check FeatOff from then on)
 	bool g_cfgSectioned;             // the cfg had [sections] (format v2)
@@ -47,7 +47,7 @@ namespace
 		                                        {"ammocap", "ammo_cap"}, {"screload", "scripted_reload"}, {"sprintlayer", "sprint_layer"},
 		                                        {"rechamberblend", "rechamber_blend"}, {"mwlayers", "mw_layers"}, {"gesture", "gestures"},
 		                                        {"reticle_lui", "reticle"}, {"adsfire", "ads_fire_scale"}, {"ads_fire", "ads_fire_scale"},
-		                                        {"scoperelief", "scope_relief"}, {"scopelui", "scope_lui"}, {"laser", "laser_fix"}};
+		                                        {"scoperelief", "scope_relief"}, {"scopelui", "scope_lui"}, {"laser", "laser_fix"}, {"dive", "dtp"}, {"dive_to_prone", "dtp"}};
 		for (const auto &a : kAlias)
 			if (!_stricmp(name, a[0]))
 				strcpy_s(name, a[1]);
@@ -68,7 +68,7 @@ namespace
 		}
 		Log("weapon_tech: [features] has no feature '%s' (ignored; the features are: additives ammo_hide kick kick_return "
 		    "camera locomotion inspect last_shot empty_melee interrupts segreload scripted_reload sprint_layer rechamber_blend "
-		    "mw_layers gestures slide vmfov ik reticle stencil scopeview scope_relief scope_lui ammo_cap ads_fire_scale laser_fix)", name);
+		    "mw_layers gestures slide dtp vmfov ik reticle stencil scopeview scope_relief scope_lui ammo_cap ads_fire_scale laser_fix)", name);
 		return true;
 	}
 

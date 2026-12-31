@@ -621,6 +621,7 @@ namespace
 	bool g_insOn;
 	void BeforeViewWeaponAnim(uint8_t *ps, uint8_t *vm, int lc)
 	{
+		VmClientEnter(lc, ps);
 		if (g_insOn)
 			InspectBeforeAnim(ps, vm, lc);
 		if (g_beforeAnimExtra)
@@ -695,7 +696,7 @@ namespace
 		VirtualProtect(site, kInsDisplacedLen, old, &old);
 		FlushInstructionCache(GetCurrentProcess(), site, kInsDisplacedLen);
 		g_insHooked = true;
-		g_ikInspectActive = [] { return InspectActive(0); };  // an inspect's hands are busy (bo3_ik.h ik_noteless_busy)
+		g_ikInspectActive = [] { return InspectActive(g_vmClient); };  // an inspect's hands are busy (bo3_ik.h ik_noteless_busy)
 		Log("%s: hooked before CG_UpdateViewWeaponAnim", who);
 		return true;
 	}

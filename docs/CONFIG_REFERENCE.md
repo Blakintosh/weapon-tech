@@ -36,6 +36,7 @@ rechamber_blend  = on      # continuous hip / ADS rechamber crossfade (section 1
 mw_layers        = on      # MW additive sprints & per-hand pose layers (section 19)
 gestures         = on      # viewmodel, offhand grenade & slide gestures (section 16)
 slide            = off     # map-wide
+dtp              = off     # dive to prone, map-wide (section 10)
 vmfov            = off     # off | mw | <deg>
 ik               = off     # hand IK for additive layering (section 5)
 reticle          = off     # LUI crosshair UI models (section 17)
@@ -79,6 +80,7 @@ wtFireTimeMs = 80
 | `[mw_layers]` | `mw_sprint*`, `mw_pose*`, `mw_layers_*` | `mw_` (`sprint`, `sprint_rechamber`, `pose`, `pose_baked`, `pose_blend`, `layers_debug`) |
 | `[gestures]` | `gesture=`, `gesture_offhand=`, `gesture_slide=`, `gestures_*` | `gestures_` (`gesture` stays `gesture`) |
 | `[slide]` | `slide_*` | `slide_` (`suit`, `dvars`, `gesture`, ...) |
+| `[dtp]` | `dtp_*` | `dtp_` (`up`, `trigger_bits`, `anims`, ...) |
 | `[vmfov]` | `vmfov_*` | `vmfov_` (`ads`, `depth`, `max`, `debug`); `mode` = `vmfov` |
 | `[ik]` | `ik*` | `ik_` (`notes`, `tag`, `offset`, `alias`, `debug`, `blend`, ...) |
 | `[reticle]` | `reticle_*`, `guns` | `reticle_` (`lui`, `default_weapons`, `weapon`, `debug`, `test_hide`) |
@@ -119,6 +121,7 @@ wtFireTimeMs = 80
 | `mw_layers` | on / off | | no MW additive sprints or hand pose layers |
 | `gestures` | on / off | | no viewmodel, offhand grenade or slide gestures |
 | `slide` | on / off | `slide_enable=1` | `slide_enable=0` |
+| `dtp` | on / off | `dtp_enable=1` | `dtp_enable=0` |
 | `vmfov` | off / mw / <deg> | the mode, as `vmfov=` | `vmfov=off` |
 | `ik` | on / off | `ik_enable=1` | no IK lines at all (no hooks; `mw_pose_baked=` is kept) |
 | `reticle` | on / off | `reticle_lui=1` | `reticle_lui=0` |
@@ -205,6 +208,7 @@ Any per-weapon cfg key also works here with the weapon left out (`wop = 1,0,2,..
 | `wtGestureOffhand` | `gesture_offhand=<w>,<v>` |
 | `wtGestureSlide` | `gesture_slide=<w>,<v>` |
 | `wtSlideGestureAnims` | `slide_gesture_anims=<w>,<v>` |
+| `wtDtpAnims` | `dtp_anims=<w>,<v>` |
 | `wtInspect`, `wtInspectTime` | `inspect=<w>,<on>[,<seconds>]` |
 | `wtReticleLui`, `wtReticleWidget` | `reticle_weapon=<w>,<on>[,<widget>]` |
 | `wtInterrupt1` ... `wtInterrupt8` | `interrupt=<w>,<v>` |
@@ -506,9 +510,15 @@ moved for 50 ms, i.e. while the solo pause menu has the game stopped. The layers
 when the game runs again. Log: `gameclock: paused ...` / `gameclock: running again ...`. Inspect already runs on client
 time.
 
-## 10. Slide and viewmodel FOV: `[slide]`, `[vmfov]` (bo3_slide.h, bo3_vmfov.h)
+### Splitscreen
 
-Both are **opt-in**: with no `slide_enable=1` / `vmfov=` line nothing is installed and nothing changes.
+Every viewmodel layer keeps its state per local player (bo3_client.h): additives, slots, ammo hide, kick, camera, sway,
+locomotion, sprint and pose layers, scripted reload hubs, the slide gesture and hand IK. Nothing to configure. These follow
+player 1 only: gestures (and `gesture_slide`), LUI-in-scope, scope relief, scope view, and toggle-ADS through a reload.
+
+## 10. Slide, dive to prone and viewmodel FOV: `[slide]`, `[dtp]`, `[vmfov]` (bo3_slide.h, bo3_dtp.h, bo3_vmfov.h)
+
+All are **opt-in**: with no `slide_enable=1` / `dtp_enable=1` / `vmfov=` line nothing is installed and nothing changes.
 
 ### Slide (MW2019 slide)
 
@@ -559,6 +569,45 @@ Log lines: `slide: <weapon> (variant N): gesture slot 187 '' -> '<xanim>' (slide
 written, `slide: <weapon> (variant N): gesture slots 187 '...', 188 '...', 191 '...'; K native slide slot(s) swapped`
 per gun with the layer, and the first time each gun is held `slide: gesture layer ON for <weapon> (variant N); frames
 in A loop B out C` (or `off: <why>`).
+
+### Dive to prone (`dtp_*`)
+
+BO2's dive to prone for every player on the map, with or without the MW slide (over it, the dive's hooks run first). The
+movement runs in BG from the playerState, the usercmd and the cfg only, so server and prediction match; **every player
+needs the same cfg**. `dtp_enable` and `dtp_anims` are read at start, the rest is live. Unknown `dtp_*` keys are bad lines.
+The defaults dive on the slide key while sprinting, in place of BO3's slide.
+
+| Key | Values | Default | Effect |
+|---|---|---|---|
+| `dtp_enable=` | `0\|1` | **0** | Master switch (`[features] dtp`), start only. |
+| `dtp_trigger_bits=` | `<n>[,<n>...]` (up to 4) | 39 | Buttons whose press dives: 39 slide, 8 prone, 9 crouch. |
+| `dtp_need_sprint=` / `dtp_need_stand=` | `0\|1` | 1 / 1 | Only while sprinting / from standing. |
+| `dtp_min_speed=` | u/s | 3.16 | The least speed to dive at. |
+| `dtp_no_slide=` | `0\|1` | 1 | BO3's (and the MW) slide never starts. |
+| `dtp_speed=` | u/s | 0 | Launch speed along the view; 0 keeps the player's own velocity (BO2). |
+| `dtp_up=` | u/s | 500 | Upward launch speed. |
+| `dtp_jump_height=` / `dtp_apex_ms=` | units / ms | 39 / 400 | The rise stops at this height and is held until this long after the launch; -1 = no hold. |
+| `dtp_slide_ms=` | ms | 300 | The ground slide after landing (friction comes in over it). |
+| `dtp_cooldown_ms=` | ms | 1500 | From a dive's end to the next. |
+| `dtp_no_jump_ms=` / `dtp_no_sprint_ms=` / `dtp_no_fire_ms=` | ms | 100 / 100 / 0 | No jump / sprint / fire this long after a dive (never during one). |
+| `dtp_prone_first_ms=` | 0..500 | 150 | Go down first, launch once prone or after this long. 0 = launch at once. |
+| `dtp_prone_ms=` | ms | 500 | Prone is held this long after the dive. |
+| `dtp_freeze_input=` / `dtp_end_stop=` | `0\|1` | 1 / 0 | Movement keys ignored in the dive / velocity zeroed at its end. |
+| `dtp_fall_damage=` / `dtp_fall_min=` / `dtp_fall_max=` | `0\|1` / units / units | 1 / 65 / 200 | BO2's rule for a dive: none below min, a kill from max, linear between. The engine's perk, water and no-damage-ground rules still apply. |
+| `dtp_sounds=` | `0\|1` | 1 | Plays the aliases `fly_dtp_launch_plr` and `fly_dtp_collide_plr` to the diving player. The map supplies them. |
+| `dtp_cam_ms=` | ms | 750 | Length of the camera dip with `dtp_prone_first_ms=0`. |
+| `dtp_anims=` | `<weapon\|*>,<in>,<loop>,<out>` (repeatable, up to 256) | none | The gun's dive xanims (an empty field leaves that one alone). GDT key `wtDtpAnims`. |
+| `dtp_debug=` | `0\|1\|2` | 0 | 1: press (with the reason it was refused), start, land, end, slots. 2: also a line per frame. |
+| `dtp_notify=` | any | - | Accepted and ignored: script notifies from inside the movement code crash the script VM. |
+
+**First person.** The dive plays the engine's own dive weapon states in the GDT slots `swimDiveIn` / `swimDiveLoop` /
+`swimDiveOut` (149-151), timed by `diveInTime` / `diveOutTime`. A gun's `dtp_anims` line wins, then the GDT slots, then its
+`leap_in` / `leap_loop` / `leap_out`, then its `slide_in` / `slide_loop` / `slide_out`, so a gun needs nothing to dive.
+These are full anims, not additives, and must be in the zone.
+
+**Third person** is not included. The dive raises BO2's anim script events, but BO3's stock player animscripts have no dive.
+
+**Scripts.** `self AllowProne(false)` turns the dive off for a player. A weapon that blocks prone can't dive.
 
 ### Viewmodel FOV pin (`vmfov*`)
 

@@ -30,7 +30,7 @@ namespace
 	inline const char *WtExeName() { return IsRetailExe() ? "retail" : IsEnhancedExe() ? "enhanced" : "unknown"; }
 
 	// Debug aid: WEAPONTECH_SKIP=<name>[,<name>...] in the game's environment leaves those install groups out (bisecting
-	// a crash). Names: melee, recoil, anim, perf, ik, inspect, intmelee, interrupt, segreload, slide, vmfov.
+	// a crash). Names: melee, recoil, anim, perf, ik, inspect, intmelee, interrupt, segreload, slide, dtp, vmfov.
 	bool WtDebugSkip(const char *name)
 	{
 		static char s_skip[256];

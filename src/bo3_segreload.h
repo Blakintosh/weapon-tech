@@ -597,6 +597,7 @@ namespace
 		uint32_t active[2] = {};
 		float rate[2] = {1.0f, 1.0f};
 	} g_srView;
+	VmPerClient g_vpcSrView(g_srView);  // bo3_client.h
 
 	uint32_t SrFirstChild(int hubIdx) { return VnPoolBase(kVnPoolSegReload) + static_cast<uint32_t>(hubIdx) * 2u; }
 

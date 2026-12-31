@@ -24,7 +24,7 @@ one text file, `weapon_tech.cfg`.
 | **Reloads & rechamber** | Segmented empty reloads (MW2019 / MWII), count reloads, standard-mag Speed Cola fast & ADS reloads (global toggle), hip/ADS rechamber blend, and baked-sprint rechamber layer |
 | **Gestures** | Left-arm override gestures with `_rhand` gun additives, MW-style offhand grenade throws, and slide gestures |
 | **Melee & interrupts** | Empty-gun melee/raise fix, rapid empty melee, and early raise/reload/rechamber interrupts at notetracks or timers |
-| **MW slide & viewmodel FOV pin** | Optional map-wide MW2019 slide movement and FOV-compensated gun placement |
+| **MW slide, dive to prone & viewmodel FOV pin** | Optional map-wide MW2019 slide movement, BO2 dive to prone and FOV-compensated gun placement |
 | **Hand IK** | IW8-style 2-bone arm IK onto `tag_ik_loc_*` to prevent hand slip during non-rigid additive layers |
 | **HUD, scopes & engine fixes** | LUI crosshair UI models (`hudItems.reticle.*`), stencilled scope lenses & camos, 16-bit reserve ammo past 1023, and automatic stale laser-end cleanup |
 
@@ -97,7 +97,7 @@ end
   lines in the file. Every other section holds one feature's lines: `[additives]`, `[ammo_hide]`, `[kick]`,
   `[camera]`, `[locomotion]`, `[inspect]`, `[last_shot]`, `[empty_melee]`, `[interrupts]`, `[segreload]`,
   `[scripted_reload]`, `[ads_fire_scale]`, `[sprint_layer]`, `[rechamber_blend]`, `[mw_layers]`, `[gestures]`,
-  `[slide]`, `[vmfov]`, `[ik]`, `[reticle]`, `[scopeview]`, and `[general]` for perf and debug keys.
+  `[slide]`, `[dtp]`, `[vmfov]`, `[ik]`, `[reticle]`, `[scopeview]`, and `[general]` for perf and debug keys.
 - **Keys:** `key = value`, up to 4095 characters a line. Inside a section the feature prefix may be dropped (`key = I` in
   `[inspect]` is `inspect_key`); full key names work in any section.
 - **Guns lists:** the simple per-gun features take a list: `guns = gun_a, gun_b:6.6, gun_c:off` (inspect, ik,
@@ -164,6 +164,7 @@ key is in the [config reference](docs/CONFIG_REFERENCE.md).
 | Hip / ADS rechamber blend | `rechamber_blend=` per gun | off | ✅ | ⚠️ | Core (retail needs playtest) |
 | Gestures (script, offhand grenades, slide) | `gesture=`, `gesture_offhand=`, `gesture_slide=` | off | ✅ | ⚠️ | Core (script tested on retail; grenades/slide need playtest) |
 | MW slide | `slide = on` (map-wide) | off | ✅ | ✅ | Stable |
+| Dive to prone | `dtp = on` (map-wide) | off | ✅ | ⚠️ | New (retail addresses are in, needs playtest; no third-person anims) |
 | Viewmodel FOV pin | `vmfov = mw` (map-wide) | off | ✅ | ✅ | Stable |
 | Hand IK | `ik = on` + `[ik] guns` | off | ✅ | ⚠️ | Audited (for non-rigid additive layers) |
 | LUI crosshair models | `reticle = on` / `reticle_lui=1` | off | ✅ | ✅ | Stable |
@@ -283,6 +284,11 @@ hand. `gesture_slide=<weapon|*>,in=..,loop=..[,out=..]` is the canonical MW slid
 `slide = on` (`slide_enable=1`) turns on MW2019 slide movement for the whole map. Off by default. Prefer `[gestures]
 gesture_slide=` for slide gestures on new ports; the legacy juke-slot path (`jukeForwardAnim` / `jukeBackwardAnim` /
 `jukeForwardADSAnim` or `slide_gesture_anims=`) remains supported for older ports.
+
+### Dive to prone
+`dtp = on` (`dtp_enable=1`) adds BO2's dive to prone for the whole map: sprint and press the slide key. Off by default. Guns
+use their `swimDive*` GDT anims, a `dtp_anims=` line, or their own leap / slide anims. See `docs/CONFIG_REFERENCE.md`
+section 10.
 
 ### Viewmodel FOV pin
 `vmfov = mw` (or a number of degrees) keeps the gun the same size on screen whatever the player's FOV via view-axis

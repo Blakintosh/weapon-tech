@@ -9,6 +9,8 @@
 //   bo3_ik.h          IW-style viewmodel hand IK on the gun's tag_ik_loc_* (ik*=), honouring the anims' IK notetracks
 //   bo3_interrupt.h   IW-style interrupts: raise / reload / rechamber end early at their interrupt point (fire, ADS, ...)
 //   bo3_slide.h       MW2019 slide (opt-in, slide_enable=1): IW8 slide movement in BG + the MW slide gesture additive layer
+//   bo3_dtp.h         dive to prone (opt-in, dtp_enable=1): BO2's dive in BG, on the engine's unused dive weapon states and slots
+//   bo3_client.h      per local client (splitscreen) state for every viewmodel layer
 //   bo3_vmfov.h       viewmodel FOV pin (opt-in, vmfov=): gun placement compensated for the world FOV
 //   bo3_slots.h       purpose slots: extra additive roots from spare juke leaves (additive=..,slot:<purpose>,..)
 //   bo3_perf.h        variant resolution from the engine's events (registration + tree build hooks, fallback poll)
@@ -43,6 +45,7 @@
 #include "bo3_screload.h"
 #include "bo3_adsfire.h"
 #include "bo3_sprintlayer.h"
+#include "bo3_dtp.h"
 #include "bo3_rechblend.h"
 #include "bo3_mwlayers.h"
 #include "bo3_animdebug.h"
@@ -154,6 +157,14 @@ namespace
 			{
 				g_wtBadLines++;
 				Log("slide: bad config line '%s'", line);
+				continue;
+			}
+			if (known)
+				continue;
+			if (!ParseDtpLine(line, known))  // dtp_* (bo3_dtp.h)
+			{
+				g_wtBadLines++;
+				Log("dtp: bad config line '%s'", line);
 				continue;
 			}
 			if (known)
@@ -386,6 +397,8 @@ namespace
 			g_ges.enable = false, g_gesDefCount = g_gesOffCount = g_gesSlideCount = 0, g_ges.hubTest[0] = 0;
 		if (g_feat[kFtSlide] >= 0)
 			g_slEnable = FeatOn(kFtSlide), g_slSeenEnable = true;
+		if (g_feat[kFtDtp] >= 0)
+			g_dtpEnable = FeatOn(kFtDtp);
 		if (FeatOff(kFtVmFov))
 			g_vm.mode = kVmOff;
 		if (g_feat[kFtIk] >= 0)
@@ -499,6 +512,7 @@ namespace
 		onoff("mw_layers", g_mwlCount > 0, g_mwlCount);
 		onoff("gestures", GesturesWanted(), g_gesDefCount + g_gesOffCount + g_gesSlideCount);
 		onoff("slide", g_slEnable, -1);
+		onoff("dtp", g_dtpEnable, -1);
 		if (g_vm.mode == kVmPin)
 			add(" vmfov:%.0f", g_vm.fov);
 		else
@@ -672,6 +686,20 @@ namespace
 			all = Fnv(&h, sizeof(h), all);
 			fprintf(f, "slide hash=%016llx\n", static_cast<unsigned long long>(h));
 		}
+		if (g_dtpEnable)  // only when on, so a cfg without it dumps as it always did
+		{
+			const DtpSettings &s = g_dtpParse;
+			const int iv[] = {s.debug, s.needStand, s.needSprint, s.noSlide, s.freezeInput, s.endStop, s.fallDamage, s.sounds, s.triggerBits[0],
+			                  s.triggerBits[1], s.triggerBits[2], s.triggerBits[3], s.apexMs, s.slideMs, s.cooldownMs, s.noJumpMs,
+			                  s.noSprintMs, s.noFireMs, s.proneFirstMs, s.proneMs, s.camMs, g_dtpAnimCount};
+			const float fv[] = {s.minSpeed, s.speed, s.up, s.jumpHeight, s.fallMin, s.fallMax};
+			uint64_t h = Fnv(fv, sizeof(fv), Fnv(iv, sizeof(iv), 1469598103934665603ull));
+			for (int i = 0; i < g_dtpAnimCount; i++)
+				for (const char *t : {g_dtpAnims[i].weapon, g_dtpAnims[i].anim[0], g_dtpAnims[i].anim[1], g_dtpAnims[i].anim[2]})
+					h = FnvStr(t, h);
+			all = Fnv(&h, sizeof(h), all);
+			fprintf(f, "dtp hash=%016llx\n", static_cast<unsigned long long>(h));
+		}
 		scalars("vmfov", &g_vm, sizeof(g_vm));
 		const bool stencilSw[3] = {g_stencilEnable, g_stencilCamo, g_stencilCamoDepth};
 		scalars("stencil", stencilSw, sizeof(stencilSw));
@@ -815,6 +843,7 @@ namespace
 		InstallInspect();    // MW-style inspect (bo3_inspect.h)
 		InstallInterrupt();  // IW-style raise / reload / rechamber interrupts (bo3_interrupt.h)
 		InstallSlide();      // MW2019 slide, only with slide_enable=1 (bo3_slide.h)
+		InstallDtp();        // dive to prone, only with dtp_enable=1 (bo3_dtp.h); after InstallSlide: chains onto its call sites
 		InstallVmFov();      // viewmodel FOV pin, only with vmfov= on (bo3_vmfov.h); after InstallAdditives: chains its gun hook
 		InstallAmmoCap();  // stock past 1023, only with ammo_cap on (bo3_ammocap.h); independent of the weapon hooks
 		InstallLaserFix();  // laser end effects killed once their laser stops drawing (bo3_laser.h); on unless laser_fix=0

@@ -1146,6 +1146,7 @@ namespace
 		bool wasSliding = false, writing = false;
 		int recheck = 0;
 	} g_slVm;
+	VmPerClient g_vpcSlVm(g_slVm);  // bo3_client.h
 
 	// Patched variants (by pointer): BO3's own slide anims -> the idle, for guns with the gesture layer.
 	const uint8_t *g_slVariantSeen[512];
@@ -1168,8 +1169,10 @@ namespace
 	// (slide_gesture_anims=) into the gesture leaves, then, when the leaves hold names of their own, BO3's slide anim slots
 	// pointed at the idle. Every write compares the text first, so a repeat changes (and logs) nothing. summary: the
 	// first sight of this variant (the table pass), which logs the result even when nothing changed.
+	void DtpBindSlots(int v, uint8_t *variant, ReadCache &rc);  // bo3_dtp.h
 	void SlPatchVariant(int v, uint8_t *variant, ReadCache &rc, bool summary)
 	{
+		DtpBindSlots(v, variant, rc);  // before the native slide anims go: a gun without dive anims dives with them
 		const SlideSettings &s = Sl();
 		// slide_gesture=0 turns this layer off, not a gesture_slide= line's slide
 		if ((!s.gesture && !g_slGestureOwns) || !variant || !rc.Readable(variant, kVariantAnims + 8))

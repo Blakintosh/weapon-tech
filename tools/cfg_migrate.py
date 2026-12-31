@@ -36,7 +36,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 SECTION_ORDER = ['general', 'additives', 'ammo_hide', 'kick', 'camera', 'locomotion', 'inspect', 'last_shot', 'empty_melee',
-                 'interrupts', 'segreload', 'slide', 'vmfov', 'ik']
+                 'interrupts', 'segreload', 'slide', 'dtp', 'vmfov', 'ik']
 SECTION_NOTES = {
     'general': 'perf_* and debug switches, and keys no feature owns',
     'additives': 'additive= layers (empty / recoil / bullet, purpose slots), slots_*',
@@ -50,6 +50,7 @@ SECTION_NOTES = {
     'interrupts': 'IW-style interrupts (experimental): interrupt=<gun>,<states>,<source>[,<actions>]',
     'segreload': 'empty segmented reloads: guns = <gun>:<end|start|off>',
     'slide': 'MW2019 slide (slide_enable is [features] slide)',
+    'dtp': 'dive to prone (dtp_enable is [features] dtp)',
     'vmfov': 'viewmodel FOV pin options (the mode is [features] vmfov)',
     'ik': 'hand IK: guns = <gun>[:off][:<l|r|lr>[:<noteless weight>[:<orient>]]], ik_notes=, ik_debug=',
 }
@@ -63,10 +64,10 @@ GENERATORS = [  # (title start in the old fence, tool id)
 
 PREFIX = {'additives': 'additive', 'ammo_hide': 'ammohide', 'kick': 'wop', 'locomotion': 'locomotion', 'inspect': 'inspect',
           'last_shot': 'empty_lastshot', 'interrupts': 'interrupt', 'segreload': 'segreload', 'slide': 'slide',
-          'vmfov': 'vmfov', 'ik': 'ik'}
+          'dtp': 'dtp', 'vmfov': 'vmfov', 'ik': 'ik'}
 FAMILIES = ['additive', 'slots', 'belt_dump', 'ammohide', 'wop', 'cam_shake', 'camera_free', 'locomotion', 'idle_active',
             'sway', 'inspect', 'empty_lastshot', 'empty_melee_fix', 'additive_melee_fade', 'interrupt', 'segreload', 'slide',
-            'vmfov', 'ik', 'perf', 'cfg_dump', 'feature']  # wt_cfgv2.h kWtcFamilies
+            'dtp', 'vmfov', 'ik', 'perf', 'cfg_dump', 'feature']  # wt_cfgv2.h kWtcFamilies
 TOOL_SECTION = {'ammohide_order': 'ammo_hide'}  # a generator block with no lines yet goes here (else additives)
 WEAPONISH = re.compile(r'^[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]*$')
 
@@ -96,7 +97,7 @@ def section_of(key):
             ('wop', 'kick'), ('cam_shake', 'camera'), ('camera_free', 'camera'), ('locomotion', 'locomotion'),
             ('idle_active', 'locomotion'), ('sway', 'locomotion'), ('inspect', 'inspect'),
             ('empty_lastshot', 'last_shot'), ('interrupt', 'interrupts'), ('segreload', 'segreload'),
-            ('slide', 'slide'), ('vmfov', 'vmfov'), ('ik', 'ik')]
+            ('slide', 'slide'), ('dtp', 'dtp'), ('vmfov', 'vmfov'), ('ik', 'ik')]
     for fam, sec in fams:
         if key == fam or key.startswith(fam + '_'):
             return sec
@@ -317,6 +318,9 @@ def derive_features(units):
     sl = ival(last_value(lines, 'slide_enable'), 0)
     fold('slide_enable')
     feats.append(('slide', 'on' if sl else 'off', 'MW2019 slide (map-wide)'))
+    dt = ival(last_value(lines, 'dtp_enable'), 0)
+    fold('dtp_enable')
+    feats.append(('dtp', 'on' if dt else 'off', 'BO2 dive to prone (map-wide)'))
     vm = last_value([ln for ln in lines if is_global(ln)], 'vmfov')
     fold('vmfov', is_global)
     vm = split_comment(vm)[0].strip() if vm else 'off'

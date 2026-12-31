@@ -96,7 +96,7 @@ namespace
 		uint32_t below[128][12];  // the round and every bone under it
 		uint32_t parked[12];      // the current parked set (MSB-first, like the hide bits)
 	};
-	RgRig g_rgRig;
+	RgRig g_rgRigs[kVmClients];
 
 	// The XModel base pose (model space, DObjAnimMat layout: quat, trans, weight) at +0x38, checked: unit quaternions and
 	// finite positions, or nullptr.
@@ -175,7 +175,7 @@ namespace
 	}
 
 	// After DObjCalcSkel on the held viewmodel (the caller holds the DObj lock).
-	void RgAfterSkel(uint8_t *obj, const float *origin)
+	void RgAfterSkel(uint8_t *obj, const float *origin, int client)
 	{
 		(void)origin;
 		if (!g_rgEnable)
@@ -184,7 +184,8 @@ namespace
 		const float *pub = *reinterpret_cast<float *const *>(obj + kDObjSkelMats);
 		if (numBones <= 0 || numBones > 384 || !pub || !FastReadable(pub, 32u * numBones))
 			return;
-		RgRig &r = g_rgRig;
+		RgRig &r = g_rgRigs[client];
+		const RgView &view = g_rgViews[client];
 		const uint64_t models = *reinterpret_cast<uint64_t *>(obj + kDObjModels);
 		if (r.dobj != obj || r.models != models || r.numBones != numBones)
 			if (!RgBuild(r, obj, numBones, models))
@@ -195,7 +196,7 @@ namespace
 		auto calculated = [&](int b) { return (calc[b >> 5] & (0x80000000u >> (b & 31))) != 0; };
 		// Hand-loaded rounds (e.g. dm_moscar 4+1 / 3+2) can move ~28 u from their parent during reload while genuine
 		// off-screen discards park at 93-273 u; keep g_rgPark (default 12 u) outside reload states 12..18.
-		const bool reloading = g_rgReloading.load(std::memory_order_acquire);
+		const bool reloading = view.reloading.load(std::memory_order_acquire);
 		// A round an ammohide_spend line counts is held to the far distance always: the last shells of a long tube slide
 		// 13 u along it (xsh1), and the line already hides every one that is spent.
 		const float park = reloading && g_rgPark < 50.0f ? 50.0f : g_rgPark;
@@ -211,7 +212,7 @@ namespace
 			float local[3];
 			RgInvRotate(ma, d, local);
 			const float dx = local[0] - r.rest[k][0], dy = local[1] - r.rest[k][1], dz = local[2] - r.rest[k][2];
-			const bool counted = (g_rgCounted[b >> 5] & (0x80000000u >> (b & 31))) != 0;
+			const bool counted = (view.counted[b >> 5] & (0x80000000u >> (b & 31))) != 0;
 			const bool parked = dx * dx + dy * dy + dz * dz > (counted ? far2 : park2);
 			const bool was = (r.parked[b >> 5] & (0x80000000u >> (b & 31))) != 0;
 			if (parked != was)
@@ -223,10 +224,10 @@ namespace
 		// The hide bits: the engine's | the anim hook's | everything under a parked round. Rebuilt from those every time,
 		// so a round that comes back (a reload) shows again.
 		uint32_t bits[12];
-		const uint32_t *vmBits = g_rgVmBits;
-		if (g_rgAnimSet && vmBits && FastReadable(vmBits, 48))
+		const uint32_t *vmBits = view.vmBits;
+		if (view.animSet && vmBits && FastReadable(vmBits, 48))
 			for (int i = 0; i < 12; i++)
-				bits[i] = vmBits[i] | g_rgAnimBits[i];
+				bits[i] = vmBits[i] | view.animBits[i];
 		else
 			memcpy(bits, obj + kDObjHideBits, sizeof(bits));
 		int parkedCount = 0;

@@ -454,6 +454,7 @@ namespace
 		const char *jogWhy = "";
 		float walkT = 0, jogT = 0;
 	} g_loco;
+	VmPerClient g_vpcLoco(g_loco);  // bo3_client.h
 
 	// The locomotion lines of the weapon variant's name (a hash lookup on the name; bo3_perf.h).
 	LocoWeapon *FindLocoForVariant(int variant)

@@ -551,6 +551,7 @@ namespace
 		double last = -1.0;
 		int lastCgTime = 0;
 	} g_swayFade;
+	VmPerClient g_vpcSway(g_sway), g_vpcSwayFade(g_swayFade);
 
 	inline float SwaySwitchFadeScale(const SwaySwitchFade &f)
 	{
@@ -889,6 +890,7 @@ namespace
 	const void *g_swayFirePs;
 	double g_swayFireTime = -1e9;
 	double g_swayViewTime = -1;  // when g_sway.view was last computed
+	VmPerClient g_vpcSwayFire[] = {VmPerClient(g_swayFirePs), VmPerClient(g_swayFireTime), VmPerClient(g_swayViewTime)};
 	double (*g_swayClock)();     // the offline harness's clock; the game uses GameNow() (holds while paused)
 	double SwayNow() { return g_swayClock ? g_swayClock() : GameNow(); }
 

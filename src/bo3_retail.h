@@ -246,5 +246,11 @@ namespace
 			kSlSites[i].call = slideCalls[i];
 			kSlSites[i].target = slideTargets[i];
 		}
+
+		// ---- dive to prone (bo3_dtp.h) ------------------------------------------------------------------------------------
+		kDtpAnimEvent = 0x25DA500;
+		kDtpPlaySound = 0x1035B10;
+		kDtpFallCall = 0;
+		kDtpCrashLand = 0x2611A30;  // still calls the emptied Dtp_AdjustDamage
 	}
 }

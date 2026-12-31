@@ -503,6 +503,35 @@ gesture_anims = my_gun_zm,vm_my_gun_slide_in_additive,vm_my_gun_slide_loop_addit
 - Expecting a gesture on a dual-wield gun: they get none.
 - Turning it on live: `slide` is read at start.
 
+## Dive to prone
+
+BO2's dive to prone: sprint and press the slide key. **It applies to every player on the whole map** and replaces the slide.
+
+**Minimal cfg**
+
+```ini
+[features]
+dtp = on
+```
+
+A gun dives with its own `swimDiveIn` / `swimDiveLoop` / `swimDiveOut` GDT anims, or with its leap or slide anims when it
+has none. To give it others (the xanims must be in the zone; `*` = every gun):
+
+```ini
+[dtp]
+anims = my_gun_zm,vm_my_gun_dive_in,vm_my_gun_dive_loop,vm_my_gun_dive_out
+```
+
+The sounds are the aliases `fly_dtp_launch_plr` and `fly_dtp_collide_plr`; add them to the map's alias CSVs.
+
+**Confirm** (Log)
+- `dtp: dive to prone installed: trigger 39, ...`
+- With `debug = 1`: `dtp: press ... dive`, `start`, `land`, `end` on each dive. A refused press says why.
+
+**Common mistakes**
+- Expecting third-person dive anims: stock player animscripts have none.
+- Turning it on live: `dtp` is read at start.
+
 ## Viewmodel FOV pin
 
 Keeps the gun the same size on screen whatever the player's FOV. **Map-wide.**

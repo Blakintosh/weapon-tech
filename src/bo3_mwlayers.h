@@ -20,7 +20,7 @@
 // average of every base clip's fingers_{in,out}_{start,end}_<side>_hand curve (no notes = 1), eased by a 0.1 s goal
 // (PlayAdditiveFingerPoseAnims). Here: one additive root per hand over a leaf held at its last frame (the posed one;
 // frame 0 is the reference), weight = that average (bo3_ik.h IkFingerWeights) eased the same way. The IK counts a pose as
-// base and calibrates only while it is fully on (g_ikPoseW).
+// base and calibrates only while it is fully on (IkCur().poseW).
 //
 // Config (flat lines, read at start; a gun without a line takes its wop_alias source's):
 //   mw_sprint=<weapon>,<in xanim>,<loop xanim>,<out xanim>[,<weight>][,rechamber]
@@ -230,6 +230,7 @@ namespace
 		double last = -1, nextTrace = 0;
 		bool waitLogged = false;
 	} g_mwlView;
+	VmPerClient g_vpcMwlView(g_mwlView);  // bo3_client.h
 
 	void MwlVmFrame(uint8_t *ps, uint8_t *vm, double now)
 	{
@@ -264,7 +265,7 @@ namespace
 				Log("mw_layers: holding variant %d: %s (rechamber hold %s, ADS fade %.2f -> %.2f)", variant,
 				    f.gun ? f.gun->weapon : "no mw_sprint / mw_pose line", f.rechamber ? "on" : "off", f.adsStart, f.adsEnd);
 		}
-		g_ikPoseW[0] = g_ikPoseW[1] = -1.0f;
+		IkCur().poseW[0] = IkCur().poseW[1] = -1.0f;
 		if (!f.gun && xa && tree && VnGrownXa(tree))
 		{
 			// a gun without lines in a tree our roots were on: they go off (the engine doesn't touch them)
@@ -406,7 +407,7 @@ namespace
 			setGoal(dobj, L, f.poseW[h] < 0.001f ? 0.0f : 1.0f, 0.0f, 0.0f, 0, 0, 0);
 			if (f.poseW[h] >= 0.001f)
 				LocoSetTime(dobj, L, 0.999f);
-			g_ikPoseW[h] = f.poseW[h] / (g.poseWeight[h] > 0 ? g.poseWeight[h] : 1.0f);
+			IkCur().poseW[h] = f.poseW[h] / (g.poseWeight[h] > 0 ? g.poseWeight[h] : 1.0f);
 		}
 
 		if (g_mwlDebug && now >= f.nextTrace)

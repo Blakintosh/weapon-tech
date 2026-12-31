@@ -122,7 +122,7 @@ static int wtc_family(const char *key, const char *fam)
 /* Every key family the parsers own: a key in one of these is a full name in any section. */
 static const char *const kWtcFamilies[] = {
     "additive", "slots", "belt_dump", "ammohide", "wop", "cam_shake", "camera_free", "locomotion", "idle_active", "sway",
-    "inspect", "empty_lastshot", "empty_melee_fix", "additive_melee_fade", "interrupt", "segreload", "slide", "vmfov",
+    "inspect", "empty_lastshot", "empty_melee_fix", "additive_melee_fade", "interrupt", "segreload", "slide", "dtp", "vmfov",
     "ik", "perf", "cfg_dump", "feature", "stencil", "scopeview", "scope_relief", "scope_lui", "ammo_cap", "scripted_reload", "ads_fire_scale",
     "sprint_layer", "rechamber_blend", "vmnodes", "anim_debug", "gesture_offhand", "gesture_slide", "gestures",
     "reticle", "mw", "laser"};
@@ -138,13 +138,14 @@ static const WtcSection kWtcSections[] = {
     {"features", NULL},   {"general", NULL},       {"additives", "additive"}, {"ammo_hide", "ammohide"},
     {"kick", "wop"},      {"wop_curves", NULL},    {"wop_pat_tables", NULL}, {"camera", NULL},        {"locomotion", "locomotion"}, {"inspect", "inspect"},
     {"last_shot", "empty_lastshot"}, {"empty_melee", NULL}, {"interrupts", "interrupt"}, {"segreload", "segreload"},
-    {"slide", "slide"},   {"vmfov", "vmfov"},      {"ik", "ik"},              {"scopeview", "scopeview"}, {"scope_relief", "scope_relief"}, {"scope_lui", "scope_lui"},
+    {"slide", "slide"},   {"dtp", "dtp"},   {"vmfov", "vmfov"},      {"ik", "ik"},              {"scopeview", "scopeview"}, {"scope_relief", "scope_relief"}, {"scope_lui", "scope_lui"},
     {"scripted_reload", "scripted_reload"}, {"ads_fire_scale", "ads_fire_scale"}, {"sprint_layer", "sprint_layer"},
     {"rechamber_blend", "rechamber_blend"}, {"gestures", "gestures"}, {"reticle", "reticle"},
     {"mw_layers", "mw"}};
 
 /* Short names that aren't prefix + "_" + key. */
 static const char *const kWtcAliases[][3] = {
+    {"dtp", "slide_ms", "dtp_slide_ms"},  /* else a slide_* key by its name */
     {"camera", "shake", "cam_shake"},          {"camera", "free", "camera_free"},
     {"inspect", "hide_hud", "inspect_hidehud"}, {"last_shot", "default", "empty_lastshot"},
     {"empty_melee", "fix", "empty_melee_fix"},  {"empty_melee", "raise", "interrupt_empty_melee"},
@@ -229,6 +230,7 @@ static const WtcTail kWtcTails[] = {
     {"wtMwPoseRight", "mw_pose", "r,", WG_NONE, NULL},
     {"wtGestureOffhand", "gesture_offhand", "", WG_NONE, NULL},
     {"wtGestureSlide", "gesture_slide", "", WG_NONE, NULL},
+    {"wtDtpAnims", "dtp_anims", "", WG_NONE, NULL},
     {"wtSlideGestureAnims", "slide_gesture_anims", "", WG_NONE, NULL},
     {"wtIkTagLeft", "ik_tag", "l,", WG_NONE, NULL},
     {"wtIkTagRight", "ik_tag", "r,", WG_NONE, NULL},

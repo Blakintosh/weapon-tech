@@ -1689,6 +1689,12 @@
           "description": "in,loop,out: legacy juke-slot slide gesture xanims (prefer Slide gesture above for new ports)."
         },
         {
+          "key": "wtDtpAnims",
+          "kind": "text",
+          "label": "Dive to prone anims",
+          "description": "in,loop,out: this gun's dive to prone xanims (needs dtp enabled in the cfg). Unset: its swimDive*, leap or slide anims."
+        },
+        {
           "key": "wtIk",
           "kind": "choice",
           "label": "Hand IK",
